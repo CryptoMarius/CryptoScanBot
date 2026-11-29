@@ -24,4 +24,11 @@
 		<ProjectReference Include="..\CryptoScanner.Emulator\CryptoScanner.Emulator.csproj" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<!-- The texts of the HTML report (SyncReport), in the language of its reader, next to the exe. Not as
+		     an embedded resource: the Avalonia build of the referenced emulator leaves only its own
+		     !AvaloniaResources in the assembly (measured 29-11-2026). -->
+		<None Include="SyncReport.nl.json" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+
 </Project>

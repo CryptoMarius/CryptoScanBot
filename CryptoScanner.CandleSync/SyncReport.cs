@@ -1,0 +1,550 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+
+namespace CryptoScanner.CandleSync;
+
+/// <summary>
+/// The HTML report of the candle syncs of one day, built from the checks every sync wrote
+/// (<see cref="ExchangeCheck"/>, one JSON per exchange) and, when given, the log of candle-sync-all:
+/// <list type="bullet">
+/// <item>&lt;candles&gt;\CandleSync\Report\yyyy-MM-dd.html - one page per day, every exchange can be opened
+/// down to its intervals and symbols;</item>
+/// <item>&lt;candles&gt;\CandleSync\Report\index.html - one line per day, newest first;</item>
+/// <item>&lt;candles&gt;\CandleSync\Report\logs\yyyy-MM-dd.log - a copy of the log, which candle-sync-all
+/// moves aside the next night.</item>
+/// </list>
+/// </summary>
+internal static class SyncReport
+{
+    /// <summary>A 1m series that ends more than this many minutes before the sync moment is behind</summary>
+    public const long LagLimitMinutes = 15;
+
+    private static readonly CultureInfo Nl = CultureInfo.GetCultureInfo("nl-NL");
+
+    /// <summary>
+    /// The texts of the pages, in the language of the one who reads them (SyncReport.nl.json, next to the
+    /// exe). The code only names them by key; a key without a text shows as the key itself.
+    /// </summary>
+    private static readonly Lazy<Dictionary<string, string>> Texts = new(() =>
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "SyncReport.nl.json");
+        if (!File.Exists(path))
+        {
+            Console.WriteLine($"The texts of the report are missing ({path}), the page shows their keys");
+            return [];
+        }
+        using FileStream stream = File.OpenRead(path);
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream) ?? [];
+    });
+
+    /// <summary>The text of <paramref name="key"/>, its {0}.. filled in with Dutch number and date formats</summary>
+    private static string T(string key, params object?[] args)
+    {
+        string text = Texts.Value.TryGetValue(key, out string? value) ? value : key;
+        return args.Length == 0 ? text : string.Format(Nl, text, args);
+    }
+
+    public static string ReportFolder(string candleFolder) => Path.Combine(candleFolder, "CandleSync", "Report");
+
+
+    public static int Run(string candleFolder, string? logPath, string? dayText)
+    {
+        DateTime day = DateTime.Today;
+        if (!string.IsNullOrEmpty(dayText) && !DateTime.TryParseExact(dayText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day))
+        {
+            Console.WriteLine($"--day {dayText} is not a date (yyyy-mm-dd)");
+            return 2;
+        }
+
+        string reportFolder = ReportFolder(candleFolder);
+        Directory.CreateDirectory(reportFolder);
+
+        string? logCopy = null;
+        if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
+        {
+            string logFolder = Path.Combine(reportFolder, "logs");
+            Directory.CreateDirectory(logFolder);
+            logCopy = Path.Combine(logFolder, day.ToString("yyyy-MM-dd") + ".log");
+            // The tee of candle-sync-all may still hold the file open
+            using FileStream source = new(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using FileStream target = new(logCopy, FileMode.Create, FileAccess.Write);
+            source.CopyTo(target);
+        }
+        else
+        {
+            string existing = Path.Combine(reportFolder, "logs", day.ToString("yyyy-MM-dd") + ".log");
+            if (File.Exists(existing))
+                logCopy = existing;
+        }
+
+        string dayPage = Path.Combine(reportFolder, day.ToString("yyyy-MM-dd") + ".html");
+        File.WriteAllText(dayPage, BuildDayPage(candleFolder, day, logCopy), new UTF8Encoding(false));
+        string index = Path.Combine(reportFolder, "index.html");
+        File.WriteAllText(index, BuildIndex(candleFolder), new UTF8Encoding(false));
+        Console.WriteLine($"Report: {dayPage}");
+        Console.WriteLine($"Index:  {index}");
+        return 0;
+    }
+
+
+    // ───── Verdict ─────────────────────────────────────────────────────────────────────────────────
+
+    private sealed class Verdict
+    {
+        public int Checked;
+        public int Complete;
+        public long Missing;
+        public int WithGaps;
+        public int Behind;
+        public int Errors;
+        public int WithoutFunding;
+        public List<string> Reasons = [];
+        public bool Attention => Reasons.Count > 0;
+    }
+
+
+    private static Verdict Judge(ExchangeCheck check)
+    {
+        Verdict v = new();
+        foreach (SymbolCheck symbol in check.Symbols)
+        {
+            v.Checked++;
+            if (symbol.Error != null)
+            {
+                v.Errors++;
+                continue;
+            }
+            long missing = symbol.Intervals.Sum(i => i.Missing);
+            v.Missing += missing;
+            if (missing > 0)
+                v.WithGaps++;
+            bool behind = symbol.LagMinutes > LagLimitMinutes;
+            if (behind)
+                v.Behind++;
+            if (check.HasFundingHistory && (symbol.FundingCount ?? 0) == 0)
+                v.WithoutFunding++;
+            if (missing == 0 && !behind)
+                v.Complete++;
+        }
+
+        if (check.Error != null)
+            v.Reasons.Add(T("reason.failed", check.Error));
+        if (check.Cancelled)
+            v.Reasons.Add(T("reason.stopped"));
+        if (check.Done < check.Total)
+            v.Reasons.Add(T("reason.notSynced", check.Total - check.Done));
+        if (v.Checked < check.Done)
+            v.Reasons.Add(T("reason.notChecked", check.Done - v.Checked));
+        if (v.Errors > 0)
+            v.Reasons.Add(T("reason.errors", v.Errors));
+        if (v.WithGaps > 0)
+            v.Reasons.Add(T("reason.missing", v.Missing, v.WithGaps));
+        if (v.Behind > 0)
+            v.Reasons.Add(T("reason.behind", v.Behind));
+        if (v.WithoutFunding > 0)
+            v.Reasons.Add(T("reason.withoutFunding", v.WithoutFunding));
+        if (check.RepairPostponed > 0)
+            v.Reasons.Add(T("reason.postponed", check.RepairPostponed));
+        return v;
+    }
+
+
+    private static List<ExchangeCheck> LoadDay(string candleFolder, DateTime day)
+    {
+        string folder = ExchangeCheck.DayFolder(candleFolder, day);
+        if (!Directory.Exists(folder))
+            return [];
+        return Directory.GetFiles(folder, "*.json")
+            .Select(ExchangeCheck.Load)
+            .Where(c => c != null)
+            .Select(c => c!)
+            .OrderBy(c => c.Exchange, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+
+    // ───── Day page ────────────────────────────────────────────────────────────────────────────────
+
+    private static string BuildDayPage(string candleFolder, DateTime day, string? logCopy)
+    {
+        List<ExchangeCheck> checks = LoadDay(candleFolder, day);
+        Dictionary<string, Verdict> verdicts = checks.ToDictionary(c => c.Exchange, Judge);
+        LogInfo log = LogInfo.Read(logCopy);
+
+        // Every exchange that has a candle database, a check or a line in the log
+        SortedSet<string> exchanges = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, long> databases = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string file in Directory.GetFiles(candleFolder, "*.db"))
+        {
+            string name = Path.GetFileNameWithoutExtension(file);
+            databases[name] = new FileInfo(file).Length;
+            exchanges.Add(name);
+        }
+        foreach (ExchangeCheck check in checks)
+            exchanges.Add(check.Exchange);
+        foreach (string name in log.SummaryRows.Keys)
+            exchanges.Add(name);
+
+        int ok = verdicts.Values.Count(v => !v.Attention);
+        int attention = verdicts.Values.Count(v => v.Attention);
+        int notChecked = exchanges.Count(e => !verdicts.ContainsKey(e));
+        bool allOk = attention == 0 && checks.Count > 0 && log.Verdict != "ATTENTION";
+
+        StringBuilder html = new();
+        PageStart(html, T("page.dayTitle", day.ToString("dd-MM-yyyy", Nl)));
+        html.Append($"<p class=\"nav\"><a href=\"index.html\">{T("nav.allDays")}</a></p>");
+        html.Append($"<h1>{Html(T("page.dayTitle", day.ToString("dd-MM-yyyy", Nl)))} {Badge(allOk)}</h1>");
+
+        // In short
+        html.Append($"<div class=\"explain\"><b>{T("short.title")}</b> ");
+        if (checks.Count == 0)
+            html.Append(T("short.none"));
+        else
+        {
+            html.Append(T("short.summary", checks.Count, ok, attention));
+            if (notChecked > 0)
+                html.Append(T("short.notChecked", notChecked));
+            if (log.Verdict != null)
+                html.Append(T("short.log", Html(T("verdict." + log.Verdict))));
+        }
+        html.Append("</div>");
+
+        html.Append($"<div class=\"explain\"><b>{T("explain.title")}</b> {T("explain.intro")}<br><br>{T("explain.columns")}<ul>" +
+            $"<li>{T("explain.col.exchange")}</li><li>{T("explain.col.database")}</li><li>{T("explain.col.synced")}</li>" +
+            $"<li>{T("explain.col.symbols")}</li><li>{T("explain.col.complete")}</li><li>{T("explain.col.missing")}</li>" +
+            $"<li>{T("explain.col.behind", LagLimitMinutes)}</li><li>{T("explain.col.leftOut")}</li><li>{T("explain.col.funding")}</li>" +
+            $"<li>{T("explain.col.log")}</li><li>{T("explain.col.result")}</li></ul>{T("explain.filled")}</div>");
+
+        // Exchange table, by name
+        html.Append($"<h2>{T("h.exchanges")}</h2><table><tr>" + Th("exchange") + Th("database") + Th("synced") + Th("symbolsSynced") +
+            Th("complete") + Th("missing") + Th("behind", LagLimitMinutes) + Th("leftOut") + Th("funding") + Th("log") + Th("result") + "</tr>");
+        foreach (string name in exchanges)
+        {
+            ExchangeCheck? check = checks.FirstOrDefault(c => c.Exchange.Equals(name, StringComparison.OrdinalIgnoreCase));
+            string db = databases.TryGetValue(name, out long size) ? (size / 1073741824.0).ToString("N1", Nl) + " GB" : $"<span class=\"bad\">{T("db.missing")}</span>";
+            string logResult = log.SummaryRows.TryGetValue(name, out string? row) ? Html(row) : "-";
+            if (check == null)
+            {
+                html.Append($"<tr><td>{Html(name)}</td><td class=\"r\">{db}</td><td colspan=\"7\" class=\"muted\">{T("noSync")}</td>" +
+                    $"<td>{logResult}</td><td>-</td></tr>");
+                continue;
+            }
+            Verdict v = verdicts[check.Exchange];
+            string funding = check.HasFundingHistory
+                ? $"{check.Symbols.Count(s => (s.FundingCount ?? 0) > 0)}/{check.Symbols.Count}"
+                : $"<span class=\"muted\">{T("na")}</span>";
+            html.Append($"<tr><td><a href=\"#{Anchor(check.Exchange)}\">{Html(check.Exchange)}</a></td><td class=\"r\">{db}</td>" +
+                $"<td>{Local(check.FinishedUtc)}</td><td class=\"r\">{check.Done}/{check.Total}</td>" +
+                $"<td class=\"r\">{v.Complete}/{v.Checked}</td><td class=\"r{(v.Missing > 0 ? " bad" : "")}\">{N(v.Missing)}</td>" +
+                $"<td class=\"r{(v.Behind > 0 ? " bad" : "")}\">{v.Behind}</td><td class=\"r\">{check.LeftOut.Count}</td>" +
+                $"<td class=\"r{(v.WithoutFunding > 0 ? " bad" : "")}\">{funding}</td><td>{logResult}</td><td>{Badge(!v.Attention)}</td></tr>");
+        }
+        html.Append("</table>");
+
+        // The log
+        html.Append($"<h2>{T("h.log")}</h2>");
+        if (logCopy == null)
+            html.Append($"<p class=\"muted\">{T("log.none")}</p>");
+        else
+        {
+            html.Append($"<p>{T("log.full")}<a href=\"logs/{Path.GetFileName(logCopy)}\">{Html(Path.GetFileName(logCopy))}</a></p>");
+            if (log.Summary.Count > 0)
+                html.Append("<pre>" + Html(string.Join("\n", log.Summary)) + "</pre>");
+            html.Append($"<details><summary>{T("log.notable", log.Notable.Count)}</summary>");
+            html.Append(log.Notable.Count == 0 ? $"<p class=\"muted\">{T("log.notableNone")}</p>" : "<pre>" + Html(string.Join("\n", log.Notable.Take(500))) + "</pre>");
+            html.Append("</details>");
+        }
+
+        // Per exchange
+        html.Append($"<h2>{T("h.perExchange")}</h2><p>{T("perExchange.filter")}</p>" +
+            $"<input id=\"filter\" placeholder=\"{T("filter.placeholder")}\" oninput=\"filterRows(this.value)\">");
+        foreach (ExchangeCheck check in checks)
+            AppendExchange(html, check, verdicts[check.Exchange]);
+
+        html.Append("<script>function filterRows(t){t=t.toUpperCase();document.querySelectorAll('tr[data-s]').forEach(function(r){" +
+            "r.style.display=r.getAttribute('data-s').indexOf(t)>=0?'':'none';});" +
+            "if(t){document.querySelectorAll('details.sym').forEach(function(d){d.open=true;});}}</script>");
+        PageEnd(html);
+        return html.ToString();
+    }
+
+
+    private static void AppendExchange(StringBuilder html, ExchangeCheck check, Verdict v)
+    {
+        html.Append($"<details class=\"ex\" id=\"{Anchor(check.Exchange)}\"{(v.Attention ? " open" : "")}><summary>{Html(check.Exchange)} {Badge(!v.Attention)}");
+        html.Append(v.Attention ? " <span class=\"muted\">" + Html(string.Join("; ", v.Reasons)) + "</span>" : "");
+        html.Append("</summary>");
+        html.Append("<p>" + T("exchange.syncLine", Local(check.StartedUtc), Local(check.FinishedUtc), check.FromUtc.ToString("dd-MM-yyyy", Nl),
+            Local(check.UntilUtc), check.Done, check.Total) + (check.Cancelled ? T("exchange.stopped") : "") +
+            (check.Error != null ? T("exchange.error", Html(check.Error)) : "") + ".</p>");
+
+        // Per interval: proof that every interval is there
+        List<string> intervalNames = check.Symbols.SelectMany(s => s.Intervals).Select(i => i.Interval).Distinct().ToList();
+        html.Append($"<table><tr><th>{T("interval.th.interval")}</th>" + Th("checked", "interval.") + Th("complete", "interval.") +
+            Th("expected", "interval.") + Th("present", "interval.") + Th("missing", "interval.") + Th("newest", "interval.") + "</tr>");
+        foreach (string name in intervalNames)
+        {
+            List<IntervalCheck> list = check.Symbols.Where(s => s.Error == null).Select(s => s.Intervals.FirstOrDefault(i => i.Interval == name))
+                .Where(i => i != null).Select(i => i!).ToList();
+            long expected = list.Sum(i => i.Expected);
+            long present = list.Sum(i => Math.Min(i.Count, i.Expected));
+            long missing = list.Sum(i => i.Missing);
+            DateTime? oldestNewest = list.Where(i => i.Last.HasValue).Select(i => i.Last!.Value).DefaultIfEmpty().Min();
+            html.Append($"<tr><td>{Html(name)}</td><td class=\"r\">{list.Count}</td><td class=\"r\">{list.Count(i => i.Missing == 0)}</td>" +
+                $"<td class=\"r\">{N(expected)}</td><td class=\"r\">{N(present)}</td><td class=\"r{(missing > 0 ? " bad" : "")}\">{N(missing)}</td>" +
+                $"<td>{(oldestNewest.HasValue && oldestNewest.Value != default ? Local(oldestNewest.Value) : "-")}</td></tr>");
+        }
+        html.Append("</table>");
+
+        // The repair round: symbols with holes after the sync, fetched once more from the week of their first hole
+        List<SymbolCheck> repaired = check.Symbols.Where(s => s.RepairFrom.HasValue).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        if (repaired.Count > 0 || check.RepairPostponed > 0)
+        {
+            html.Append($"<h3>{T("repair.title", repaired.Count)}</h3><p>" + T("repair.explain") +
+                (repaired.Any(s => s.RecheckGaps > 0)
+                    ? T("repair.recheck", repaired.Sum(s => s.RecheckGaps ?? 0), repaired.Sum(s => s.RecheckMinutes ?? 0),
+                        repaired.Sum(s => s.RecheckCandlesBack ?? 0), repaired.Sum(s => s.RecheckFlatFilled ?? 0), repaired.Sum(s => s.RecheckAnswered ?? 0)) +
+                      (repaired.Sum(s => s.RecheckNotAsked ?? 0) > 0 ? T("repair.notAsked", repaired.Sum(s => s.RecheckNotAsked ?? 0)) : "") + ". "
+                    : "") +
+                T("repair.result", repaired.Count(s => s.Missing == 0), repaired.Count(s => s.Missing > 0),
+                    repaired.Sum(s => s.MissingBeforeRepair ?? 0), repaired.Sum(s => s.Missing)) +
+                (check.RepairPostponed > 0 ? T("repair.postponed", check.RepairPostponed) : "") + "</p>");
+            html.Append($"<details class=\"sym\"><summary>{T("repair.summary")}</summary><table><tr><th>{T("repair.th.symbol")}</th><th>{T("repair.th.from")}</th>" +
+                $"<th>{T("repair.th.before")}</th><th>{T("repair.th.after")}</th><th>{T("repair.th.gaps")}</th><th>{T("repair.th.back")}</th><th>{T("repair.th.flat")}</th></tr>");
+            foreach (SymbolCheck s in repaired)
+                html.Append($"<tr data-s=\"{Html(s.Name.ToUpperInvariant())}\"><td>{Html(s.Name)}</td><td>{Local(s.RepairFrom)}</td>" +
+                    $"<td class=\"r\">{N(s.MissingBeforeRepair ?? 0)}</td><td class=\"r{(s.Missing > 0 ? " bad" : " good")}\">{N(s.Missing)}</td>" +
+                    $"<td class=\"r\">{N(s.RecheckGaps ?? 0)}</td><td class=\"r\">{N(s.RecheckCandlesBack ?? 0)}</td><td class=\"r\">{N(s.RecheckFlatFilled ?? 0)}</td></tr>");
+            html.Append("</table></details>");
+        }
+
+        // The symbols with a problem
+        List<SymbolCheck> problems = check.Symbols.Where(s => s.Error != null || s.LagMinutes > LagLimitMinutes || s.Intervals.Any(i => i.Missing > 0))
+            .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        html.Append($"<h3>{T("problems.title", problems.Count)}</h3>");
+        if (problems.Count == 0)
+            html.Append($"<p class=\"good\">{T("problems.none")}</p>");
+        else
+        {
+            html.Append($"<table><tr><th>{T("problems.th.symbol")}</th><th>{T("problems.th.problem")}</th><th>{T("problems.th.details")}</th></tr>");
+            foreach (SymbolCheck s in problems)
+            {
+                List<string> what = [];
+                List<string> details = [];
+                if (s.Error != null)
+                    what.Add(T("problem.notChecked", s.Error));
+                if (s.LagMinutes > LagLimitMinutes)
+                {
+                    what.Add(T("problem.behind"));
+                    details.Add(T("problem.behindDetail", Local(s.Last1m), Duration(s.LagMinutes)));
+                }
+                foreach (IntervalCheck i in s.Intervals.Where(i => i.Missing > 0))
+                {
+                    what.Add(T("problem.missing", i.Interval, i.Missing));
+                    details.Add($"{i.Interval}: " + string.Join(", ", i.Gaps.Take(5).Select(g => g.Candles == 1 ? Local(g.From) : $"{Local(g.From)} - {Local(g.To)} ({N(g.Candles)})"))
+                        + (i.Gaps.Count > 5 ? T("problem.gaps", i.Gaps.Count, i.Gaps.Count >= SyncCheck.MaxGaps ? "+" : "") : ""));
+                }
+                html.Append($"<tr data-s=\"{Html(s.Name.ToUpperInvariant())}\"><td>{Html(s.Name)}</td><td>{Html(string.Join("; ", what))}</td>" +
+                    $"<td>{Html(string.Join(" | ", details))}</td></tr>");
+            }
+            html.Append("</table>");
+        }
+
+        // Left out
+        if (check.LeftOut.Count > 0)
+        {
+            html.Append($"<details class=\"sym\"><summary>{T("leftOut.summary", check.LeftOut.Count)}</summary>" +
+                $"<table><tr><th>{T("leftOut.th.symbol")}</th><th>{T("leftOut.th.instrument")}</th><th>{T("leftOut.th.last")}</th></tr>");
+            foreach (LeftOutSymbol s in check.LeftOut)
+                html.Append($"<tr data-s=\"{Html((s.Name ?? s.Instrument).ToUpperInvariant())}\"><td>{Html(s.Name ?? "-")}</td><td>{Html(s.Instrument)}</td><td>{Local(s.Last1m)}</td></tr>");
+            html.Append("</table></details>");
+        }
+
+        // Every symbol
+        html.Append($"<details class=\"sym\"><summary>{T("all.summary", check.Symbols.Count)}</summary>" +
+            $"<table><tr><th>{T("all.th.symbol")}</th><th>{T("all.th.first")}</th><th>{T("all.th.last")}</th>" + Th("behind", "all.") + Th("intervals", "all.") +
+            $"<th>{T("all.th.candles")}</th><th>{T("all.th.filled")}</th>" +
+            (check.HasFundingHistory ? $"<th>{T("all.th.funding")}</th><th>{T("all.th.lastFunding")}</th>" : "") + "</tr>");
+        foreach (SymbolCheck s in check.Symbols.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            IntervalCheck? oneMinute = s.Intervals.FirstOrDefault();
+            int complete = s.Intervals.Count(i => i.Missing == 0);
+            bool behind = s.LagMinutes > LagLimitMinutes;
+            html.Append($"<tr data-s=\"{Html(s.Name.ToUpperInvariant())}\"><td>{Html(s.Name)}</td><td>{Local(s.First1m)}</td><td>{Local(s.Last1m)}</td>" +
+                $"<td class=\"r{(behind ? " bad" : "")}\">{(s.Error != null ? "-" : Duration(s.LagMinutes))}</td>" +
+                $"<td class=\"r{(s.Error == null && complete < s.Intervals.Count ? " bad" : "")}\">{(s.Error != null ? Html(s.Error) : $"{complete}/{s.Intervals.Count}")}</td>" +
+                $"<td class=\"r\">{(oneMinute != null ? oneMinute.Count.ToString("N0", Nl) : "-")}</td><td class=\"r\">{N(s.Filled1m)}</td>" +
+                (check.HasFundingHistory
+                    ? $"<td class=\"r{((s.FundingCount ?? 0) == 0 ? " bad" : "")}\">{s.FundingCount ?? 0}</td><td>{Local(s.FundingLast)}</td>"
+                    : "") + "</tr>");
+        }
+        html.Append("</table></details></details>");
+    }
+
+
+    // ───── Index ───────────────────────────────────────────────────────────────────────────────────
+
+    private static string BuildIndex(string candleFolder)
+    {
+        string reportFolder = ReportFolder(candleFolder);
+        string dataFolder = Path.Combine(reportFolder, "data");
+        List<DateTime> days = [];
+        if (Directory.Exists(dataFolder))
+        {
+            foreach (string folder in Directory.GetDirectories(dataFolder))
+            {
+                if (DateTime.TryParseExact(Path.GetFileName(folder), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime day))
+                    days.Add(day);
+            }
+        }
+
+        StringBuilder html = new();
+        PageStart(html, T("index.title"));
+        html.Append($"<h1>{Html(T("index.title"))}</h1>");
+        html.Append($"<div class=\"explain\">{T("index.explain")}</div>");
+        html.Append($"<table><tr><th>{T("index.th.day")}</th><th>{T("index.th.exchanges")}</th><th>{T("index.th.ok")}</th><th>{T("index.th.attention")}</th>" +
+            $"<th>{T("index.th.checked")}</th><th>{T("index.th.complete")}</th>" + Th("missing", "index.") +
+            $"<th>{T("index.th.behind")}</th><th>{T("index.th.log")}</th><th>{T("index.th.result")}</th></tr>");
+        foreach (DateTime day in days.OrderByDescending(d => d))
+        {
+            List<ExchangeCheck> checks = LoadDay(candleFolder, day);
+            List<Verdict> verdicts = checks.Select(Judge).ToList();
+            string page = day.ToString("yyyy-MM-dd") + ".html";
+            bool hasPage = File.Exists(Path.Combine(reportFolder, page));
+            LogInfo log = LogInfo.Read(Path.Combine(reportFolder, "logs", day.ToString("yyyy-MM-dd") + ".log"));
+            bool allOk = verdicts.Count > 0 && verdicts.All(v => !v.Attention) && log.Verdict != "ATTENTION";
+            string dayText = hasPage ? $"<a href=\"{page}\">{day:dd-MM-yyyy}</a>" : $"{day:dd-MM-yyyy}";
+            html.Append($"<tr><td>{dayText}</td><td class=\"r\">{checks.Count}</td><td class=\"r\">{verdicts.Count(v => !v.Attention)}</td>" +
+                $"<td class=\"r{(verdicts.Any(v => v.Attention) ? " bad" : "")}\">{verdicts.Count(v => v.Attention)}</td>" +
+                $"<td class=\"r\">{N(verdicts.Sum(v => v.Checked))}</td><td class=\"r\">{N(verdicts.Sum(v => v.Complete))}</td>" +
+                $"<td class=\"r\">{N(verdicts.Sum(v => v.Missing))}</td><td class=\"r\">{N(verdicts.Sum(v => v.Behind))}</td>" +
+                $"<td>{Html(log.Verdict != null ? T("verdict." + log.Verdict) : "-")}</td><td>{Badge(allOk)}</td></tr>");
+        }
+        html.Append("</table>");
+        if (days.Count == 0)
+            html.Append($"<p class=\"muted\">{T("index.none")}</p>");
+        PageEnd(html);
+        return html.ToString();
+    }
+
+
+    // ───── The log of candle-sync-all ──────────────────────────────────────────────────────────────
+
+    private sealed class LogInfo
+    {
+        public List<string> Summary = [];
+        public List<string> Notable = [];
+        public Dictionary<string, string> SummaryRows = new(StringComparer.OrdinalIgnoreCase);
+        public string? Verdict;
+
+
+        public static LogInfo Read(string? path)
+        {
+            LogInfo info = new();
+            if (path == null || !File.Exists(path))
+                return info;
+
+            string[] lines;
+            using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (StreamReader reader = new(stream, Encoding.UTF8))
+                lines = reader.ReadToEnd().Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+
+            // The last summary block (candle-sync-summary.ps1 appends it)
+            int start = Array.FindLastIndex(lines, l => l.StartsWith(" SUMMARY: "));
+            if (start >= 0)
+            {
+                info.Verdict = lines[start].Contains("ATTENTION") ? "ATTENTION" : "OK";
+                bool rows = false;
+                for (int i = Math.Max(0, start - 1); i < lines.Length; i++)
+                {
+                    string line = lines[i];
+                    info.Summary.Add(line);
+                    if (line.StartsWith(" Exchange "))
+                    {
+                        rows = true;
+                        continue;
+                    }
+                    // " Binance Perpetual           517/517   00:14:42       0  ok": name in the first 24 characters
+                    if (rows && line.Length > 25)
+                        info.SummaryRows[line.Substring(1, 24).Trim()] = line[25..].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).Last();
+                }
+            }
+
+            foreach (string line in lines)
+            {
+                if (line.Contains("FAILED") || line.Contains("ERROR") || line.Contains("SKIPPED") || line.Contains("skipped,") || line.Contains("ATTENTION"))
+                {
+                    if (!line.StartsWith(" SUMMARY: "))
+                        info.Notable.Add(line);
+                }
+            }
+            return info;
+        }
+    }
+
+
+    // ───── Html helpers ────────────────────────────────────────────────────────────────────────────
+
+    private static string Html(string text) => WebUtility.HtmlEncode(text);
+
+    private static string Anchor(string text) => new(text.Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray());
+
+    private static string Local(DateTime? utc)
+        => utc.HasValue ? DateTime.SpecifyKind(utc.Value, DateTimeKind.Utc).ToLocalTime().ToString("dd-MM-yyyy HH:mm", Nl) : "-";
+
+    private static string Duration(long minutes)
+    {
+        if (minutes < 60)
+            return T("duration.minutes", minutes);
+        if (minutes < 48 * 60)
+            return T("duration.hours", minutes / 60.0);
+        return T("duration.days", minutes / 1440.0);
+    }
+
+    private static string Badge(bool ok) => ok ? $"<span class=\"ok\">{T("badge.ok")}</span>" : $"<span class=\"att\">{T("badge.attention")}</span>";
+
+    /// <summary>A whole number with Dutch digit grouping</summary>
+    private static string N(long value) => value.ToString("N0", Nl);
+
+    /// <summary>
+    /// A column header with its explanation as a tooltip: the text of "{prefix}th.{key}" and the tooltip of
+    /// "{prefix}tip.{key}" (with <paramref name="tipArgs"/> filled in), so the meaning of a column never has
+    /// to be guessed.
+    /// </summary>
+    private static string ThWith(string key, string prefix, params object?[] tipArgs)
+        => $"<th title=\"{Html(T(prefix + "tip." + key, tipArgs))}\">{T(prefix + "th." + key)}</th>";
+
+    private static string Th(string key, string prefix = "") => ThWith(key, prefix);
+
+    private static string Th(string key, long tipArg) => ThWith(key, "", tipArg);
+
+
+    private static void PageStart(StringBuilder html, string title)
+    {
+        html.Append("<!DOCTYPE html><html lang=\"nl\"><head><meta charset=\"utf-8\">" +
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+            $"<title>{Html(title)}</title><style>" +
+            "body{font-family:Segoe UI,Arial,sans-serif;font-size:15px;margin:24px;background:#fafafa;color:#222}" +
+            "h1{font-size:24px}h2{font-size:20px;margin-top:32px}h3{font-size:16px}" +
+            "table{border-collapse:collapse;margin:8px 0 16px;background:#fff}" +
+            "th,td{border:1px solid #ddd;padding:5px 9px;text-align:left;vertical-align:top}th{background:#eef1f5}" +
+            "td.r{text-align:right;white-space:nowrap}.bad{color:#b00020;font-weight:600}.good{color:#1b7f3b}.muted{color:#777}" +
+            "th[title]{cursor:help;text-decoration:underline dotted}" +
+            ".ok{background:#1b7f3b;color:#fff;padding:2px 8px;border-radius:4px;font-size:13px}" +
+            ".att{background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:13px}" +
+            ".explain{background:#eef4fb;border-left:4px solid #3b73b9;padding:10px 14px;margin:12px 0;max-width:1100px}" +
+            "details.ex{background:#fff;border:1px solid #ddd;border-radius:6px;padding:8px 14px;margin:10px 0}" +
+            "details.ex>summary{font-size:17px;font-weight:600;cursor:pointer}details.sym>summary{cursor:pointer;margin:8px 0}" +
+            "pre{background:#fff;border:1px solid #ddd;padding:10px;overflow-x:auto;font-size:13px}" +
+            "#filter{font-size:15px;padding:5px 8px;width:260px}.nav a{text-decoration:none}" +
+            "</style></head><body>");
+    }
+
+
+    private static void PageEnd(StringBuilder html)
+    {
+        html.Append($"<p class=\"muted\">{T("page.made", DateTime.Now.ToString("dd-MM-yyyy HH:mm", Nl))}</p></body></html>");
+    }
+}

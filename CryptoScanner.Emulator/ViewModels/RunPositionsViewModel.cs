@@ -4,6 +4,7 @@ using CryptoScanner.Core.Context;
 using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
+using CryptoScanner.Core.Signal;
 
 using Dapper;
 
@@ -45,6 +46,10 @@ public class PositionRow
     // The moment the replay stopped (the exclusive ToDate of a completed run), so an open position
     // gets a duration up to the end of the run. Null for a run that was stopped before its end.
     public DateTime? RunEnd { get; set; }
+
+    // The stop was switched off for this position (CryptoPosition.StopLossDisabled), so the stop of
+    // the trader settings does not apply to it. Only known for the latest run (Position table).
+    public bool StopLossDisabled { get; set; }
 
     // Part composition, persisted on Position: PartCount = number of filled DCA parts (entry excluded,
     // a pending unfilled DCA excluded); ActiveDca = an open DCA is still standing. Used by PartsText.
@@ -215,7 +220,7 @@ public partial class RunPositionsViewModel : ObservableObject
                 "SELECT p.Id, p.CreateTime, p.CloseTime, s.Name as Symbol, i.Name as Interval, coalesce(zi.Name, i.Name) as ChartInterval, " +
                 "       p.Side, p.Strategy, p.Status, p.Profit, p.Percentage, " +
                 "       p.SignalPrice, p.SlPercentage, p.EventText, " +
-                "       p.PartCount, p.ActiveDca, p.Invested, p.Funding " +
+                "       p.PartCount, p.ActiveDca, p.Invested, p.Funding, p.StopLossDisabled " +
                 "FROM Position p " +
                 "LEFT JOIN Symbol s ON s.Id = p.SymbolId " +
                 "LEFT JOIN Interval i ON i.Id = p.IntervalId " +
@@ -248,8 +253,19 @@ public partial class RunPositionsViewModel : ObservableObject
             // decimals. The symbols of the run's exchange are loaded in memory (with their QuoteData);
             // fall back to the default format when the symbol isn't found.
             var exchange = GlobalData.ActiveExchange;
+            decimal settingsStop = RunStopLossPercentage(database, runId);
             foreach (var row in rows)
             {
+                // SlPercentage is only the stop a strategy hands in with its signal. Without one the
+                // trader uses the stop of the trader settings (StopLossCalculator: signal SL first,
+                // else Settings.Trading.StopLossPercentage unless the strategy trades without a stop),
+                // which is not stored on the position. Shown from the settings this run ran with.
+                if (!row.SlPercentage.HasValue && settingsStop > 0 && !row.StopLossDisabled
+                    && !RegisterAlgorithms.HasNoStopLoss(row.Strategy))
+                {
+                    row.SlPercentage = settingsStop;
+                }
+
                 if (exchange != null && row.Symbol != null
                     && exchange.TryGetSymbolByPair(row.Symbol, out var symbol) && symbol.QuoteData != null)
                 {
@@ -274,6 +290,34 @@ public partial class RunPositionsViewModel : ObservableObject
         {
             Status = $"Failed to load positions: {ex.Message}";
         }
+    }
+
+
+    /// <summary>
+    /// Settings.Trading.StopLossPercentage as the run stored it in its SettingsJson, 0 when the run
+    /// has no settings snapshot or no stop.
+    /// </summary>
+    private static decimal RunStopLossPercentage(CryptoDatabase database, int runId)
+    {
+        try
+        {
+            string? settings = database.Connection.ExecuteScalar<string?>(
+                "SELECT SettingsJson FROM EmulatorRun WHERE Id = @runId", new { runId });
+            if (string.IsNullOrWhiteSpace(settings))
+                return 0m;
+            using JsonDocument document = JsonDocument.Parse(settings);
+            if (document.RootElement.TryGetProperty("Trading", out JsonElement trading)
+                && trading.TryGetProperty("StopLossPercentage", out JsonElement stop)
+                && stop.ValueKind == JsonValueKind.Number)
+            {
+                return stop.GetDecimal();
+            }
+        }
+        catch (JsonException)
+        {
+            // A damaged snapshot just leaves the column on the signal's own stop
+        }
+        return 0m;
     }
 
 

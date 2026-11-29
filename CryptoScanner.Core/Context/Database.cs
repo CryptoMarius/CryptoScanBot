@@ -231,6 +231,7 @@ public class CryptoDatabase : IDisposable
             // The spot side is small: the exchange offers 65 pairs here, of which 32 are quoted in USDT
             new() { Name = "BitMart Spot", IsSupported = false, ExchangeType = CryptoExchangeType.BitMart, TradingType=CryptoTradingType.Spot, TakerFeeRate = 0.25m, MakerFeeRate = 0.25m }, // maker/taker, lowest tier; maker not verified on 03-11-2026, set equal to the taker
             new() { Name = "BitMart Perpetual", IsSupported = false, ExchangeType = CryptoExchangeType.BitMart, TradingType=CryptoTradingType.Perpetual, TakerFeeRate = 0.06m, MakerFeeRate = 0.04m }, // maker/taker, LV1
+            
             new() { Name = "Bitvavo Spot", IsSupported = true, ExchangeType = CryptoExchangeType.Bitvavo, TradingType=CryptoTradingType.Spot, TakerFeeRate = 0.25m, MakerFeeRate = 0.15m }, // maker/taker, lowest tier, EUR markets
             new() { Name = "Bitvavo Perpetual", IsSupported = false, ExchangeType = CryptoExchangeType.Bitvavo, TradingType=CryptoTradingType.Perpetual},
 
@@ -266,12 +267,14 @@ public class CryptoDatabase : IDisposable
             // Kraken Perpetual has no kline websocket feed, the 1m candles are built from the trades
             new() { Name = "Kraken Spot", IsSupported = true, ExchangeType = CryptoExchangeType.Kraken, TradingType=CryptoTradingType.Spot, TakerFeeRate = 0.8m, MakerFeeRate = 0.4m }, // maker/taker, lowest tier since 07-2026
             new() { Name = "Kraken Perpetual", IsSupported = true, ExchangeType = CryptoExchangeType.Kraken, TradingType=CryptoTradingType.Perpetual, TakerFeeRate = 0.05m, MakerFeeRate = 0.02m }, // maker/taker, lowest tier
+            
             new() { Name = "Kucoin Spot", IsSupported = true, ExchangeType = CryptoExchangeType.Kucoin, TradingType=CryptoTradingType.Spot, TakerFeeRate = 0.1m, MakerFeeRate = 0.1m }, // maker/taker, LV0 class A
             new() { Name = "Kucoin Perpetual", IsSupported = true, ExchangeType = CryptoExchangeType.Kucoin, TradingType=CryptoTradingType.Perpetual, TakerFeeRate = 0.06m, MakerFeeRate = 0.02m }, // maker/taker, LV0
             // Mexc Perpetual: market data only, the order endpoints of that exchange have been marked
             // "(Under maintenance)" since 25-07-2022 - so it can be scanned but never traded on
             new() { Name = "Mexc Spot", IsSupported = true, ExchangeType = CryptoExchangeType.Mexc, TradingType=CryptoTradingType.Spot, TakerFeeRate = 0.05m, MakerFeeRate = 0m }, // maker/taker, standard
             new() { Name = "Mexc Perpetual", IsSupported = true, ExchangeType = CryptoExchangeType.Mexc, TradingType=CryptoTradingType.Perpetual, TakerFeeRate = 0.02m, MakerFeeRate = 0m }, // maker/taker, standard
+            
             new() { Name = "Okx Spot", IsSupported = true, ExchangeType = CryptoExchangeType.Okx, TradingType=CryptoTradingType.Spot, TakerFeeRate = 0.1m, MakerFeeRate = 0.08m }, // maker/taker, Lv1
             new() { Name = "Okx Perpetual", IsSupported = true, ExchangeType = CryptoExchangeType.Okx, TradingType=CryptoTradingType.Perpetual, TakerFeeRate = 0.05m, MakerFeeRate = 0.02m }, // maker/taker, Lv1
         ];

@@ -475,7 +475,7 @@ public class ZoneCandleEngine
                         ScannerLog.Logger.Info($"CandleEngine.FetchFrom({symbol.Name}, {interval!.Name}, " +
                             $"{loop.ToDateTime()} .. {max.ToDateTime()}");
 
-                    var (anythingAdded, askedUpTo) = await symbol.Exchange.GetApiInstance().Candle.FetchFrom(symbol, interval, loop, max);
+                    var (anythingAdded, askedFrom, askedUpTo) = await symbol.Exchange.GetApiInstance().Candle.FetchFrom(symbol, interval, loop, max);
                     if (anythingAdded)
                         loadedCandlesInMemory.MarkChanged(interval.IntervalPeriod);
 
@@ -483,7 +483,16 @@ public class ZoneCandleEngine
                     // from there to askedUpTo has now been requested - together one uninterrupted
                     // period starting at min. Only what the walk really reached: it stops early for a
                     // symbol that has no history that far back.
-                    if (askedUpTo > min)
+                    if (askedFrom > loop)
+                    {
+                        // The exchange no longer keeps loop..askedFrom: not asked, so not remembered,
+                        // otherwise its missing minutes would pass for minutes without a trade
+                        if (loop > min)
+                            symbolIntervalAsked.RememberHistoryAsked(min, loop);
+                        if (askedUpTo > askedFrom)
+                            symbolIntervalAsked.RememberHistoryAsked(askedFrom, askedUpTo);
+                    }
+                    else if (askedUpTo > min)
                         symbolIntervalAsked.RememberHistoryAsked(min, askedUpTo);
                 }
                 else

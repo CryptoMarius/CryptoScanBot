@@ -1,4 +1,5 @@
 ﻿using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
 
 using Mexc.Net.Clients;
@@ -11,6 +12,20 @@ namespace CryptoScanner.Core.Exchange.Mexc.Perpetual;
 /// </summary>
 public class Candle(ExchangeBase api) : CandleBase(api), ICandle
 {
+    /// <summary>
+    /// The 1 minute history ends about 30 days back: on 29-11-2026 BTC_USDT Min1 returned candles for
+    /// 30-10 00:00 and nothing for 29-10 12:00, with success and without an error. 29 days for margin.
+    /// The other intervals reach much further (Min5 had 01-05-2026 on that day) and are left open.
+    /// </summary>
+    public override CandleTime? OldestAvailable(CryptoInterval interval)
+    {
+        if (interval.IntervalPeriod != CryptoIntervalPeriod.interval1m)
+            return null;
+        CandleTime now = CandleTime.AlignFromDateTime(DateTimeOffset.UtcNow.UtcDateTime, 1);
+        return now - 29u * 24 * 60;
+    }
+
+
     public async Task<(bool, int, CandleTime)> GetCandlesForInterval(IDisposable clientBase,
         CryptoSymbol symbol, CryptoInterval interval, CandleTime fetchFrom)
     {

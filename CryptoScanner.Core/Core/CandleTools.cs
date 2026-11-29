@@ -408,9 +408,16 @@ public static class CandleTools
         // whole aggregation would stall the stream thread for as long as it runs.
         if (candleSourceInterval.TryGetFirstAndLastKey(out CandleTime firstCandle, out CandleTime lastCandle))
         {
-            var (firstComplete, firstCandleDate) = IntervalTools.StartOfIntervalCandle3(firstCandle, sourceInterval.Duration, targetInterval.Duration);
+            // The first target candle can be built when it starts exactly on the first source candle; it
+            // is incomplete only when it starts before it. StartOfIntervalCandle3 tells whether the source
+            // candle is the LAST one of its target candle, which is the question for the end, not for the
+            // start. Until 28-11-2026 this read "!firstComplete || ...", a flip from the rename of
+            // 09-12-2024 (it was "firstOutside", holding the same value), so the first target candle was
+            // skipped whenever the first source candle fell on a boundary: one candle missing per interval
+            // at the start of every new listing.
+            var (_, firstCandleDate) = IntervalTools.StartOfIntervalCandle3(firstCandle, sourceInterval.Duration, targetInterval.Duration);
             //firstCandleDateDebug = GetUnixDate(firstCandleDate);
-            if (!firstComplete || firstCandleDate < firstCandle) // Has candles targetComplete and will not be complete and will be flagged as error
+            if (firstCandleDate < firstCandle) // Has candles targetComplete and will not be complete and will be flagged as error
             {
                 firstCandleDate += targetInterval.Duration;
                 //firstCandleDateDebug = GetUnixDate(firstCandleDate);

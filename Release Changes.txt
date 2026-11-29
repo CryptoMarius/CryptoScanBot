@@ -1,6 +1,9 @@
 CryptoScanBot release historie:
 
 26-11-2026 2.7.0
+- Candles: Na een nieuwe notering ontbrak de eerste candle van elk hoger interval; die wordt nu wel afgeleid
+- Candles: Een opvraag van historie die misluktte (netwerkfout) hield op voor die munt en werd nooit herhaald; er zijn nu drie nieuwe pogingen
+- Candles: Een beurs die maar een deel van de historie bewaart (Kraken Spot, Mexc Perpetual) wordt daar niet meer om gevraagd, zodat dat deel niet als stil wordt ingevuld
 - Trader: Funding van perpetuals telt mee in de winst van een positie en in het papersaldo; in de emulator staat het standaard uit en zet je het per wachtrij-regel aan ("Funding": true)
 - Posities: "Position remove stop loss" haalt de stop-loss van één open positie weg; alleen de takeprofit blijft staan
 - Scanner: Een verbinding die even wegvalt krijgt 60 seconden om zelf terug te komen; het hele programma herstartte daardoor twee minuten zonder koersen na een onderbreking van seconden
@@ -19,6 +22,7 @@ CryptoScanBot release historie:
 - Candles: Een kline zonder tijd (Kraken Spot) liet de hele candle-opvraag van die munt mislukken; die ene kline wordt overgeslagen
 - Zones: "Max touches" en "Close zones past the midpoint" zijn één keuze geworden, "Zone closes on": Body through, Body past midpoint of Touches; een fair value gap sluit nu standaard alleen als een candle-body erdoor sluit (was na 2 touches)
 - Chart: Een strategie die alleen een zone vraagt (candlepatroon, failed breakout, supertrend breakout) opent de chart en TradingView op het interval van de geraakte zone
+- Emulator: Het venster met posities toont de stop-loss van de run-instellingen als de strategie er geen meegaf
 - Emulator: "Run again" in de resultaten zet de gekozen runs opnieuw klaar met hun eigen instellingen en verwijdert het origineel na afloop
 - Emulator: De digest en het venster met posities tonen de signaalprijs, de afstand tot de stop-loss en de waarde van een positie die aan het eind nog openstaat
 - Emulator: Een regel uit de wachtrij kan opgeven welke run hij herhaalt; verschilt hij daarvan in iets wat niet is toegestaan, dan wordt hij geweigerd

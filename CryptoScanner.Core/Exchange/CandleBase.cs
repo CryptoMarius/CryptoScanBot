@@ -28,6 +28,14 @@ public class CandleBase(ExchangeBase api)
     private static readonly TimeSpan RateLimitAttemptDelay = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// How often a failed history page (not a rate limit) is asked again in FetchFrom, and the pause
+    /// before each next attempt (times the attempt). Three more attempts over 30 seconds cover a
+    /// dropped connection; an exchange that stays down leaves the rest to the next sync.
+    /// </summary>
+    private const int FetchFailureAttempts = 3;
+    private static readonly TimeSpan FetchFailureDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// The download archive is only used when the api would need more than this many klines calls for
     /// the missing stretch. Below that the api is as quick or quicker (see FetchFrom).
     /// </summary>
@@ -524,8 +532,32 @@ public class CandleBase(ExchangeBase api)
     }
 
 
-    public async Task<(bool anythingAdded, CandleTime askedUpTo)> FetchFrom(CryptoSymbol symbol, CryptoInterval interval, CandleTime unixLoop, CandleTime unixMax)
+    /// <summary>
+    /// The oldest candle of this interval the exchange still serves; null (the default) when its history
+    /// reaches back far enough. Overridden by the exchanges that keep only a limited window.
+    /// </summary>
+    public virtual CandleTime? OldestAvailable(CryptoInterval interval)
     {
+        return null;
+    }
+
+
+    public async Task<(bool anythingAdded, CandleTime askedFrom, CandleTime askedUpTo)> FetchFrom(CryptoSymbol symbol, CryptoInterval interval, CandleTime unixLoop, CandleTime unixMax)
+    {
+        // The part the exchange no longer keeps is not asked at all. Asking it gave nothing, or the newest
+        // window instead (Kraken Spot), and the caller then took the whole stretch for asked and answered:
+        // CandleSync's gap recheck filled 111,836 minutes of Kraken Spot BTCUSD flat after one such
+        // request on 29-11-2026, weeks in which BTC traded every minute.
+        CandleTime? oldest = OldestAvailable(interval);
+        if (oldest.HasValue && unixLoop < oldest.Value)
+        {
+            CandleTime start = IntervalTools.StartOfIntervalCandle(oldest.Value, interval.Duration);
+            if (start < oldest.Value)
+                start += interval.Duration;
+            unixLoop = start;
+        }
+        CandleTime askedFrom = unixLoop;
+
         // Fetch the candles (we have coins starting and stopping, be aware for endless loops)
         // Kind of the same as the CandleBase.GetCandlesForIntervalAsync, but also different because
         // of the symbolInterval.LastCandleSynchronized and calculation of higher interval candles
@@ -588,6 +620,22 @@ public class CandleBase(ExchangeBase api)
                 CandleTime lastDate = minTime;
                 int countBefore = symbolInterval.CandleList.Count;
                 var result = await symbol.Exchange.GetApiInstance().Candle.GetCandlesForInterval(client, symbol, interval, minTime);
+
+                // A page that failed (a network error, an exchange that did not answer) used to end the
+                // fetch of this symbol right here: the loop below sees no progress and breaks, and
+                // nothing ever asks for the rest of the window again. Kraken Perpetual EURUSD stopped on
+                // 18-04-2026 that way, DEXEUSD on 08-07-2026, and both kept a hole of months up to the
+                // start of a later sync window (found 28-11-2026 with the check of CandleSync). The rate
+                // limits are already retried inside GetCandlesForInterval; this is for everything else.
+                for (int attempt = 1; !result.succes && attempt <= FetchFailureAttempts
+                    && !ExchangeBase.CancellationToken.IsCancellationRequested; attempt++)
+                {
+                    GlobalData.AddTextToLogTab($"{symbol.Exchange.Name} {symbol.Name} {interval.Name} fetch from {minTime.ToDateTime()} failed, attempt {attempt + 1} of {FetchFailureAttempts + 1}");
+                    await Task.Delay(FetchFailureDelay * attempt);
+                    result = await symbol.Exchange.GetApiInstance().Candle.GetCandlesForInterval(client, symbol, interval, minTime);
+                }
+                if (!result.succes)
+                    GlobalData.AddTextToLogTab($"{symbol.Exchange.Name} {symbol.Name} {interval.Name} fetch from {minTime.ToDateTime()} FAILED after {FetchFailureAttempts + 1} attempts, the rest of the window is not fetched");
                 unixLoop = result.fetchedUpTo;
 
                 int added = symbolInterval.CandleList.Count - countBefore;
@@ -618,7 +666,7 @@ public class CandleBase(ExchangeBase api)
         //    GlobalData.AddTextToLogTab($"Fetch historical data FetchFrom({symbol.Name}, {interval!.Name}, " +
         //        $"{CandleTools.GetUnixDate(unixLoop).ToLocalTime()}, {CandleTools.GetUnixDate(unixMax).ToLocalTime()}) fetched {totalFetched}");
 
-        return (totalFetched > 0, askedUpTo);
+        return (totalFetched > 0, askedFrom, askedUpTo);
     }
 
 

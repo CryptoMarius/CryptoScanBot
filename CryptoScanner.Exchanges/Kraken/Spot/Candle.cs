@@ -11,6 +11,17 @@ namespace CryptoScanner.Core.Exchange.Kraken.Spot;
 /// </summary>
 public class Candle(ExchangeBase api) : CandleBase(api), ICandle
 {
+    /// <summary>
+    /// The retention window described below: 720 closed candles per interval, counted back from now.
+    /// A few candles of margin, because the window moves on while a request is under way.
+    /// </summary>
+    public override CandleTime? OldestAvailable(CryptoInterval interval)
+    {
+        CandleTime now = CandleTime.AlignFromDateTime(DateTimeOffset.UtcNow.UtcDateTime, 1);
+        return now - (Api.ExchangeOptions.CandleLimit - 5) * interval.Duration;
+    }
+
+
     public async Task<(bool, int, CandleTime)> GetCandlesForInterval(IDisposable clientBase,
         CryptoSymbol symbol, CryptoInterval interval, CandleTime fetchFrom)
     {

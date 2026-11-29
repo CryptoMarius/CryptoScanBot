@@ -38,7 +38,7 @@ namespace CryptoScanner.CandleSync;
 /// whole: the exchange serves only its newest 5000 candles per interval (3.5 days of 1m), so run this
 /// at least every three days.
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private static readonly Regex SymbolProgress = new(@"(\d+)/(\d+)", RegexOptions.Compiled);
     private static bool _lineOpen;
@@ -57,6 +57,12 @@ internal static class Program
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
         Options = ParseArguments(args);
+
+        // --report <candle folder> [--log <log of candle-sync-all>] [--day yyyy-mm-dd]: only the HTML pages
+        // of the checks the syncs of that day wrote (SyncReport), no exchange is touched
+        if (Options.TryGetValue("report", out string? reportCandleFolder))
+            return SyncReport.Run(Path.GetFullPath(reportCandleFolder), Options.GetValueOrDefault("log"), Options.GetValueOrDefault("day"));
+
         if (!Options.TryGetValue("exchange", out string? exchangeName) || !Options.TryGetValue("candles", out string? candleFolder)
             || !Options.TryGetValue("from", out string? fromText)
             || !DateTime.TryParseExact(fromText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime fromDate))
@@ -68,6 +74,10 @@ internal static class Program
             Console.WriteLine("  --scanner   optional: the data folder of a scanner of this exchange, its newest candles are copied first");
             Console.WriteLine("  --symbols   optional, for a trial: only these symbols (comma separated scanner names)");
             Console.WriteLine("  --min-volume optional: the daily volume (in the quote) a new symbol must reach on one day, default 250000");
+            Console.WriteLine("  --backfill  optional, yyyy-mm-dd before --from: only add the older history from that day up to --from,");
+            Console.WriteLine("              once per symbol (no regular sync in that run); afterwards --from can move to that day");
+            Console.WriteLine("Or: CryptoScanBot.CandleSync --report <folder> [--log <log>] [--day yyyy-mm-dd]");
+            Console.WriteLine("  writes the HTML report of the checks of that day (default today) and the index");
             return 2;
         }
         Options.TryGetValue("scanner", out string? scannerFolder);
@@ -80,6 +90,17 @@ internal static class Program
                 return 2;
             }
             MinimalDailyVolume = volume;
+        }
+        DateTime? backfillDate = null;
+        if (Options.TryGetValue("backfill", out string? backfillText))
+        {
+            if (!DateTime.TryParseExact(backfillText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime backfill)
+                || backfill >= fromDate)
+            {
+                Console.WriteLine($"--backfill {backfillText} is not a date (yyyy-mm-dd) before --from {fromText}");
+                return 2;
+            }
+            backfillDate = backfill;
         }
 
         // The scanner's own command line parser is never fed these arguments (it does not know them)
@@ -116,7 +137,7 @@ internal static class Program
 
         try
         {
-            return await RunAsync(exchangeName, Path.GetFullPath(candleFolder), fromDate, scannerFolder, cancel.Token);
+            return await RunAsync(exchangeName, Path.GetFullPath(candleFolder), fromDate, scannerFolder, backfillDate, cancel.Token);
         }
         catch (Exception ex)
         {
@@ -132,12 +153,13 @@ internal static class Program
 
 
     private static async Task<int> RunAsync(string exchangeName, string candleFolder, DateTime fromDate, string? scannerFolder,
-        CancellationToken cancellationToken)
+        DateTime? backfillDate, CancellationToken cancellationToken)
     {
         Stopwatch watch = Stopwatch.StartNew();
         _exchangeLabel = exchangeName.Replace(' ', '.') + " ";
         WriteLine($"CryptoScanBot.CandleSync {GlobalData.AppVersion} - {exchangeName}, candles in {candleFolder}, from {fromDate:yyyy-MM-dd}" +
-            (string.IsNullOrEmpty(scannerFolder) ? ", no scanner" : $", scanner {scannerFolder}"));
+            (string.IsNullOrEmpty(scannerFolder) ? ", no scanner" : $", scanner {scannerFolder}") +
+            (backfillDate.HasValue ? $", backfill from {backfillDate:yyyy-MM-dd}" : ""));
 
         // A work folder of its own for the symbol list and the settings: never an emulator's or a
         // scanner's data folder, those are in use by their own program. Claimed, so two syncs of the
@@ -238,7 +260,8 @@ internal static class Program
 
         // Which symbols: what the emulator database holds 1m of, and of the others of the exchange the
         // ones whose daily volume reached the minimum on at least one day of the period
-        List<CryptoSymbol> symbols = CollectSymbols(out List<CryptoSymbol> candidates, out int unknown);
+        List<string> unknownInstruments = [];
+        List<CryptoSymbol> symbols = CollectSymbols(out List<CryptoSymbol> candidates, out int unknown, unknownInstruments);
 
         // --symbols narrows it down (for a trial on a few coins), before the volume check asks the
         // exchange anything
@@ -249,6 +272,11 @@ internal static class Program
             candidates = candidates.Where(s => wanted.Contains(s.Name)).ToList();
         }
         int present = symbols.Count;
+
+        // --backfill: only the older history of the symbols the database already holds, nothing else
+        if (backfillDate.HasValue)
+            return await BackfillAsync(exchangeName, symbols, fromDate, backfillDate.Value, watch, cancellationToken);
+
         List<CryptoSymbol> added = await SelectByDailyVolumeAsync(candidates, fromDate, cancellationToken);
         if (cancellationToken.IsCancellationRequested)
         {
@@ -311,10 +339,44 @@ internal static class Program
         if (fromScratch > 0)
             WriteLine($"{fromScratch} symbol(s) without an earlier sync: derived from {fromDate:yyyy-MM-dd} on, once");
 
+        // The check of what the database holds after the sync, per symbol right after it is saved
+        // (SyncCheck), written for the HTML report of the day (SyncReport)
+        ExchangeCheck check = new()
+        {
+            Exchange = exchangeName,
+            StartedUtc = DateTime.UtcNow - watch.Elapsed,
+            FromUtc = fromDate,
+            UntilUtc = fetchUntil,
+            Total = symbols.Count,
+            HasFundingHistory = GlobalData.ActiveExchange!.GetApiInstance().Funding != null,
+        };
+
         CandleFetchResult result = await EmulatorCandleSync.FetchCandlesForSymbolsAsync(
             symbols.Select(s => s.Name).ToList(), fromDate, fetchUntil, true, Status, cancellationToken,
-            oneMinuteOnly: true, symbolSaved: symbol => WriteSyncState(countDb.Connection, symbol, fetchUntil));
+            oneMinuteOnly: true, symbolSaved: symbol =>
+            {
+                WriteSyncState(countDb.Connection, symbol, fetchUntil);
+                check.Symbols.Add(SyncCheck.Check(countDb.Connection, symbol, fromDate, fetchUntil, check.HasFundingHistory));
+            });
+        // The repair round: the symbols the check found holes in go through the same fetch once more
+        if (result.Error == null && !result.Cancelled)
+            await RepairAsync(check, countDb.Connection, fromDate, fetchUntil, cancellationToken);
         string elapsed = watch.Elapsed.ToString(@"hh\:mm\:ss");
+
+        check.Done = result.Done;
+        check.Cancelled = result.Cancelled;
+        check.Error = result.Error;
+        check.FinishedUtc = DateTime.UtcNow;
+        try
+        {
+            check.LeftOut = SyncCheck.LeftOut(countDb.Connection, unknownInstruments);
+            check.Save(candleFolder);
+        }
+        catch (Exception ex)
+        {
+            WriteLine($"The check could not be saved: {ex.Message}");
+        }
+
         if (result.Error != null)
         {
             WriteLine($"FAILED after {elapsed}: {result.Error}");
@@ -370,7 +432,7 @@ internal static class Program
     /// holds every symbol the emulator ever registered (Binance Perpetual 922, with 1m of 534).
     /// </para>
     /// </summary>
-    private static List<CryptoSymbol> CollectSymbols(out List<CryptoSymbol> candidates, out int unknown)
+    private static List<CryptoSymbol> CollectSymbols(out List<CryptoSymbol> candidates, out int unknown, List<string> unknownInstruments)
     {
         HashSet<string> instruments = [];
         using (var candleDb = new CandleDatabase(GlobalData.ActiveExchange!))
@@ -413,7 +475,10 @@ internal static class Program
             if (byInstrument.TryGetValue(instrument, out CryptoSymbol? symbol))
                 result.Add(symbol);
             else if (!barometers.Contains(instrument))
+            {
                 unknown++;
+                unknownInstruments.Add(instrument);
+            }
         }
         candidates = byInstrument.Where(pair => !instruments.Contains(pair.Key)).OrderBy(pair => pair.Key).Select(pair => pair.Value).ToList();
         return result;
@@ -491,6 +556,105 @@ internal static class Program
         }
         GlobalData.AddTextToLogTab($"CandleSync: volume check {number}/{candidates.Count} symbol(s), {result.Count} taken, {byTicker} of them on the ticker");
         return result;
+    }
+
+
+    /// <summary>At most this many symbols per exchange go through the repair round in one run; the rest the next run</summary>
+    private const int RepairLimit = 100;
+
+
+    /// <summary>
+    /// The symbols in which the check (<see cref="SyncCheck"/>) found missing candles are fetched once
+    /// more, from the start of the week of their first hole up to the same end as the sync. That is the
+    /// same routine with an earlier start: it reads what the database has, asks the exchange for what is
+    /// not there and was never asked before (EmulatorHistoryAsked) and derives every higher interval
+    /// again. The check then runs again on the result. A hole in the middle of the series is NOT filled
+    /// flat by this: UpdateCandleFetched stops the pointer at the first missing minute and
+    /// BulkAddMissingCandles only fills up to that pointer (measured 28-11-2026 on Kraken Perpetual).
+    /// That is why the holes inside the 1m series are asked of the exchange once more first, and what
+    /// stays empty is filled flat (GapRecheck), before this fetch derives the higher intervals again.
+    /// <para>
+    /// Two causes this mends, both found on 28-11-2026 on Kraken Perpetual: a history fetch that stopped
+    /// on a failed page and was never asked again (EURUSD 18-04 up to 26-10, the regular sync only starts
+    /// at the week of its previous derivation), and the first candle of every interval after a listing
+    /// that BulkCalculateCandles skipped until that day.
+    /// </para>
+    /// </summary>
+    private static async Task RepairAsync(ExchangeCheck check, SqliteConnection connection, DateTime fromDate, DateTime fetchUntil,
+        CancellationToken cancellationToken)
+    {
+        List<SymbolCheck> damaged = check.Symbols.Where(s => s.Error == null && s.Missing > 0).OrderBy(s => s.Name).ToList();
+        if (damaged.Count == 0)
+            return;
+        check.RepairPostponed = Math.Max(0, damaged.Count - RepairLimit);
+        damaged = damaged.Take(RepairLimit).ToList();
+
+        CryptoInterval largest = GlobalData.IntervalList[^1];
+        List<string> names = [];
+        Dictionary<string, (DateTime From, long Missing)> before = [];
+        Dictionary<string, GapRecheck.Result> rechecked = [];
+        int recheckBudget = GapRecheck.ReaskLimit;
+        foreach (SymbolCheck damagedSymbol in damaged)
+        {
+            if (!GlobalData.ActiveExchange!.SymbolListName.TryGetValue(damagedSymbol.Name, out CryptoSymbol? symbol))
+                continue;
+
+            // The holes inside the 1m series first: asked of the exchange once more, and what stays
+            // empty filled flat, so that the fetch below derives the higher intervals over them
+            if (damagedSymbol.Intervals.Count > 0 && damagedSymbol.Intervals[0].Missing > 0)
+            {
+                Status($"Repair: asking the holes of {symbol.Name} again…");
+                GapRecheck.Result recheck = await GapRecheck.RunAsync(connection, symbol, fromDate, fetchUntil,
+                    () => recheckBudget, count => recheckBudget -= count, cancellationToken);
+                if (recheck.Gaps > 0)
+                    rechecked[symbol.Name] = recheck;
+            }
+            DateTime firstGap = damagedSymbol.Intervals.SelectMany(i => i.Gaps).Select(g => g.From)
+                .DefaultIfEmpty(damagedSymbol.First1m ?? fromDate).Min();
+            CandleTime from = IntervalTools.StartOfIntervalCandle(CandleTime.AlignFromDateTime(firstGap, 1), largest.Duration);
+            foreach (CryptoSymbolInterval symbolInterval in symbol.Data.SymbolIntervalList)
+                symbolInterval.LastCandleSynchronized = from;
+            names.Add(symbol.Name);
+            before[symbol.Name] = (from.ToDateTime(), damagedSymbol.Missing);
+        }
+
+        WriteLine($"Repair: {names.Count} symbol(s) with missing candles are fetched again from the week of their first hole" +
+            (check.RepairPostponed > 0 ? $" ({check.RepairPostponed} more the next run)" : ""));
+        CandleFetchResult repair = await EmulatorCandleSync.FetchCandlesForSymbolsAsync(
+            names, fromDate, fetchUntil, true, Status, cancellationToken,
+            oneMinuteOnly: true, symbolSaved: symbol =>
+            {
+                WriteSyncState(connection, symbol, fetchUntil);
+                SymbolCheck again = SyncCheck.Check(connection, symbol, fromDate, fetchUntil, check.HasFundingHistory);
+                (DateTime From, long Missing) old = before[symbol.Name];
+                again.RepairFrom = old.From;
+                again.MissingBeforeRepair = old.Missing;
+                if (rechecked.TryGetValue(symbol.Name, out GapRecheck.Result? recheck))
+                {
+                    again.RecheckGaps = recheck.Gaps;
+                    again.RecheckMinutes = recheck.Minutes;
+                    again.RecheckCandlesBack = recheck.CandlesBack;
+                    again.RecheckFlatFilled = recheck.FlatFilled;
+                    again.RecheckNotAsked = recheck.NotAsked;
+                    again.RecheckAnswered = recheck.Answered;
+                }
+                int index = check.Symbols.FindIndex(s => s.Name == symbol.Name);
+                if (index >= 0)
+                    check.Symbols[index] = again;
+                else
+                    check.Symbols.Add(again);
+            });
+
+        List<SymbolCheck> repaired = check.Symbols.Where(s => s.RepairFrom.HasValue).ToList();
+        WriteLine($"Repair: {repair.Done}/{repair.Total} symbol(s) fetched again, {repaired.Count(s => s.Missing == 0)} complete now, " +
+            $"{repaired.Count(s => s.Missing > 0)} still missing candles ({repaired.Sum(s => s.MissingBeforeRepair ?? 0):N0} -> {repaired.Sum(s => s.Missing):N0})" +
+            (repair.Error != null ? $", FAILED: {repair.Error}" : ""));
+        if (rechecked.Count > 0)
+            WriteLine($"Repair: holes inside the 1m series of {rechecked.Count} symbol(s): {rechecked.Values.Sum(r => r.Answered):N0} inside a period " +
+                $"the exchange had already answered (filled flat without asking), the rest asked again; {rechecked.Values.Sum(r => r.Gaps):N0} hole(s) of " +
+                $"{rechecked.Values.Sum(r => r.Minutes):N0} minute(s), {rechecked.Values.Sum(r => r.CandlesBack):N0} candle(s) came back, " +
+                $"{rechecked.Values.Sum(r => r.FlatFilled):N0} minute(s) stayed empty and were filled flat" +
+                (rechecked.Values.Sum(r => r.NotAsked) > 0 ? $", {rechecked.Values.Sum(r => r.NotAsked):N0} hole(s) left for the next run" : ""));
     }
 
 

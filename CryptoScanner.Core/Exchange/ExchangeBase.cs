@@ -64,8 +64,21 @@ public interface ICandle
     /// (CryptoSymbolInterval.RememberHistoryAsked), and may only do so for the part that was really
     /// requested - the loop can stop early when a symbol runs out of history.
     /// </para>
+    /// <para>
+    /// askedFrom is where the requests really started: later than <paramref name="unixLoop"/> when the
+    /// exchange no longer keeps that part (<see cref="OldestAvailable"/>). That part was not asked, so it
+    /// must not be recorded as asked either.
+    /// </para>
     /// </summary>
-    public Task<(bool anythingAdded, CandleTime askedUpTo)> FetchFrom(CryptoSymbol symbol, CryptoInterval interval, CandleTime unixLoop, CandleTime unixMax);
+    public Task<(bool anythingAdded, CandleTime askedFrom, CandleTime askedUpTo)> FetchFrom(CryptoSymbol symbol, CryptoInterval interval, CandleTime unixLoop, CandleTime unixMax);
+
+    /// <summary>
+    /// The oldest candle of this interval the exchange still serves, for an exchange that keeps only a
+    /// limited window of history (Kraken Spot: 720 candles, Mexc Perpetual: about 30 days of 1m). Null
+    /// when its history reaches back far enough. A request before this moment does not come back empty
+    /// because nothing traded: the exchange simply has nothing any more.
+    /// </summary>
+    public CandleTime? OldestAvailable(CryptoInterval interval);
 }
 
 /// <summary>
