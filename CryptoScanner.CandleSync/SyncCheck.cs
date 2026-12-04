@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 using CryptoScanner.Core.Core;
@@ -33,9 +34,32 @@ internal sealed class ExchangeCheck
     public int RepairPostponed { get; set; }
     public List<SymbolCheck> Symbols { get; set; } = [];
     public List<LeftOutSymbol> LeftOut { get; set; } = [];
+    /// <summary>The sample of stored candles laid next to the exchange (ContentCheck, since 02-12-2026); null in older checks</summary>
+    public ContentResult? Content { get; set; }
+    /// <summary>
+    /// The local start of the run this sync belongs to: the start of candle-sync-all (--run), or the
+    /// start of this sync itself when it ran on its own. The report has one page per run.
+    /// </summary>
+    public DateTime? RunStartedLocal { get; set; }
 
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    /// <summary>The run stamp candle-sync-all passes with --run (sortable, independent of the regional date format)</summary>
+    public const string RunStampFormat = "yyyyMMddHHmmss";
+    /// <summary>The name of the data folder, page and log copy of one run</summary>
+    public const string RunNameFormat = "yyyy-MM-dd_HHmmss";
+    /// <summary>The name of the data folder of one day, from before 30-11-2026 when the report had a page per day</summary>
+    public const string DayNameFormat = "yyyy-MM-dd";
+
+    public static bool TryParseRunStamp(string? text, out DateTime localStart)
+        => DateTime.TryParseExact(text, RunStampFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out localStart);
+
+    public static string RunName(DateTime localStart) => localStart.ToString(RunNameFormat, CultureInfo.InvariantCulture);
+
+    /// <summary>The folder of the report data of one run (or of one day, the older pages): &lt;candles&gt;\CandleSync\Report\data\&lt;name&gt;</summary>
+    public static string DataFolder(string candleFolder, string name)
+        => Path.Combine(SyncReport.ReportFolder(candleFolder), "data", name);
 
     /// <summary>The folder of the report data of one day: &lt;candles&gt;\CandleSync\Report\data\yyyy-MM-dd</summary>
     public static string DayFolder(string candleFolder, DateTime localDay)
@@ -44,7 +68,8 @@ internal sealed class ExchangeCheck
 
     public void Save(string candleFolder)
     {
-        string folder = DayFolder(candleFolder, StartedUtc.ToLocalTime());
+        RunStartedLocal ??= StartedUtc.ToLocalTime();
+        string folder = DataFolder(candleFolder, RunName(RunStartedLocal.Value));
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, Exchange + ".json");
         File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
@@ -96,6 +121,8 @@ internal sealed class SymbolCheck
     public int? RecheckNotAsked { get; set; }
     /// <summary>Holes inside a period the exchange had already answered, filled flat without a new request</summary>
     public int? RecheckAnswered { get; set; }
+    /// <summary>The page requests the second look used (since 02-12-2026)</summary>
+    public int? RecheckRequests { get; set; }
 
     public long Missing => Intervals.Sum(i => i.Missing);
 }
@@ -128,6 +155,7 @@ internal sealed class LeftOutSymbol
 {
     public string Instrument { get; set; } = "";
     public string? Name { get; set; }
+    public DateTime? First1m { get; set; }
     public DateTime? Last1m { get; set; }
 }
 
@@ -270,7 +298,7 @@ internal static class SyncCheck
         => check.Gaps.Add(new CandleGap { From = ToDate(from), To = ToDate(to), Candles = (to - from) / duration + 1 });
 
 
-    /// <summary>The symbols with 1m in the database that were not synced, with their last 1m candle.</summary>
+    /// <summary>The symbols with 1m in the database that were not synced, with their first and last 1m candle.</summary>
     public static List<LeftOutSymbol> LeftOut(SqliteConnection connection, IEnumerable<string> instruments)
     {
         List<LeftOutSymbol> result = [];
@@ -279,7 +307,8 @@ internal static class SyncCheck
         {
             LeftOutSymbol item = new() { Instrument = instrument };
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = "SELECT s.Name, (SELECT MAX(c.OpenTime) FROM Candle c WHERE c.SymbolId = s.SymbolId AND c.IntervalId = $Interval) " +
+            cmd.CommandText = "SELECT s.Name, (SELECT MAX(c.OpenTime) FROM Candle c WHERE c.SymbolId = s.SymbolId AND c.IntervalId = $Interval), " +
+                "(SELECT MIN(c.OpenTime) FROM Candle c WHERE c.SymbolId = s.SymbolId AND c.IntervalId = $Interval) " +
                 "FROM Symbol s WHERE s.ExchangeName = $Key";
             cmd.Parameters.AddWithValue("$Key", instrument);
             cmd.Parameters.AddWithValue("$Interval", oneMinuteId);
@@ -288,6 +317,7 @@ internal static class SyncCheck
             {
                 item.Name = reader.IsDBNull(0) ? null : reader.GetString(0);
                 item.Last1m = reader.IsDBNull(1) ? null : ToDate(reader.GetInt64(1));
+                item.First1m = reader.IsDBNull(2) ? null : ToDate(reader.GetInt64(2));
             }
             result.Add(item);
         }

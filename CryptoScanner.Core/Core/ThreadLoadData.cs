@@ -370,7 +370,7 @@ public class ThreadLoadData
                 //CalculateMissingCandles();
 
                 CandleTime currentTime = CandleTime.AlignFromDateTime(GlobalData.Clock.UtcNow, 1);
-                TradingRules.CheckTradingRules(activeExchange.Data.PauseTrading, currentTime, 1);
+                TradingRules.CheckTradingRules(activeExchange.Data, CryptoTradeSide.Long, currentTime, 1); // calculates both sides
 
                 //************************************************************************************
                 // Nu we de achterstand ingehaald hebben kunnen/mogen we analyseren (signals maken)

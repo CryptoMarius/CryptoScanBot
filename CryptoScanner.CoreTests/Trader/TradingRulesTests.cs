@@ -1,4 +1,4 @@
-using CryptoScanner.Core.Core;
+﻿using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Trader;
@@ -32,11 +32,12 @@ public class TradingRulesTests : TestBase
     [TestMethod]
     public void CheckTradingRules_NoPause_ReturnsTrue()
     {
-        var pause = new PauseRule();
+        var data = new CryptoExchangeData();
+        var pause = data.PauseTradingLong;
         CandleTime candleDate = new(1000);
         uint duration = 1; // 1m candle
 
-        bool result = TradingRules.CheckTradingRules(pause, candleDate, duration);
+        bool result = TradingRules.CheckTradingRules(data, CryptoTradeSide.Long, candleDate, duration);
 
         Assert.IsTrue(result, "Should return true when no pause rules are configured");
     }
@@ -44,7 +45,8 @@ public class TradingRulesTests : TestBase
     [TestMethod]
     public void CheckTradingRules_ActivePause_ReturnsFalse()
     {
-        var pause = new PauseRule();
+        var data = new CryptoExchangeData();
+        var pause = data.PauseTradingLong;
         CandleTime candleDate = new(1000);
         uint duration = 1;
 
@@ -53,7 +55,7 @@ public class TradingRulesTests : TestBase
         pause.Until = closeTime.AddMinutes(10);
         pause.Calculated = closeTime;
 
-        bool result = TradingRules.CheckTradingRules(pause, candleDate, duration);
+        bool result = TradingRules.CheckTradingRules(data, CryptoTradeSide.Long, candleDate, duration);
 
         Assert.IsFalse(result, "Should return false when pause is active (Until > current close time)");
     }
@@ -61,7 +63,8 @@ public class TradingRulesTests : TestBase
     [TestMethod]
     public void CheckTradingRules_ExpiredPause_ReturnsTrue()
     {
-        var pause = new PauseRule();
+        var data = new CryptoExchangeData();
+        var pause = data.PauseTradingLong;
         CandleTime candleDate = new(2000);
         uint duration = 1;
 
@@ -70,7 +73,7 @@ public class TradingRulesTests : TestBase
         pause.Until = closeTime.AddMinutes(-5);
         pause.Calculated = closeTime;
 
-        bool result = TradingRules.CheckTradingRules(pause, candleDate, duration);
+        bool result = TradingRules.CheckTradingRules(data, CryptoTradeSide.Long, candleDate, duration);
 
         Assert.IsTrue(result, "Should return true when pause has expired (Until < current close time)");
     }
@@ -78,16 +81,17 @@ public class TradingRulesTests : TestBase
     [TestMethod]
     public void CheckTradingRules_Caching_SkipsRecalculation()
     {
-        var pause = new PauseRule();
+        var data = new CryptoExchangeData();
+        var pause = data.PauseTradingLong;
         CandleTime candleDate = new(1000);
         uint duration = 1;
 
         // First call: triggers calculation
-        bool result1 = TradingRules.CheckTradingRules(pause, candleDate, duration);
+        bool result1 = TradingRules.CheckTradingRules(data, CryptoTradeSide.Long, candleDate, duration);
         DateTime firstCalc = pause.Calculated!.Value;
 
         // Second call with SAME candleDate: should NOT recalculate
-        bool result2 = TradingRules.CheckTradingRules(pause, candleDate, duration);
+        bool result2 = TradingRules.CheckTradingRules(data, CryptoTradeSide.Long, candleDate, duration);
 
         Assert.AreEqual(firstCalc, pause.Calculated!.Value,
             "Calculated timestamp should not change when called with the same candle time");
@@ -97,16 +101,17 @@ public class TradingRulesTests : TestBase
     [TestMethod]
     public void CheckTradingRules_NewCandle_RecalculatesIfNeeded()
     {
-        var pause = new PauseRule();
+        var data = new CryptoExchangeData();
+        var pause = data.PauseTradingLong;
         CandleTime candleDate1 = new(1000);
         CandleTime candleDate2 = new(1001);
         uint duration = 1;
 
-        TradingRules.CheckTradingRules(pause, candleDate1, duration);
+        TradingRules.CheckTradingRules(data, CryptoTradeSide.Long, candleDate1, duration);
         DateTime firstCalc = pause.Calculated!.Value;
 
         // Advance to a new candle — should recalculate
-        TradingRules.CheckTradingRules(pause, candleDate2, duration);
+        TradingRules.CheckTradingRules(data, CryptoTradeSide.Long, candleDate2, duration);
         DateTime secondCalc = pause.Calculated!.Value;
 
         Assert.AreNotEqual(firstCalc, secondCalc,
@@ -135,11 +140,12 @@ public class TradingRulesTests : TestBase
 
         try
         {
-            var pause = new PauseRule();
+            var data = new CryptoExchangeData();
+        var pause = data.PauseTradingLong;
             CandleTime candleDate = new(1000);
             uint duration = 1;
 
-            bool result = TradingRules.CheckTradingRules(pause, candleDate, duration);
+            bool result = TradingRules.CheckTradingRules(data, CryptoTradeSide.Long, candleDate, duration);
 
             Assert.IsTrue(result,
                 "Should return true when the configured symbol doesn't exist on the exchange");

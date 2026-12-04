@@ -13,8 +13,7 @@ public class HeikinAshiConfigView : IConfigView
     // The same two strings the header of StrategyHeikinAshiTabView.axaml shows.
     public string StrategyTitle => "HEIKINASHI – Heikin Ashi trend";
     public string StrategyDescription => "The Heikin Ashi candle turning with the higher interval on the same colour opens the position, the first candle of the other colour or with a wick on the other side closes it";
-    // No wiki page yet.
-    public string? WikiUrl => null;
+    public string WikiUrl => "https://github.com/CryptoMarius/CryptoScanBot/wiki/Heikin-Ashi-Trend-(HeikinAshi)";
 
     public object CreateSettingsView()
     {

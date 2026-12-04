@@ -41,6 +41,7 @@ public partial class MainWindowViewModel : ObservableObject
             if (GlobalData.Settings.Signal.Active != value)
             {
                 GlobalData.Settings.Signal.Active = value;
+                GlobalData.SaveConfigurationAfterSwitch();
                 OnPropertyChanged(nameof(AnalyzerActive));
                 GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
             }
@@ -57,6 +58,7 @@ public partial class MainWindowViewModel : ObservableObject
             if (GlobalData.Settings.Signal.SoundsActive != value)
             {
                 GlobalData.Settings.Signal.SoundsActive = value;
+                GlobalData.SaveConfigurationAfterSwitch();
                 OnPropertyChanged(nameof(SoundsActive));
                 GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
             }
@@ -73,6 +75,7 @@ public partial class MainWindowViewModel : ObservableObject
             if (GlobalData.Settings.Trading.Active != value)
             {
                 GlobalData.Settings.Trading.Active = value;
+                GlobalData.SaveConfigurationAfterSwitch();
                 OnPropertyChanged(nameof(TraderActive));
                 GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
             }

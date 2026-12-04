@@ -18,6 +18,11 @@ public class PauseTradingRule
     // rule's own interval. Live the base interval is 1m, so it equals minutes there; an emulator run on a
     // 5m/15m base multiplies it accordingly.
     public int CoolDown { get; set; }
+
+    // Which move counts and which side it pauses (04-12-2026). Both is the original rule: the range
+    // between high and low, so a fast rise paused longs and a fast fall paused shorts as well. Down
+    // pauses only long, Up only short. Settings and runs from before keep Both.
+    public CryptoPauseDirection Direction { get; set; } = CryptoPauseDirection.Both;
 }
 
 

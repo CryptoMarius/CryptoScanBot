@@ -247,6 +247,52 @@ public class AssetAdjustmentTests : TestBase
     }
 
 
+    /// <summary>
+    /// After a "start over" the live capital line begins on the day of that reset: the days before it
+    /// belong to an account that was thrown away, and drawing them made a reset look like a crash.
+    /// </summary>
+    [TestMethod]
+    public void The_capital_line_starts_on_the_last_reset()
+    {
+        using CryptoDatabase database = Arrange(out CryptoSymbol _);
+        IClock previousClock = GlobalData.Clock;
+        CryptoQuoteData quoteData = GlobalData.AddQuoteData("USDT");
+        bool previousFetchCandles = quoteData.FetchCandles;
+        try
+        {
+            // ResetAssets only hands the start capital to quote coins that are actually traded
+            quoteData.FetchCandles = true;
+
+            // Day one: the old account
+            GlobalData.Clock = new EmulatorClock { UtcNow = Day };
+            SetBalance("USDT", 18790m);
+            AssetSnapshotTools.Capture(GlobalData.ActiveExchange!, Day);
+
+            // Day three, in the evening: start over with 4.000, and the snapshot of that day is redone
+            GlobalData.Clock = new EmulatorClock { UtcNow = Day.AddDays(2).AddHours(18) };
+            PaperAssets.ResetAssets(GlobalData.ActiveExchange!, 4000m, []);
+            AssetSnapshotTools.Capture(GlobalData.ActiveExchange!, Day.AddDays(2));
+
+            // Day four: the new account goes on
+            GlobalData.Clock = new EmulatorClock { UtcNow = Day.AddDays(3) };
+            AssetSnapshotTools.Capture(GlobalData.ActiveExchange!, Day.AddDays(3));
+
+            List<AssetSnapshotTools.AssetSnapshotDay> days = LoadTestDays();
+            Assert.AreEqual(2, days.Count, "the day before the reset is left out");
+            Assert.AreEqual(Day.AddDays(2), days[0].Date);
+            Assert.AreEqual(4000m, days[0].Value, "the line starts on the new start capital");
+            Assert.AreEqual(0m, days[0].Adjustment, "the bookings of the reset are part of the starting point");
+            Assert.AreEqual(0m, days[1].Adjustment);
+            Assert.AreEqual(4000m, days[1].ValueWithoutAdjustments);
+        }
+        finally
+        {
+            quoteData.FetchCandles = previousFetchCandles;
+            GlobalData.Clock = previousClock;
+        }
+    }
+
+
     [TestMethod]
     public void A_correction_that_changes_nothing_is_not_recorded()
     {

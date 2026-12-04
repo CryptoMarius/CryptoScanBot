@@ -464,7 +464,8 @@ public class CandleBase(ExchangeBase api)
 
                 // LastCandleSynchronized alway's has a value (minimum period start or last synched)
                 CandleTime fetchFrom = symbolInterval.LastCandleSynchronized.Value;
-                var (_, _, fetchedUpTo) = await Api.Candle.GetCandlesForInterval(client, symbol, interval, fetchFrom);
+                //var (_, _, fetchedUpTo) = await Api.Candle.GetCandlesForInterval(client, symbol, interval, fetchFrom);
+                var (success, count, fetchedUpTo) = await Api.Candle.GetCandlesForInterval(client, symbol, interval, fetchFrom);
                 symbolInterval.LastCandleSynchronized = fetchedUpTo;
 
                 //await symbol.Data.CandleLock.WaitAsync();
@@ -477,8 +478,24 @@ public class CandleBase(ExchangeBase api)
                 //    symbol.Data.CandleLock.Release();
                 //}
 
-                if (symbolInterval.LastCandleSynchronized == fetchFrom) // not moving forward
-                    break;
+                //if (symbolInterval.LastCandleSynchronized == fetchFrom) // not moving forward
+                //    break;
+                //if (symbolInterval.LastCandleSynchronized == fetchFrom) // not moving forward
+                // Since 04-12-2026 also a step back: a window further inside a halt is answered with the page
+                // before the halt, fetchedUpTo then lies before fetchFrom, and the loop jumped between the
+                // two windows forever (Bybit GRAMUSDT spot, CandleSync of 04-12-2026). Never back.
+                if (symbolInterval.LastCandleSynchronized <= fetchFrom) // not moving forward
+                {
+                    symbolInterval.LastCandleSynchronized = fetchFrom;
+                    // Since 03-12-2026: a window the exchange has nothing in is stepped over (see NextAfterEmptyWindow)
+                    CandleTime? next = NextAfterEmptyWindow(symbolInterval, interval, fetchFrom, success, count,
+                        ExchangeBase.ExchangeOptions.CandleLimit, currentTime);
+                    if (next == null)
+                        break;
+                    GlobalData.AddTextToLogTab($"{symbol.Exchange.Name} {symbol.Name} {interval.Name} no candles from {fetchFrom.ToDateTime()} " +
+                        $"up to {next.Value.ToDateTime()} (a full page before that window), the fetch goes on from there");
+                    symbolInterval.LastCandleSynchronized = next;
+                }
 
                 // The session was stopped. Leaving the loop (instead of returning) on purpose: the
                 // administration below has to run for the part that was fetched, exactly like it does
@@ -529,6 +546,73 @@ public class CandleBase(ExchangeBase api)
         {
             symbol.Data.CandleLock.Release();
         }
+    }
+
+
+    /// <summary>
+    /// Where a fetch loop goes on after a page that brought no progress, or null to stop as before.
+    /// <para>
+    /// Since 03-12-2026. Bybit answers a window without any candle (a market halted for longer than one
+    /// page, GRAMUSDT spot from 16-06 08:04 up to 22-06-2026) with the full page of candles before that
+    /// window. Its Candle.cs then reports the start of the window as fetched up to, the loop saw no
+    /// progress and stopped, and every next round asked the same window again: LastCandleSynchronized
+    /// stayed at the start of the halt and the history after it was never fetched.
+    /// </para>
+    /// <para>
+    /// Only a successful and full page (<paramref name="candleLimit"/> candles) with not a single candle
+    /// inside the window it was asked for counts as such an answer. The window is then stepped over, up to
+    /// the minute after it but never past <paramref name="limit"/>; what lies in it is filled flat by
+    /// BulkAddMissingCandles like every other minute without a trade. A failed request, a page that was
+    /// not full, or a window that holds any candle keeps the old behaviour: stop, the next round asks again.
+    /// </para>
+    /// </summary>
+    public static CandleTime? NextAfterEmptyWindow(CryptoSymbolInterval symbolInterval, CryptoInterval interval,
+        CandleTime fetchFrom, bool success, int count, int candleLimit, CandleTime limit)
+    {
+        if (!success || candleLimit <= 0 || count < candleLimit)
+            return null;
+
+        CandleTime windowEnd = fetchFrom + (candleLimit - 1) * interval.Duration;
+        for (CandleTime time = fetchFrom; time <= windowEnd; time += interval.Duration)
+        {
+            if (symbolInterval.CandleList.ContainsKey(time))
+                return null;
+        }
+
+        CandleTime next = windowEnd + interval.Duration;
+        if (next > limit)
+            next = limit;
+        if (next <= fetchFrom)
+            return null;
+        return next;
+    }
+
+
+    /// <summary>
+    /// Up to which minute (inclusive) one page proves the exchange had no candle the series lacks, for the
+    /// window <paramref name="from"/>..<paramref name="pageEnd"/> that was asked; below
+    /// <paramref name="from"/> when it proves nothing of that window.
+    /// <para>
+    /// A page that was not full proves the whole window (up to the last complete minute), except its last
+    /// minute: Okx took the end of the window as exclusive (02-12-2026). A full page proves nothing beyond
+    /// its newest candle inside the window.
+    /// </para>
+    /// <para>
+    /// Since 04-12-2026: a full page without a candle in the window but with candles before it proves the
+    /// whole window as well. Such an answer only comes from an exchange that counts back from the end of the
+    /// window: Bybit answers a window inside a halt with the newest candles up to the end of that window, the
+    /// newest of them the last trade before the halt (GRAMUSDT, asked 21-06-2026 04:44, newest candle
+    /// 16-06-2026 08:03). So nothing traded between that candle and the end of the window. An exchange that
+    /// counts from the start of the window never returns a candle before it, so nothing changes there.
+    /// </para>
+    /// </summary>
+    public static long PageAnsweredUpTo(long from, long pageEnd, int count, int pageSize,
+        long? newestInWindow, bool candlesBeforeWindow, long lastCompleteMinute)
+    {
+        long newest = newestInWindow ?? from - 1;
+        if (count < pageSize || (newestInWindow == null && candlesBeforeWindow))
+            return Math.Min(Math.Max(newest, pageEnd - 1), lastCompleteMinute);
+        return newest;
     }
 
 
@@ -654,8 +738,22 @@ public class CandleBase(ExchangeBase api)
                 while (symbolInterval.CandleList!.ContainsKey(unixLoop))
                     unixLoop += interval.Duration;
 
-                if (unixLoop == minTime) // not moving forward
-                    break;
+                //if (unixLoop == minTime) // not moving forward
+                //    break;
+                //if (unixLoop == minTime) // not moving forward
+                // Since 04-12-2026 also a step back (see the loop in GetCandlesForIntervalAsync). Never back.
+                if (unixLoop <= minTime) // not moving forward
+                {
+                    unixLoop = minTime;
+                    // Since 03-12-2026: a window the exchange has nothing in is stepped over (see NextAfterEmptyWindow)
+                    CandleTime? next = NextAfterEmptyWindow(symbolInterval, interval, minTime, result.succes, result.count,
+                        ExchangeBase.ExchangeOptions.CandleLimit, unixMax);
+                    if (next == null)
+                        break;
+                    GlobalData.AddTextToLogTab($"{symbol.Exchange.Name} {symbol.Name} {interval.Name} no candles from {minTime.ToDateTime()} " +
+                        $"up to {next.Value.ToDateTime()} (a full page before that window), the fetch goes on from there");
+                    unixLoop = next.Value;
+                }
 
                 askedUpTo = unixLoop;
             }

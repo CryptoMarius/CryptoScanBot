@@ -29,7 +29,16 @@ public class PositionMonitor : IDisposable
     // De sluittijd van deze candle (als DateTime) - De CurrentTime bij backtesting
     public DateTime LastCandle1mCloseTimeDate { get; set; }
     public CryptoDatabase Database { get; set; } = new();
-    public bool PauseBecauseOfTradingRules { get; set; } = false;
+    // Per side since 04-12-2026 (a rule with a direction pauses only one side)
+    public bool PauseBecauseOfTradingRulesLong { get; set; } = false;
+    public bool PauseBecauseOfTradingRulesShort { get; set; } = false;
+
+    private void CheckPauseBecauseOfTradingRules()
+    {
+        var data = GlobalData.ActiveExchange!.Data;
+        PauseBecauseOfTradingRulesLong = !TradingRules.CheckTradingRules(data, CryptoTradeSide.Long, LastCandle1m.OpenTime, BaseIntervalDuration);
+        PauseBecauseOfTradingRulesShort = !TradingRules.CheckTradingRules(data, CryptoTradeSide.Short, LastCandle1m.OpenTime, BaseIntervalDuration);
+    }
     public uint BaseIntervalDuration { get; }
 
 
@@ -366,13 +375,7 @@ public class PositionMonitor : IDisposable
         }
 
         // Check the trading rules of the user (a quick drop of a symbol causes a pause)
-        if (!TradingRules.CheckTradingRules(GlobalData.ActiveExchange!.Data.PauseTrading, LastCandle1m.OpenTime, BaseIntervalDuration))
-        {
-            reaction = $"paused because of {GlobalData.ActiveExchange!.Data.PauseTrading.Text}";
-            GlobalData.AddTextToLogTab($"{text} {reaction} (removed)");
-            Symbol.ClearSignals();
-            return;
-        }
+        // Since 04-12-2026 per side, inside the loop below: a rule with a direction pauses only one side
 
 
         //GlobalData.AddTextToLogTab("Monitor " + symbol.Name); te druk in de log
@@ -391,6 +394,14 @@ public class PositionMonitor : IDisposable
                 foreach (CryptoSignal signal in OrderSignals(symbolInterval.SignalList.ToList(), Symbol.LastPrice!.Value))
                 {
                     text = "Monitor " + signal.DisplayText + " price=" + lastPrice;
+
+                    // The trading rules of the user, for the side of this signal (a quick drop of a symbol causes a pause)
+                    if (!TradingRules.CheckTradingRules(GlobalData.ActiveExchange!.Data, signal.Side, LastCandle1m.OpenTime, BaseIntervalDuration))
+                    {
+                        GlobalData.AddTextToLogTab($"{text} paused because of {GlobalData.ActiveExchange!.Data.GetPauseTrading(signal.Side).Text} (removed)");
+                        symbolInterval.SignalList.Remove(signal);
+                        continue;
+                    }
 
 
                     // Does the user want to trade on this interval
@@ -489,7 +500,9 @@ public class PositionMonitor : IDisposable
                         // Room for another position on this coin (Trading.MaxPositionsPerCoin): the signal
                         // opens one of its own next to the open ones, long or short. With the default of 1
                         // there is never room once a position is open, and everything below is unchanged.
-                        List<CryptoPosition> coinPositions = PositionTools.OrdinaryPositionsOf(GlobalData.ActiveExchange!, Symbol);
+                        // A position its strategy already asked out of is left out: it closes on the next
+                        // minute, so the signal goes the way of an empty coin (PositionTools.OccupyingPositionsOf).
+                        List<CryptoPosition> coinPositions = PositionTools.OccupyingPositionsOf(GlobalData.ActiveExchange!, Symbol);
                         if (coinPositions.Count > 0 && coinPositions.Count < PositionTools.MaxPositionsPerCoin)
                         {
                             bool stop = await OpenNewPositionAsync(signal, symbolInterval, text, false);
@@ -939,6 +952,14 @@ public class PositionMonitor : IDisposable
             PositionTools.ExtendPosition(Database, position, CryptoPartPurpose.Entry,
                 signal.Interval, signal.Strategy, entryPrice, LastCandle1mCloseTimeDate);
 
+            // The signal is used up now that it has a position (04-12-2026). Left in the list it was
+            // judged again on every close of its interval until it expired, and while the entry was
+            // still waiting that meant replacing its own position: run 2528 cancelled 4.018 15m
+            // positions only to reopen them on the same signal and price, so a 15m entry stayed on
+            // the book for up to 76 minutes instead of 46, and Altrady got a close and a new open
+            // each time. A newer signal still replaces a waiting entry; only this one is done.
+            SignalUsedUp(symbolInterval, signal);
+
             // Off-by-one diagnostic: compare the entry candle to the signal's trigger
             // candle. delayCandles == 1 means we entered at the trigger candle's close
             // (= next candle open, on time); == 2 means one candle too late.
@@ -963,6 +984,16 @@ public class PositionMonitor : IDisposable
         GlobalData.SendMvvmMessage(new PositionIsCreatedMessage(position!));
         GlobalData.PositionCreated?.Invoke(position!);
         return true;
+    }
+
+
+    /// <summary>
+    /// Takes the signal that just opened a position out of its interval's list, and nothing else:
+    /// the signals of other intervals, and any other signal in the same list, stay to be judged.
+    /// </summary>
+    internal static void SignalUsedUp(CryptoSymbolInterval symbolInterval, CryptoSignal signal)
+    {
+        symbolInterval.SignalList.Remove(signal);
     }
 
 
@@ -2837,7 +2868,8 @@ public class PositionMonitor : IDisposable
             {
                 // Prepare checks if we have a valid candle in the interval (from the part or position)
                 // A standing entry is a limit order on the signal price by definition (StrategyRegistration.StandingEntry)
-                if (!PauseBecauseOfTradingRules && part.Purpose == CryptoPartPurpose.Entry)
+                bool pausedByTradingRules = position.Side == CryptoTradeSide.Long ? PauseBecauseOfTradingRulesLong : PauseBecauseOfTradingRulesShort;
+                if (!pausedByTradingRules && part.Purpose == CryptoPartPurpose.Entry)
                     await HandleEntryPart(position, part, RegisterAlgorithms.HasStandingEntry(position.Strategy)
                         ? CryptoOrderType.Limit : GlobalData.Settings.Trading.EntryOrderType);
 
@@ -3210,7 +3242,7 @@ public class PositionMonitor : IDisposable
     public async Task CheckThePosition(CryptoPosition position)
     {
         // Pauzeren vanwege de trading regels of te lage barometer
-        PauseBecauseOfTradingRules = !TradingRules.CheckTradingRules(GlobalData.ActiveExchange!.Data.PauseTrading, LastCandle1m.OpenTime, BaseIntervalDuration);
+        CheckPauseBecauseOfTradingRules();
 
         // Profiling: sub-breakdown of the positionCheck bucket's "other" path (see PipelineProfiler).
         // Runs on every candle that has an open position (not gated behind ForceCheckPosition like
@@ -3584,8 +3616,15 @@ public class PositionMonitor : IDisposable
             // judging the coin while it holds some, its next position comes from a new signal.
             // Since Trading.MaxPositionsPerCoin: skip only once the coin is full and none of its
             // positions is still waiting. With the default of 1 that is the old rule exactly.
-            skipSignals = ordinaryPositions.Count >= PositionTools.MaxPositionsPerCoin
-                && !ordinaryPositions.Exists(p => p.Status < CryptoPositionStatus.Trading);
+            // A position its strategy asked out of (CheckStrategyExit above, on this same candle) does
+            // not count: it closes on the next minute, and the signal of the other side belongs to this
+            // candle (PositionTools.OccupyingPositionsOf). Filtered here rather than fetched again, the
+            // list above is from before the exit check but holds the same position objects.
+            List<CryptoPosition> occupyingPositions = PositionTools.LeavingPositionsFreeTheCoin
+                ? ordinaryPositions.FindAll(p => !p.ExitRequested)
+                : ordinaryPositions;
+            skipSignals = occupyingPositions.Count >= PositionTools.MaxPositionsPerCoin
+                && !occupyingPositions.Exists(p => p.Status < CryptoPositionStatus.Trading);
 
             // Also stay quiet for a short while after the last fill on this symbol. Closing a
             // position IS a fill (take profit or stop loss), so this covers the case where the
@@ -3628,7 +3667,7 @@ public class PositionMonitor : IDisposable
             long profTradeStart = Stopwatch.GetTimestamp();
 
             // Pause because of trading rules or low barometer
-            PauseBecauseOfTradingRules = !TradingRules.CheckTradingRules(GlobalData.ActiveExchange!.Data.PauseTrading, LastCandle1m.OpenTime, BaseIntervalDuration);
+            CheckPauseBecauseOfTradingRules();
 
             // Stepping in runs REGARDLESS of the trigger-price skip. That skip guards the ORDER
             // handling - it states that no order can have been touched by this candle - but the

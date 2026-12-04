@@ -43,11 +43,40 @@ namespace CryptoScanner.CandleSync;
 /// Perpetual had 25 days frozen for all 45 symbols the stopped scanner had followed. Those holes stay
 /// open, for a source that still has those minutes.
 /// </para>
+/// <para>
+/// Since 02-12-2026 nothing is filled flat on an earlier answer any more, and the route through
+/// EmulatorHistoryAsked above is gone. That record says a period was asked, not what came back: an empty
+/// answer of a wrong endpoint (Okx /market/candles for anything older than a day) or of a period the
+/// exchange no longer keeps was recorded the same way, and this check then filled weeks flat in which the
+/// coin traded every minute (Okx BTC-USDT flat on one price from 02-09 up to 31-10-2026, Mexc BTC and ETH
+/// in September). Now every hole is walked page by page, with the exchange's own page size, and only the
+/// minutes a page of this run answered are filled: between the start of the page and its newest candle,
+/// and up to the end of the page when the page was not full (a full page says nothing beyond its newest
+/// candle). One page covers many small holes of an exchange that sends no candle for a minute without a
+/// trade, so the walk costs requests per stretch, not per hole. The limit before which an exchange keeps
+/// nothing comes from <see cref="Retention"/>, which also knows HyperLiquid and Mexc Spot.
+/// </para>
+/// <para>
+/// Since 03-12-2026 a full page without any candle in the window it was asked for no longer stops the walk.
+/// Bybit answers a window without candles with the 1000 candles before it (GRAMUSDT, nothing from 16-06
+/// 08:04 on for a while, but candles again in July and August), and the walk stopped there every night, so
+/// the later part of that hole never came back. Such a window is now skipped: it is not filled flat, it
+/// stays open, and the walk goes on with the next window. After a skipped window the flat fill only starts
+/// at the first candle that came back, as the minutes before it were not answered either.
+/// </para>
+/// <para>
+/// Since 04-12-2026 such a page is no longer skipped when it holds candles before the window: Bybit counts
+/// back from the end of the window, the newest candle of that page is the last trade before the halt, so
+/// the window is proven empty and filled flat (GRAMUSDT, halted from 16-06 08:04 up to 22-06-2026 08:00).
+/// See CandleBase.PageAnsweredUpTo. A full page with only candles after the window is still skipped.
+/// </para>
 /// </summary>
 internal static class GapRecheck
 {
     /// <summary>At most this many holes per exchange are asked again in one run; the rest the next run</summary>
-    public const int ReaskLimit = 1000;
+    //public const int ReaskLimit = 1000;
+    /// <summary>At most this many page requests per exchange in one run; the rest the next run (since 02-12-2026)</summary>
+    public const int RequestLimit = 5000;
 
 
     /// <summary>
@@ -55,7 +84,14 @@ internal static class GapRecheck
     /// exchange had already answered and were filled flat without a new request. <see cref="BeyondHistory"/>
     /// is how many started before the oldest candle the exchange still keeps and were left open.
     /// </summary>
-    internal sealed record Result(int Gaps, long Minutes, long CandlesBack, long FlatFilled, int NotAsked, int Answered = 0, int BeyondHistory = 0);
+    internal sealed record Result(int Gaps, long Minutes, long CandlesBack, long FlatFilled, int NotAsked, int Answered = 0, int BeyondHistory = 0)
+    {
+        /// <summary>The page requests this symbol used</summary>
+        public int Requests { get; init; }
+
+        /// <summary>The earliest 1m minute that was written (a candle that came back or a flat fill); null when nothing was</summary>
+        public long? FirstWritten { get; init; }
+    }
 
 
     /// <summary>
@@ -84,7 +120,7 @@ internal static class GapRecheck
 
     /// <summary>
     /// Asks every hole of one symbol again and fills what stays empty flat. <paramref name="budget"/> is
-    /// the number of holes that may still be asked in this run; it is lowered by what this symbol used.
+    /// the number of page requests that may still be made in this run; it is lowered by what this symbol used.
     /// </summary>
     public static async Task<Result> RunAsync(SqliteConnection connection, CryptoSymbol symbol, DateTime fromUtc, DateTime untilUtc,
         Func<int> budget, Action<int> used, CancellationToken cancellationToken)
@@ -104,18 +140,23 @@ internal static class GapRecheck
 
         CryptoInterval interval1m = GlobalData.IntervalList[0];
         CryptoSymbolInterval symbolInterval = symbol.GetSymbolInterval(interval1m.IntervalPeriod);
-        // The periods the exchange answered before, as stored (they are merged with what is in memory)
-        EmulatorHistoryAskedStore.EnsureTable(connection);
-        EmulatorHistoryAskedStore.Load(connection, symbol);
         long minutes = 0, candlesBack = 0, flatFilled = 0;
-        int asked = 0, notAsked = 0, beyondHistory = 0;
+        int requests = 0, notAsked = 0, beyondHistory = 0;
+        long? firstWritten = null;
         // Before this the exchange keeps nothing any more, so nothing there is asked or filled
-        CandleTime? oldest = symbol.Exchange.GetApiInstance().Candle.OldestAvailable(interval1m);
-        // A page of the exchange can reach past the hole it was asked for, over the next holes as well
-        long askedUpTo = 0;
-        // The holes inside an answered period, filled flat together in one transaction after the loop
+        CandleTime? oldest = Retention.Oldest1m(symbol);
+        int pageSize = ExchangeBase.ExchangeOptions.CandleLimit;
+        // Everything before this minute was answered by a page of this run. A page of the exchange can
+        // reach past the hole it was asked for, over the next holes as well.
+        long answeredUpTo = 0;
+        bool stopped = false;
+        // The answered part of every hole, filled flat together in one transaction after the walk
         List<(long Before, long After)> answered = [];
+        // Windows a full page held no candle for (since 03-12-2026): skipped, never filled flat
+        List<(long From, long To)> skipped = [];
 
+        ICandle candleApi = symbol.Exchange.GetApiInstance().Candle;
+        using IDisposable client = symbol.Exchange.GetApiInstance().GetClient();
         foreach ((long gapFrom, long gapTo) in gaps)
         {
             minutes += gapTo - gapFrom + 1;
@@ -124,44 +165,94 @@ internal static class GapRecheck
                 beyondHistory++;
                 continue;
             }
-            if (symbolInterval.HistoryWasAsked(new CandleTime((uint)gapFrom), new CandleTime((uint)(gapTo + 1))))
-            {
-                answered.Add((gapFrom - 1, gapTo + 1));
-                continue;
-            }
-            if (cancellationToken.IsCancellationRequested || budget() <= 0)
-            {
-                notAsked++;
-                continue;
-            }
 
-            if (askedUpTo <= gapTo)
+            while (!stopped && answeredUpTo <= gapTo)
             {
-                long from = Math.Max(gapFrom, askedUpTo);
+                if (cancellationToken.IsCancellationRequested || budget() <= 0)
+                {
+                    stopped = true;
+                    break;
+                }
+
+                long from = Math.Max(gapFrom, answeredUpTo);
+                long pageEnd = from + pageSize - 1;
                 symbol.ClearCandles();
                 try
                 {
-                    var (_, _, upTo) = await symbol.Exchange.GetApiInstance().Candle.FetchFrom(symbol, interval1m,
-                        new CandleTime((uint)from), new CandleTime((uint)(gapTo + 1)));
-                    askedUpTo = Math.Max(askedUpTo, upTo.Minutes);
-                    asked++;
+                    var (success, count, _) = await candleApi.GetCandlesForInterval(client, symbol, interval1m, new CandleTime((uint)from));
+                    requests++;
                     used(1);
+                    if (!success)
+                    {
+                        // One more try after a pause; the rate limits are already retried inside
+                        await Task.Delay(5000, cancellationToken);
+                        symbol.ClearCandles();
+                        (success, count, _) = await candleApi.GetCandlesForInterval(client, symbol, interval1m, new CandleTime((uint)from));
+                        requests++;
+                        used(1);
+                    }
+                    if (!success)
+                    {
+                        GlobalData.AddTextToLogTab($"CandleSync: gap recheck {symbol.Name} {new CandleTime((uint)from).ToDateTime():yyyy-MM-dd HH:mm} FAILED, the rest the next run");
+                        stopped = true;
+                        break;
+                    }
 
-                    // Only what lies inside the hole is stored; the candles around it are on disk already
+                    // The newest candle the page brought inside the window it was asked for
+                    long newest = from - 1;
+                    foreach (CandleTime key in symbolInterval.CandleList.Keys)
+                    {
+                        if (key.Minutes >= from && key.Minutes <= pageEnd && key.Minutes > newest)
+                            newest = key.Minutes;
+                    }
+                    // A full page proves nothing beyond its newest candle, a page that was not full proves the
+                    // whole window (up to the last minute that is complete). Except its last minute: Okx took the
+                    // end of the window as exclusive (02-12-2026), and a page of 298 then looked "not full" while
+                    // it never held that minute. The next page starts there and asks it again.
+                    //long pageAnswered = count < pageSize ? Math.Min(Math.Max(newest, pageEnd - 1), lastCompleteMinute) : newest;
+                    // Since 04-12-2026 a full page with only candles before the window proves the window empty
+                    // as well (Bybit during a halt, see CandleBase.PageAnsweredUpTo)
+                    bool candlesBeforeWindow = symbolInterval.CandleList.Keys.Any(key => key.Minutes < from);
+                    long pageAnswered = CandleBase.PageAnsweredUpTo(from, pageEnd, count, pageSize,
+                        newest >= from ? newest : null, candlesBeforeWindow, lastCompleteMinute);
+                    //if (pageAnswered < from)
+                    //{
+                    //    GlobalData.AddTextToLogTab($"CandleSync: gap recheck {symbol.Name} {new CandleTime((uint)from).ToDateTime():yyyy-MM-dd HH:mm} " +
+                    //        $"a full page of {count} without a candle in the window it was asked for, the rest the next run");
+                    //    stopped = true;
+                    //    break;
+                    //}
+                    if (pageAnswered < from)
+                    {
+                        // Since 03-12-2026: skip the window instead of stopping, it stays open
+                        if (skipped.Count > 0 && skipped[^1].To == from - 1)
+                            skipped[^1] = (skipped[^1].From, pageEnd);
+                        else
+                            skipped.Add((from, pageEnd));
+                        answeredUpTo = pageEnd + 1;
+                        continue;
+                    }
+
+                    // Only what lies inside a hole is stored; the candles around it are on disk already
                     foreach (CandleTime key in symbolInterval.CandleList.Keys.ToList())
                     {
-                        if (key.Minutes < gapFrom || key.Minutes > gapTo)
+                        if (!InsideGap(gaps, key.Minutes))
                             symbolInterval.CandleList.Remove(key);
                     }
                     if (symbolInterval.CandleList.Count > 0)
                     {
                         candlesBack += symbolInterval.CandleList.Count;
+                        long first = symbolInterval.CandleList.Keys.Min(k => (long)k.Minutes);
+                        if (!firstWritten.HasValue || first < firstWritten.Value)
+                            firstWritten = first;
                         CandleDatabase.SaveCandlesForSymbolInterval(connection, symbol, symbolInterval);
                     }
+                    answeredUpTo = pageAnswered + 1;
                 }
                 catch (Exception ex)
                 {
-                    GlobalData.AddTextToLogTab($"CandleSync: gap recheck {symbol.Name} {new CandleTime((uint)gapFrom).ToDateTime():yyyy-MM-dd HH:mm} FAILED ({ex.Message})");
+                    GlobalData.AddTextToLogTab($"CandleSync: gap recheck {symbol.Name} {new CandleTime((uint)from).ToDateTime():yyyy-MM-dd HH:mm} FAILED ({ex.Message})");
+                    stopped = true;
                 }
                 finally
                 {
@@ -169,10 +260,39 @@ internal static class GapRecheck
                 }
             }
 
-            // Flat only what the exchange was really asked for and stayed empty
-            long fillUntil = Math.Min(gapTo, askedUpTo - 1);
-            if (fillUntil >= gapFrom)
-                flatFilled += FillFlat(connection, symbolId.Value, gapFrom - 1, fillUntil + 1);
+            // Flat only what a page of this run really answered and stayed empty
+            long fillUntil = Math.Min(gapTo, answeredUpTo - 1);
+            //if (fillUntil >= gapFrom)
+            //{
+            //    answered.Add((gapFrom - 1, fillUntil + 1));
+            //    if (!firstWritten.HasValue || gapFrom < firstWritten.Value)
+            //        firstWritten = gapFrom;
+            //}
+            bool anySkipped = false;
+            foreach ((long segmentFrom, long segmentTo) in WithoutSkipped(gapFrom, fillUntil, skipped))
+            {
+                long before = segmentFrom - 1;
+                if (segmentFrom != gapFrom)
+                {
+                    // Right after a skipped window: from the first candle that came back on
+                    long? first = Scalar(connection,
+                        "SELECT MIN(OpenTime) FROM Candle WHERE SymbolId = $Id AND IntervalId = $Interval AND OpenTime BETWEEN $From AND $Until",
+                        ("$Id", symbolId.Value), ("$Interval", interval1m.Id), ("$From", segmentFrom), ("$Until", segmentTo));
+                    if (!first.HasValue)
+                        continue;
+                    before = first.Value;
+                }
+                answered.Add((before, segmentTo + 1));
+                if (!firstWritten.HasValue || before + 1 < firstWritten.Value)
+                    firstWritten = before + 1;
+            }
+            foreach ((long skipFrom, long skipTo) in skipped)
+            {
+                if (skipFrom <= gapTo && skipTo >= gapFrom)
+                    anySkipped = true;
+            }
+            if (fillUntil < gapTo || anySkipped)
+                notAsked++;
         }
 
         if (answered.Count > 0)
@@ -186,11 +306,50 @@ internal static class GapRecheck
             tx.Commit();
         }
 
-        GlobalData.AddTextToLogTab($"CandleSync: gap recheck {symbol.Name} {gaps.Count} hole(s) of {minutes:N0} minute(s), " +
-            $"{answered.Count} inside an answered period, {asked} request(s), " +
+        GlobalData.AddTextToLogTab($"CandleSync: gap recheck {symbol.Name} {gaps.Count} hole(s) of {minutes:N0} minute(s), {requests} request(s), " +
             $"{candlesBack:N0} candle(s) came back, {flatFilled:N0} minute(s) filled flat" + (notAsked > 0 ? $", {notAsked} hole(s) left for the next run" : "") +
+            (skipped.Count > 0 ? $", {skipped.Sum(s => s.To - s.From + 1):N0} minute(s) in {skipped.Count} stretch(es) a full page held no candle for, left open" : "") +
             (beyondHistory > 0 ? $", {beyondHistory} hole(s) older than the exchange keeps, left open" : ""));
-        return new Result(gaps.Count, minutes, candlesBack, flatFilled, notAsked, answered.Count, beyondHistory);
+        return new Result(gaps.Count, minutes, candlesBack, flatFilled, notAsked, 0, beyondHistory)
+        {
+            Requests = requests,
+            FirstWritten = firstWritten,
+        };
+    }
+
+
+    /// <summary>The parts of <paramref name="from"/>..<paramref name="to"/> (inclusive) outside the (sorted) <paramref name="skipped"/> windows</summary>
+    private static IEnumerable<(long From, long To)> WithoutSkipped(long from, long to, List<(long From, long To)> skipped)
+    {
+        long start = from;
+        foreach ((long skipFrom, long skipTo) in skipped)
+        {
+            if (skipTo < start || skipFrom > to)
+                continue;
+            if (skipFrom > start)
+                yield return (start, skipFrom - 1);
+            start = skipTo + 1;
+        }
+        if (start <= to)
+            yield return (start, to);
+    }
+
+
+    /// <summary>True when <paramref name="minute"/> lies inside one of the (sorted) <paramref name="gaps"/></summary>
+    private static bool InsideGap(List<(long From, long To)> gaps, long minute)
+    {
+        int low = 0, high = gaps.Count - 1;
+        while (low <= high)
+        {
+            int middle = (low + high) / 2;
+            if (minute < gaps[middle].From)
+                high = middle - 1;
+            else if (minute > gaps[middle].To)
+                low = middle + 1;
+            else
+                return true;
+        }
+        return false;
     }
 
 

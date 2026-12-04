@@ -41,10 +41,21 @@ public class Candle(ExchangeBase api) : CandleBase(api), ICandle
         // ExchangeName holds the instrument id ("BCH-USDT-SWAP"). Building it from base and quote would
         // request the spot instrument instead of the perpetual swap.
         string symbolName = symbol.ExchangeName;
+        // The older part comes from /market/history-candles, see OkxHistory (since 02-12-2026)
+        bool history = OkxHistory.IsOlderThanRecent(fetchFrom, interval);
+        // Okx takes both ends of the window as exclusive (before/after): asked from 19:35 up to 00:34 it
+        // returns 19:36 up to 00:33, 298 of 300 (measured 02-12-2026 on BTC-USDT, both endpoints). Every page
+        // lost its first and its last minute that way, a hole of two minutes every 300 in a longer fetch.
+        // One millisecond outside both ends brings the whole window.
+        DateTime windowStart = fetchFrom.ToDateTime().AddMilliseconds(-1);
+        DateTime windowEnd = maxTime.ToDateTime().AddMilliseconds(1);
         int attempt = 0;
     Again:
-        var result = await client.UnifiedApi.ExchangeData.GetKlinesAsync(symbolName, (KlineInterval)exchangeInterval,
-            startTime: fetchFrom.ToDateTime(), endTime: maxTime.ToDateTime(), limit: Api.ExchangeOptions.CandleLimit);
+        var result = history
+            ? await client.UnifiedApi.ExchangeData.GetKlineHistoryAsync(symbolName, (KlineInterval)exchangeInterval,
+                startTime: windowStart, endTime: windowEnd, limit: Api.ExchangeOptions.CandleLimit)
+            : await client.UnifiedApi.ExchangeData.GetKlinesAsync(symbolName, (KlineInterval)exchangeInterval,
+                startTime: windowStart, endTime: windowEnd, limit: Api.ExchangeOptions.CandleLimit);
         if (!result.Success)
         {
             if (await RetryAfterRateLimitAsync(result.Error, prefix, ++attempt))

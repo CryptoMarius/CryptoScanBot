@@ -1,4 +1,4 @@
-using CommunityToolkit.Mvvm.ComponentModel;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
 
 using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Enums;
@@ -25,10 +25,23 @@ public partial class TraderRuleItemViewModel : ObservableObject
     [ObservableProperty]
     private int _coolDown = 20; // int (EXACT match, in minutes)
 
+    [ObservableProperty]
+    private CryptoPauseDirection _direction = CryptoPauseDirection.Both;
+
     public string Header => $"Trading rule {Index}";
 
     // Interval list for ComboBox
     public Dictionary<string, CryptoIntervalPeriod> IntervalList { get; } = new();
+
+    // Direction list for ComboBox: which move counts, and which side it pauses
+    public Dictionary<string, CryptoPauseDirection> DirectionList { get; } = PauseDirectionCaptions;
+
+    public static Dictionary<string, CryptoPauseDirection> PauseDirectionCaptions { get; } = new()
+    {
+        ["Both ways (pauses long and short)"] = CryptoPauseDirection.Both,
+        ["Down (pauses long)"] = CryptoPauseDirection.Down,
+        ["Up (pauses short)"] = CryptoPauseDirection.Up,
+    };
 
     public TraderRuleItemViewModel()
     {
@@ -51,6 +64,7 @@ public partial class TraderRuleItemViewModel : ObservableObject
         Candles = rule.Candles;
         Interval = rule.Interval;
         CoolDown = rule.CoolDown;
+        Direction = rule.Direction;
     }
 
     public void SaveTo(Core.Settings.PauseTradingRule rule)
@@ -60,5 +74,6 @@ public partial class TraderRuleItemViewModel : ObservableObject
         rule.Candles = Candles;
         rule.Interval = Interval;
         rule.CoolDown = CoolDown;
+        rule.Direction = Direction;
     }
 }

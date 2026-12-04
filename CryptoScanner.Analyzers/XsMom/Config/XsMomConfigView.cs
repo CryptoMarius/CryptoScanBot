@@ -13,8 +13,7 @@ public class XsMomConfigView : IConfigView
     // The same two strings the header of StrategyXsMomTabView.axaml shows.
     public string StrategyTitle => "XSMOM – Cross-sectional momentum";
     public string StrategyDescription => "A weekly ranking of all coins on their return: long the strongest, short the weakest, closed when they drop out";
-    // No wiki page yet.
-    public string? WikiUrl => null;
+    public string WikiUrl => "https://github.com/CryptoMarius/CryptoScanBot/wiki/Cross-Sectional-Momentum-(XsMom)";
 
     public object CreateSettingsView()
     {

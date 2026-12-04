@@ -1506,7 +1506,8 @@ public sealed class ReplayRunner
         AssetSnapshotTools.Reset();
 
         // Pause rule (price-drop circuit breaker)
-        exchange.Data.PauseTrading.Clear();
+        exchange.Data.PauseTradingLong.Clear();
+        exchange.Data.PauseTradingShort.Clear();
 
         // Zone-check timestamp
         exchange.LastZoneCheckTime = null;

@@ -257,8 +257,8 @@ public partial class DashBoardInformationViewModel : ObservableObject
 
         if (GlobalData.ActiveExchange != null)
         {
-            var pause = GlobalData.ActiveExchange.Data.PauseTrading;
-            if (!pause.Calculated.HasValue || (pause.Until.HasValue && pause.Until > DateTime.UtcNow))
+            // Red while either side is paused (per side since 04-12-2026)
+            if (GlobalData.ActiveExchange.Data.IsPausedByTradingRules(DateTime.UtcNow))
                 RulezStatusBrush = App.GetBrushResource("PriceDownBrush");
             else
                 RulezStatusBrush = App.GetBrushResource("PriceUpBrush");
@@ -278,18 +278,21 @@ public partial class DashBoardInformationViewModel : ObservableObject
     public void ToggleScanner()
     {
         GlobalData.Settings.Signal.Active = !GlobalData.Settings.Signal.Active;
+        GlobalData.SaveConfigurationAfterSwitch();
         GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
     }
 
     public void ToggleTrader()
     {
         GlobalData.Settings.Trading.Active = !GlobalData.Settings.Trading.Active;
+        GlobalData.SaveConfigurationAfterSwitch();
         GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
     }
 
     public void ToggleSounds()
     {
         GlobalData.Settings.Signal.SoundsActive = !GlobalData.Settings.Signal.SoundsActive;
+        GlobalData.SaveConfigurationAfterSwitch();
         GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
     }
 

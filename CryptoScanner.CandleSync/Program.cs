@@ -49,6 +49,8 @@ internal static partial class Program
     /// <summary>The daily volume a symbol must reach on one day to be brought along (--min-volume)</summary>
     private const decimal DefaultMinimalDailyVolume = 250_000;
     private static decimal MinimalDailyVolume = DefaultMinimalDailyVolume;
+    /// <summary>The start of the candle-sync-all run (--run); null when this sync runs on its own</summary>
+    private static DateTime? RunStartedLocal;
 
 
     public static async Task<int> Main(string[] args)
@@ -60,8 +62,21 @@ internal static partial class Program
 
         // --report <candle folder> [--log <log of candle-sync-all>] [--day yyyy-mm-dd]: only the HTML pages
         // of the checks the syncs of that day wrote (SyncReport), no exchange is touched
+        // Since 30-11-2026 one page per run: [--run yyyyMMddHHmmss], the start of candle-sync-all
         if (Options.TryGetValue("report", out string? reportCandleFolder))
-            return SyncReport.Run(Path.GetFullPath(reportCandleFolder), Options.GetValueOrDefault("log"), Options.GetValueOrDefault("day"));
+            return SyncReport.Run(Path.GetFullPath(reportCandleFolder), Options.GetValueOrDefault("log"), Options.GetValueOrDefault("run"), Options.GetValueOrDefault("day"));
+
+        // --run yyyyMMddHHmmss: the start of the candle-sync-all run this sync is part of, so all its
+        // exchanges land on one report page, also when the run passes midnight
+        if (Options.TryGetValue("run", out string? runText))
+        {
+            if (!ExchangeCheck.TryParseRunStamp(runText, out DateTime runStarted))
+            {
+                Console.WriteLine($"--run {runText} is not a moment (yyyyMMddHHmmss)");
+                return 2;
+            }
+            RunStartedLocal = runStarted;
+        }
 
         if (!Options.TryGetValue("exchange", out string? exchangeName) || !Options.TryGetValue("candles", out string? candleFolder)
             || !Options.TryGetValue("from", out string? fromText)
@@ -76,8 +91,10 @@ internal static partial class Program
             Console.WriteLine("  --min-volume optional: the daily volume (in the quote) a new symbol must reach on one day, default 250000");
             Console.WriteLine("  --backfill  optional, yyyy-mm-dd before --from: only add the older history from that day up to --from,");
             Console.WriteLine("              once per symbol (no regular sync in that run); afterwards --from can move to that day");
-            Console.WriteLine("Or: CryptoScanBot.CandleSync --report <folder> [--log <log>] [--day yyyy-mm-dd]");
-            Console.WriteLine("  writes the HTML report of the checks of that day (default today) and the index");
+            Console.WriteLine("  --run       optional, yyyyMMddHHmmss: the start of the candle-sync-all run, its report page");
+            Console.WriteLine("  --request-limit optional: page requests the repair of holes may use in this run, default 5000");
+            Console.WriteLine("Or: CryptoScanBot.CandleSync --report <folder> [--log <log>] [--run yyyyMMddHHmmss | --day yyyy-mm-dd]");
+            Console.WriteLine("  writes the HTML report of the checks of that run (default the newest) and the index");
             return 2;
         }
         Options.TryGetValue("scanner", out string? scannerFolder);
@@ -345,6 +362,7 @@ internal static partial class Program
         {
             Exchange = exchangeName,
             StartedUtc = DateTime.UtcNow - watch.Elapsed,
+            RunStartedLocal = Program.RunStartedLocal,
             FromUtc = fromDate,
             UntilUtc = fetchUntil,
             Total = symbols.Count,
@@ -361,6 +379,22 @@ internal static partial class Program
         // The repair round: the symbols the check found holes in go through the same fetch once more
         if (result.Error == null && !result.Cancelled)
             await RepairAsync(check, countDb.Connection, fromDate, fetchUntil, cancellationToken);
+        // The content check: a sample of the stored candles laid next to the exchange (since 02-12-2026)
+        if (result.Error == null && !result.Cancelled && !cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                ContentCheck.Status = Status;
+                check.Content = await ContentCheck.RunAsync(countDb.Connection, check, fromDate, fetchUntil, cancellationToken);
+                WriteLine($"Content check: {check.Content.Compared:N0} candle(s) of {check.Content.Symbols} symbol(s) compared with the exchange, " +
+                    $"{check.Content.Missing + check.Content.FlatButTraded + check.Content.Different:N0} wrong and corrected, " +
+                    $"1h {check.Content.HourDifferent} of {check.Content.HourChecked} different, {check.Content.FlatRemoved:N0} flat minute(s) removed");
+            }
+            catch (Exception ex)
+            {
+                WriteLine($"The content check failed: {ex.Message}");
+            }
+        }
         string elapsed = watch.Elapsed.ToString(@"hh\:mm\:ss");
 
         check.Done = result.Done;
@@ -559,7 +593,16 @@ internal static partial class Program
     }
 
 
-    /// <summary>At most this many symbols per exchange go through the repair round in one run; the rest the next run</summary>
+    /// <summary>
+    /// At most this many symbols per exchange go through the repair round in one run; the rest the next run.
+    /// Since 01-12-2026 a symbol beyond this limit still goes through when all its 1m holes lie inside a
+    /// period the exchange already answered: those are filled flat without a request, so they cost no limit.
+    /// Since 02-12-2026 that route is gone (see GapRecheck): every symbol with holes in its 1m series has them
+    /// walked page by page as long as the request budget lasts; one beyond this limit then does not join the
+    /// fetch of this run, but gets DeriveFrom, so the next run derives its higher intervals from there.
+    /// Since 04-12-2026 a symbol beyond this limit whose 1m holes are all closed by that walk joins the fetch
+    /// of this run after all; only one with a hole still open waits for the next run.
+    /// </summary>
     private const int RepairLimit = 100;
 
 
@@ -579,35 +622,133 @@ internal static partial class Program
     /// at the week of its previous derivation), and the first candle of every interval after a listing
     /// that BulkCalculateCandles skipped until that day.
     /// </para>
+    /// <para>
+    /// Since 01-12-2026 the most missing candles go first instead of the alphabet, and a symbol beyond
+    /// <see cref="RepairLimit"/> whose 1m holes all lie inside a period the exchange already answered goes
+    /// through as well (no request needed). Until then the first 100 by name were taken every night: those
+    /// had new holes again the next night (a minute without a trade on Bitvavo, Coinbase and Kucoin becomes
+    /// a hole once a later trade arrives), so the same 100 came back every run and the other 300 to 550
+    /// never got their turn (Bitvavo 0GEUR..DBREUR on 30-11 and 0GEUR..DATAIPEUR on 01-12-2026).
+    /// </para>
     /// </summary>
     private static async Task RepairAsync(ExchangeCheck check, SqliteConnection connection, DateTime fromDate, DateTime fetchUntil,
         CancellationToken cancellationToken)
     {
-        List<SymbolCheck> damaged = check.Symbols.Where(s => s.Error == null && s.Missing > 0).OrderBy(s => s.Name).ToList();
+        // Until 01-12-2026: .OrderBy(s => s.Name)
+        List<SymbolCheck> damaged = check.Symbols.Where(s => s.Error == null && s.Missing > 0)
+            .OrderByDescending(s => s.Missing).ThenBy(s => s.Name).ToList();
         if (damaged.Count == 0)
             return;
-        check.RepairPostponed = Math.Max(0, damaged.Count - RepairLimit);
-        damaged = damaged.Take(RepairLimit).ToList();
+        //check.RepairPostponed = Math.Max(0, damaged.Count - RepairLimit);
+        //damaged = damaged.Take(RepairLimit).ToList();
 
         CryptoInterval largest = GlobalData.IntervalList[^1];
         List<string> names = [];
         Dictionary<string, (DateTime From, long Missing)> before = [];
         Dictionary<string, GapRecheck.Result> rechecked = [];
-        int recheckBudget = GapRecheck.ReaskLimit;
+        //int recheckBudget = GapRecheck.ReaskLimit;
+        int recheckBudget = GapRecheck.RequestLimit;
+        // --request-limit: a larger budget for a one-off repair of a whole database (since 02-12-2026)
+        if (Options.TryGetValue("request-limit", out string? limitText) && int.TryParse(limitText, out int requestLimit) && requestLimit > 0)
+            recheckBudget = requestLimit;
+        int recheckLimit = recheckBudget;
+        int limited = 0, withoutRequest = 0, postponed = 0, joinedBeyondLimit = 0;
         foreach (SymbolCheck damagedSymbol in damaged)
         {
             if (!GlobalData.ActiveExchange!.SymbolListName.TryGetValue(damagedSymbol.Name, out CryptoSymbol? symbol))
                 continue;
+            bool hasHoles1m = damagedSymbol.Intervals.Count > 0 && damagedSymbol.Intervals[0].Missing > 0;
 
-            // The holes inside the 1m series first: asked of the exchange once more, and what stays
-            // empty filled flat, so that the fetch below derives the higher intervals over them
-            if (damagedSymbol.Intervals.Count > 0 && damagedSymbol.Intervals[0].Missing > 0)
+            if (limited < RepairLimit)
             {
-                Status($"Repair: asking the holes of {symbol.Name} again…");
-                GapRecheck.Result recheck = await GapRecheck.RunAsync(connection, symbol, fromDate, fetchUntil,
-                    () => recheckBudget, count => recheckBudget -= count, cancellationToken);
-                if (recheck.Gaps > 0)
-                    rechecked[symbol.Name] = recheck;
+                limited++;
+                // The holes inside the 1m series first: asked of the exchange once more, and what stays
+                // empty filled flat, so that the fetch below derives the higher intervals over them
+                if (hasHoles1m)
+                {
+                    Status($"Repair: asking the holes of {symbol.Name} again…");
+                    GapRecheck.Result recheck = await GapRecheck.RunAsync(connection, symbol, fromDate, fetchUntil,
+                        () => recheckBudget, count => recheckBudget -= count, cancellationToken);
+                    if (recheck.Gaps > 0)
+                        rechecked[symbol.Name] = recheck;
+                    // Should the fetch below not get to this symbol (stopped, failed), the next run still
+                    // derives from here; the fetch clears it again once it has (WriteSyncState)
+                    if (recheck.FirstWritten.HasValue)
+                        MarkDeriveFrom(connection, symbol, recheck.FirstWritten.Value);
+                }
+            }
+            //else
+            //{
+            //    // Beyond the limit: only the holes inside an answered period, filled flat without a request.
+            //    // The symbol joins the fetch only when that left no hole open; otherwise the next run.
+            //    if (!hasHoles1m || cancellationToken.IsCancellationRequested)
+            //    {
+            //        postponed++;
+            //        continue;
+            //    }
+            //    Status($"Repair: filling the answered holes of {symbol.Name} flat…");
+            //    GapRecheck.Result recheck = await GapRecheck.RunAsync(connection, symbol, fromDate, fetchUntil,
+            //        () => 0, _ => { }, cancellationToken);
+            //    if (recheck.Gaps > 0)
+            //        rechecked[symbol.Name] = recheck;
+            //    // Every hole answered before, and no minute missing outside the holes (the start or the end of
+            //    // the series), which the fetch below would have to ask of the exchange
+            //    if (recheck.Gaps == 0 || recheck.Answered < recheck.Gaps || recheck.Minutes < damagedSymbol.Intervals[0].Missing)
+            //    {
+            //        postponed++;
+            //        continue;
+            //    }
+            //    withoutRequest++;
+            //}
+            //else
+            //{
+            //    // Beyond the limit (since 02-12-2026): the holes are walked as well while the request budget
+            //    // lasts, but the symbol does not join the fetch; what was written gets derived the next run
+            //    if (hasHoles1m && !cancellationToken.IsCancellationRequested && recheckBudget > 0)
+            //    {
+            //        Status($"Repair: asking the holes of {symbol.Name} again…");
+            //        GapRecheck.Result recheck = await GapRecheck.RunAsync(connection, symbol, fromDate, fetchUntil,
+            //            () => recheckBudget, count => recheckBudget -= count, cancellationToken);
+            //        if (recheck.FirstWritten.HasValue)
+            //        {
+            //            MarkDeriveFrom(connection, symbol, recheck.FirstWritten.Value);
+            //            withoutRequest++;
+            //        }
+            //    }
+            //    postponed++;
+            //    continue;
+            //}
+            else
+            {
+                // Beyond the limit (since 02-12-2026): the holes are walked as well while the request budget
+                // lasts. Since 04-12-2026 a symbol whose 1m holes are all closed by that walk joins the fetch
+                // of this run: the minutes are known now (a candle or flat), so the higher intervals can be
+                // derived at once and the exchange is asked nothing for those holes. Until then every such
+                // symbol waited for the next run, while the next sync brought new minutes without a trade:
+                // Bitvavo kept about 300 "postponed" symbols every run, none of them with an old hole.
+                // Only a symbol with a hole still open (the budget ran out, a window left open, older than
+                // the exchange keeps) waits for the next run.
+                bool closed = !hasHoles1m;
+                if (hasHoles1m && !cancellationToken.IsCancellationRequested && recheckBudget > 0)
+                {
+                    Status($"Repair: asking the holes of {symbol.Name} again…");
+                    GapRecheck.Result recheck = await GapRecheck.RunAsync(connection, symbol, fromDate, fetchUntil,
+                        () => recheckBudget, count => recheckBudget -= count, cancellationToken);
+                    if (recheck.Gaps > 0)
+                        rechecked[symbol.Name] = recheck;
+                    if (recheck.FirstWritten.HasValue)
+                    {
+                        MarkDeriveFrom(connection, symbol, recheck.FirstWritten.Value);
+                        withoutRequest++;
+                    }
+                    closed = recheck.NotAsked == 0 && recheck.BeyondHistory == 0;
+                }
+                if (!closed || cancellationToken.IsCancellationRequested)
+                {
+                    postponed++;
+                    continue;
+                }
+                joinedBeyondLimit++;
             }
             DateTime firstGap = damagedSymbol.Intervals.SelectMany(i => i.Gaps).Select(g => g.From)
                 .DefaultIfEmpty(damagedSymbol.First1m ?? fromDate).Min();
@@ -618,7 +759,11 @@ internal static partial class Program
             before[symbol.Name] = (from.ToDateTime(), damagedSymbol.Missing);
         }
 
+        check.RepairPostponed = postponed;
         WriteLine($"Repair: {names.Count} symbol(s) with missing candles are fetched again from the week of their first hole" +
+            //(withoutRequest > 0 ? $", {withoutRequest} of them beyond the limit of {RepairLimit} because their holes needed no request" : "") +
+            //(withoutRequest > 0 ? $", {withoutRequest} beyond the limit of {RepairLimit} had their holes asked again and are derived the next run" : "") +
+            (joinedBeyondLimit > 0 ? $", {joinedBeyondLimit} of them beyond the limit of {RepairLimit} because all their holes were closed" : "") +
             (check.RepairPostponed > 0 ? $" ({check.RepairPostponed} more the next run)" : ""));
         CandleFetchResult repair = await EmulatorCandleSync.FetchCandlesForSymbolsAsync(
             names, fromDate, fetchUntil, true, Status, cancellationToken,
@@ -637,6 +782,7 @@ internal static partial class Program
                     again.RecheckFlatFilled = recheck.FlatFilled;
                     again.RecheckNotAsked = recheck.NotAsked;
                     again.RecheckAnswered = recheck.Answered;
+                    again.RecheckRequests = recheck.Requests;
                 }
                 int index = check.Symbols.FindIndex(s => s.Name == symbol.Name);
                 if (index >= 0)
@@ -650,8 +796,8 @@ internal static partial class Program
             $"{repaired.Count(s => s.Missing > 0)} still missing candles ({repaired.Sum(s => s.MissingBeforeRepair ?? 0):N0} -> {repaired.Sum(s => s.Missing):N0})" +
             (repair.Error != null ? $", FAILED: {repair.Error}" : ""));
         if (rechecked.Count > 0)
-            WriteLine($"Repair: holes inside the 1m series of {rechecked.Count} symbol(s): {rechecked.Values.Sum(r => r.Answered):N0} inside a period " +
-                $"the exchange had already answered (filled flat without asking), the rest asked again; {rechecked.Values.Sum(r => r.Gaps):N0} hole(s) of " +
+            WriteLine($"Repair: holes inside the 1m series of {rechecked.Count} symbol(s) asked again in {rechecked.Values.Sum(r => r.Requests):N0} request(s) " +
+                $"({recheckLimit - recheckBudget:N0} of {recheckLimit:N0} for the exchange); {rechecked.Values.Sum(r => r.Gaps):N0} hole(s) of " +
                 $"{rechecked.Values.Sum(r => r.Minutes):N0} minute(s), {rechecked.Values.Sum(r => r.CandlesBack):N0} candle(s) came back, " +
                 $"{rechecked.Values.Sum(r => r.FlatFilled):N0} minute(s) stayed empty and were filled flat" +
                 (rechecked.Values.Sum(r => r.NotAsked) > 0 ? $", {rechecked.Values.Sum(r => r.NotAsked):N0} hole(s) left for the next run" : ""));
@@ -700,6 +846,23 @@ internal static partial class Program
     }
 
 
+    /// <summary>
+    /// 1m of <paramref name="symbol"/> was written from <paramref name="minutes"/> on outside the fetch (a
+    /// repaired hole, a corrected candle), so the next run derives the higher intervals from there. Never
+    /// later than a DeriveFrom that is already there.
+    /// </summary>
+    internal static void MarkDeriveFrom(SqliteConnection connection, CryptoSymbol symbol, long minutes)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "INSERT INTO CandleSyncState (SymbolId, DerivedUpTo, DeriveFrom) " +
+            "SELECT SymbolId, NULL, $From FROM Symbol WHERE ExchangeName = $Key " +
+            "ON CONFLICT(SymbolId) DO UPDATE SET DeriveFrom = MIN(COALESCE(DeriveFrom, excluded.DeriveFrom), excluded.DeriveFrom)";
+        cmd.Parameters.AddWithValue("$From", minutes);
+        cmd.Parameters.AddWithValue("$Key", symbol.ExchangeName);
+        cmd.ExecuteNonQuery();
+    }
+
+
     private static void ReadInstruments(SqliteConnection connection, HashSet<string> instruments)
     {
         // Only the symbols with at least one 1m candle (the primary key makes the EXISTS a single seek)
@@ -728,6 +891,14 @@ internal static partial class Program
     /// follows, from the same 1m. The scanner's candles come from the exchange itself, so they are
     /// stored as they are - the same rows the emulator's own fetch would have written.
     /// Returns per instrument the first minute that was copied, so the derivation starts there.
+    /// <para>
+    /// Since 02-12-2026 only for an exchange that keeps a limited history (<see cref="Retention"/>: Kraken
+    /// Spot, HyperLiquid, Mexc), only the minutes before the oldest one the exchange still serves, and never
+    /// a flat row (IsFilled, 0x80 of Ticks). Within that history the exchange itself is the source: the
+    /// scanner's rows were never checked, and they carried its own flat fills and late trades into the
+    /// emulator database (Bitvavo's last week differed, 02-12-2026). Holes before that point are filled
+    /// from the scanner too, where it has real candles; nothing that is there already is overwritten.
+    /// </para>
     /// </summary>
     private static Dictionary<string, long> CopyFromScanner(string scannerCandleDb, List<CryptoSymbol> symbols, DateTime fromDate)
     {
@@ -746,6 +917,11 @@ internal static partial class Program
         {
             number++;
             Status($"Copying from the scanner {symbol.Name} ({number}/{symbols.Count})…");
+
+            // The exchange serves everything the scanner has: nothing to copy
+            CandleTime? oldest = Retention.Oldest1m(symbol);
+            if (!oldest.HasValue || oldest.Value.Minutes <= fromMinutes)
+                continue;
 
             long? scannerId = Scalar(scanner, "SELECT SymbolId FROM Symbol WHERE ExchangeName = $Key", symbol.ExchangeName);
             if (scannerId == null)
@@ -772,10 +948,14 @@ internal static partial class Program
             long after = Math.Max(last ?? fromMinutes - 1, fromMinutes - 1);
 
             using var read = scanner.CreateCommand();
+            //read.CommandText = "SELECT OpenTime, Ticks, Open, High, Low, Close, Volume FROM Candle " +
+            //    "WHERE SymbolId = $Id AND IntervalId = 1 AND OpenTime > $After ORDER BY OpenTime";
+            //read.Parameters.AddWithValue("$After", after);
             read.CommandText = "SELECT OpenTime, Ticks, Open, High, Low, Close, Volume FROM Candle " +
-                "WHERE SymbolId = $Id AND IntervalId = 1 AND OpenTime > $After ORDER BY OpenTime";
+                "WHERE SymbolId = $Id AND IntervalId = 1 AND OpenTime >= $From AND OpenTime < $Oldest AND (Ticks & 128) = 0 ORDER BY OpenTime";
             read.Parameters.AddWithValue("$Id", scannerId.Value);
-            read.Parameters.AddWithValue("$After", after);
+            read.Parameters.AddWithValue("$From", fromMinutes);
+            read.Parameters.AddWithValue("$Oldest", (long)oldest.Value.Minutes);
 
             using var tx = target.BeginTransaction();
             using var write = target.CreateCommand();
@@ -805,7 +985,7 @@ internal static partial class Program
                     pC.Value = reader.GetInt64(5);
                     pV.Value = reader.GetDouble(6);
                     int inserted = write.ExecuteNonQuery();
-                    if (inserted > 0 && copied == 0)
+                    if (inserted > 0 && !firstCopied.ContainsKey(symbol.ExchangeName))
                         firstCopied[symbol.ExchangeName] = reader.GetInt64(0);
                     copied += inserted;
                 }

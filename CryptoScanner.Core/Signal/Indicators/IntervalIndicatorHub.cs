@@ -63,6 +63,12 @@ public sealed class IntervalIndicatorHub
     private int _luxOversold;
     private int _luxOverbought;
 
+    // The Lux 5m value is a column for the user only (the live data grid of both scanners); no
+    // strategy, filter or trader rule reads it. The emulator has no live data grid, so it skips the
+    // calculation (04-12-2026). A signal still gets its Lux column: SignalCreate calculates that
+    // value on its own, once per signal. Captured when the hub is built, so a hub never switches halfway.
+    private readonly bool _computeLux = !GlobalData.IsEmulatorMode;
+
     private readonly List<IIndicatorExtension> _pluginExtensions = [];
 
     // How many quotes the QuoteHub keeps. This is the INPUT series the window indicators read, so it
@@ -211,7 +217,7 @@ public sealed class IntervalIndicatorHub
 
         // Incremental Lux Multi-RSI: one RMA step per candle instead of replaying 100 candles.
         double close = (double)candle.Close;
-        if (_luxHasPrev)
+        if (_computeLux && _luxHasPrev)
         {
             double diff = close - _luxPrevClose;
             int overbuy = 0, oversell = 0;
@@ -278,11 +284,14 @@ public sealed class IntervalIndicatorHub
         if (_psar.Results.Count > 0 && _psar.Results[^1].Sar != null)
             data.PSar = _psar.Results[^1].Sar;
 
-        // Lux Multi-RSI
-        int luxValue = 0;
-        if (_luxOverbought > 0) luxValue += _luxOverbought;
-        if (_luxOversold > 0) luxValue -= _luxOversold;
-        data.Lux5mValue = (short)luxValue;
+        // Lux Multi-RSI (left null in the emulator, see _computeLux)
+        if (_computeLux)
+        {
+            int luxValue = 0;
+            if (_luxOverbought > 0) luxValue += _luxOverbought;
+            if (_luxOversold > 0) luxValue -= _luxOversold;
+            data.Lux5mValue = (short)luxValue;
+        }
 
         // Declared by plugins; stay null when nobody asked for them.
 #if DEBUG || EXPERIMENTAL_STRATEGIES

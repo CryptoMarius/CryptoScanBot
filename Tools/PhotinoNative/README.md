@@ -96,7 +96,7 @@ How it was found: the crash dump of HyperLiquid Perpetual of 21-11-2026 has the 
 the stack of a thread that had already started its next `Photino_Invoke`; the slot held a coreclr
 code address. The coreclr frames on top are only the failing exception handling.
 
-Proof: `E:\Claude\claudeTestPhotinoInvoke` (not part of the repository) is a small Photino window
+Proof: `F:\Claude\claudeTestPhotinoInvoke` (not part of the repository) is a small Photino window
 with eight threads calling `Invoke` with an empty callback as fast as they can, each scribbling over
 its own stack after every call. With the package dll it dies with an access violation on the UI
 thread; see the results below.

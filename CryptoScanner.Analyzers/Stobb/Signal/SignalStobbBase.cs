@@ -1,11 +1,18 @@
 ﻿using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
+using CryptoScanner.Core.Settings.Strategy;
 using CryptoScanner.Core.Signal;
 
 namespace CryptoScanner.Analyzers.Stobb.Signal;
 
 public class SignalStobbBase : SignalCreateBase
 {
+    /// <summary>
+    /// The settings the signal reads. A variant with its own settings tab (stobb.band) overrides this,
+    /// so the same rules can be tuned apart from the plain strategy.
+    /// </summary>
+    protected virtual StobbSettings Settings => StobbPlugin.Settings;
+
     public override bool IndicatorsOkay(MyData data)
     {
         if (data == null

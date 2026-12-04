@@ -34,10 +34,25 @@ public class Candle(ExchangeBase api) : CandleBase(api), ICandle
 
         CandleTime maxTime = fetchFrom + (Api.ExchangeOptions.CandleLimit - 1) * interval.Duration;
 
+        // Okx serves only its newest 1440 candles through /market/candles (GetKlinesAsync); anything older
+        // comes back as an empty list without an error. The older part is in /market/history-candles
+        // (GetKlineHistoryAsync). Until 02-12-2026 only the first was asked, so every fetch that reached
+        // back more than a day got nothing: BTC-USDT stood flat on 77675.5 from 02-09 up to 31-10-2026 in
+        // the emulator database, after the scanners had been down and the history could not be caught up.
+        bool history = OkxHistory.IsOlderThanRecent(fetchFrom, interval);
+        // Okx takes both ends of the window as exclusive (before/after): asked from 19:35 up to 00:34 it
+        // returns 19:36 up to 00:33, 298 of 300 (measured 02-12-2026 on BTC-USDT, both endpoints). Every page
+        // lost its first and its last minute that way, a hole of two minutes every 300 in a longer fetch.
+        // One millisecond outside both ends brings the whole window.
+        DateTime windowStart = fetchFrom.ToDateTime().AddMilliseconds(-1);
+        DateTime windowEnd = maxTime.ToDateTime().AddMilliseconds(1);
         int attempt = 0;
     Again:
-        var result = await api.ExchangeData.GetKlinesAsync(symbol.ExchangeName, (KlineInterval)exchangeInterval,
-            startTime: fetchFrom.ToDateTime(), endTime: maxTime.ToDateTime(), limit: Api.ExchangeOptions.CandleLimit);
+        var result = history
+            ? await api.ExchangeData.GetKlineHistoryAsync(symbol.ExchangeName, (KlineInterval)exchangeInterval,
+                startTime: windowStart, endTime: windowEnd, limit: Api.ExchangeOptions.CandleLimit)
+            : await api.ExchangeData.GetKlinesAsync(symbol.ExchangeName, (KlineInterval)exchangeInterval,
+                startTime: windowStart, endTime: windowEnd, limit: Api.ExchangeOptions.CandleLimit);
         if (!result.Success)
         {
             if (await RetryAfterRateLimitAsync(result.Error, prefix, ++attempt))

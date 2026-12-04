@@ -42,6 +42,25 @@ namespace CryptoScanner.CoreTests.Analyzer.Indicators;
 [DoNotParallelize]
 public class SkenderReferenceRegressionTests
 {
+    // The hub only calculates the Lux 5m value outside the emulator (it is a column for the live data
+    // grid). Another test class can leave GlobalData.IsEmulatorMode on, so these tests set the live
+    // scanner explicitly and put it back afterwards.
+    private bool _savedEmulatorMode;
+
+    [TestInitialize]
+    public void LiveScannerMode()
+    {
+        _savedEmulatorMode = GlobalData.IsEmulatorMode;
+        GlobalData.IsEmulatorMode = false;
+    }
+
+    [TestCleanup]
+    public void RestoreEmulatorMode()
+    {
+        GlobalData.IsEmulatorMode = _savedEmulatorMode;
+    }
+
+
     private const int CandleCount = 2500;
     private const byte TickDec = 4;
     private const double Tolerance = 1e-6;

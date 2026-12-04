@@ -1,6 +1,14 @@
 CryptoScanBot release historie:
 
-26-11-2026 2.7.0
+04-12-2026 2.7.0
+- Instellingen: Een handelsregel die pauzeert na een snelle beweging heeft een richting: Both ways, Down (pauzeert alleen long) of Up (pauzeert alleen short); Both ways is het gedrag van tot nu toe
+- Trader: Een signaal waarmee een positie is geopend is opgebruikt; het verving daarna bij elke candle-sluiting zijn eigen wachtende instap, waardoor Altrady steeds een close en een nieuwe open kreeg
+- Trader: Een positie waar de strategie al uit wil telt niet meer mee voor de bezetting van de munt (alleen papertrading), zodat de short op dezelfde candle als het sluiten van de long wel opent
+- Candles: Okx haalde alles ouder dan een dag niet op (lege lijst zonder fout) en miste de eerste en laatste minuut van elke pagina; beide zijn gerepareerd
+- Candles: Coinbase-candles uit de opvraag hebben nu het volume in de quote, net als de stream en de andere beurzen
+- Scanner: De schakelaars voor scanner, trader en geluid worden direct opgeslagen
+- Scanner: Een geluid dat al in de wachtrij stond speelde nog nadat het geluid was uitgezet
+- Papertrading: De grafiek van het saldo begint op de dag van de laatste "start over"
 - Candles: Na een nieuwe notering ontbrak de eerste candle van elk hoger interval; die wordt nu wel afgeleid
 - Candles: Een opvraag van historie die misluktte (netwerkfout) hield op voor die munt en werd nooit herhaald; er zijn nu drie nieuwe pogingen
 - Candles: Een beurs die maar een deel van de historie bewaart (Kraken Spot, Mexc Perpetual) wordt daar niet meer om gevraagd, zodat dat deel niet als stil wordt ingevuld

@@ -32,6 +32,25 @@ namespace CryptoScanner.CoreTests.Analyzer.Indicators;
 [TestClass]
 public class IntervalIndicatorHubParityTests
 {
+    // The hub only calculates the Lux 5m value outside the emulator (it is a column for the live data
+    // grid). Another test class can leave GlobalData.IsEmulatorMode on, so these tests set the live
+    // scanner explicitly and put it back afterwards.
+    private bool _savedEmulatorMode;
+
+    [TestInitialize]
+    public void LiveScannerMode()
+    {
+        _savedEmulatorMode = GlobalData.IsEmulatorMode;
+        GlobalData.IsEmulatorMode = false;
+    }
+
+    [TestCleanup]
+    public void RestoreEmulatorMode()
+    {
+        GlobalData.IsEmulatorMode = _savedEmulatorMode;
+    }
+
+
     private const int Window = 260;
 
     [ClassInitialize]

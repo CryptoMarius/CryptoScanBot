@@ -10,7 +10,22 @@ public class CryptoExchangeData
 {
     // Trade rulez
     // Pausing because of trading rules
-    public PauseTradingRule PauseTrading { get; } = new();
+    // Per side since 04-12-2026: a rule with a direction pauses only one side (see CryptoPauseDirection)
+    public PauseTradingRule PauseTradingLong { get; } = new();
+    public PauseTradingRule PauseTradingShort { get; } = new();
+
+    // The rules are calculated once per minute for both sides together, and the emulator asks from
+    // several symbol threads at once
+    public object PauseTradingLock { get; } = new();
+
+    public PauseTradingRule GetPauseTrading(CryptoTradeSide side)
+        => side == CryptoTradeSide.Long ? PauseTradingLong : PauseTradingShort;
+
+    /// <summary>True while either side is paused, for the status icon on the dashboard.</summary>
+    public bool IsPausedByTradingRules(DateTime utcNow)
+        => !PauseTradingLong.Calculated.HasValue
+        || (PauseTradingLong.Until.HasValue && PauseTradingLong.Until > utcNow)
+        || (PauseTradingShort.Until.HasValue && PauseTradingShort.Until > utcNow);
 
 
     // Symbols
@@ -71,7 +86,8 @@ public class CryptoExchangeData
     /// </summary>
     public void Clear()
     {
-        PauseTrading.Clear();
+        PauseTradingLong.Clear();
+        PauseTradingShort.Clear();
 
         AssetList.Clear();
         LastRefreshAssets = null;

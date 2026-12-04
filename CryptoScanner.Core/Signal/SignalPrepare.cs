@@ -91,6 +91,12 @@ public class SignalPrepare
     /// to decide which intervals to keep warm, and avoids duplicating Prepare's strategy /
     /// zone / forced-1m logic in a second place.
     /// </summary>
+    /// <summary>
+    /// The intervals the normal strategies get their indicators prepared on, shortest first.
+    /// </summary>
+    internal static IEnumerable<string> IndicatorIntervals
+        => Preparing.TryGetValue(SignalPrepareKind.Indicator, out var bucket) ? bucket.Keys : [];
+
     public static List<CryptoInterval> GetActiveIntervals()
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -143,13 +149,23 @@ public class SignalPrepare
                     // The same list SignalExecute runs on, or this strategy would ask for candles
                     // whose indicators were never prepared. A strategy with a list of its own gets
                     // exactly that list, whether or not the side happens to tick those intervals.
-                    foreach (string intervalName in SignalExecute.IntervalsFor(strategyDef, GlobalData.Settings.Signal.Long.Interval))
+                    //
+                    // Per side, as SignalExecute.Prepare does (04-12-2026): a long-only stobb.band run
+                    // also prepared the intervals of the short side (1m, 2m, 3m) that no strategy read,
+                    // 2.1 preparations per 1m candle instead of 0.77 (emulator run 2528).
+                    if (GlobalData.Settings.Signal.Long.Strategy.Contains(strategyDef.Name))
                     {
-                        Add(SignalPrepareKind.Indicator, intervalName);
+                        foreach (string intervalName in SignalExecute.IntervalsFor(strategyDef, GlobalData.Settings.Signal.Long.Interval))
+                        {
+                            Add(SignalPrepareKind.Indicator, intervalName);
+                        }
                     }
-                    foreach (string intervalName in SignalExecute.IntervalsFor(strategyDef, GlobalData.Settings.Signal.Short.Interval))
+                    if (GlobalData.Settings.Signal.Short.Strategy.Contains(strategyDef.Name))
                     {
-                        Add(SignalPrepareKind.Indicator, intervalName);
+                        foreach (string intervalName in SignalExecute.IntervalsFor(strategyDef, GlobalData.Settings.Signal.Short.Interval))
+                        {
+                            Add(SignalPrepareKind.Indicator, intervalName);
+                        }
                     }
                 }
                 else

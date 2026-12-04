@@ -245,8 +245,9 @@ public class SignalCreateBase
 
         // Avoid duplicate signals — but allow a newer signal to replace a Waiting (unfilled) position
         // Since Trading.MaxPositionsPerCoin only once the coin is full and none of its positions waits
-        // (with the default of 1 the old rule exactly)
-        var positions = PositionTools.OrdinaryPositionsOf(GlobalData.ActiveExchange!, Symbol);
+        // (with the default of 1 the old rule exactly). A position its strategy already asked out of
+        // does not count: it closes on the next minute (PositionTools.OccupyingPositionsOf).
+        var positions = PositionTools.OccupyingPositionsOf(GlobalData.ActiveExchange!, Symbol);
         var position = positions.Count > 0 ? positions[0] : null;
         if (position != null && positions.Count >= PositionTools.MaxPositionsPerCoin
             && !positions.Exists(p => p.Status < CryptoPositionStatus.Trading))

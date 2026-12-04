@@ -1,4 +1,4 @@
-@using CryptoScanner.Core.Core
+﻿@using CryptoScanner.Core.Core
 @using CryptoScanner.Core.Enums
 @using CryptoScanner.Core.Settings
 
@@ -29,6 +29,7 @@
                     <span style="width: 60px;">Candles</span>
                     <span style="width: 80px;">Interval</span>
                     <span style="width: 80px;">Percentage</span>
+                    <span style="width: 200px;" title="Both ways: the range between high and low over the candles, pauses long and short. Down: the fall from the highest high to the latest close, pauses only long. Up: the rise from the lowest low to the latest close, pauses only short.">Direction</span>
                     <span style="width: 70px;" title="Counted in candles of the BASE interval, not in minutes and not in candles of the rule's own interval. Live the base interval is 1m so it equals minutes there, but an emulator run on a 5m or 15m base multiplies it by that.">Cooldown (candles)</span>
                 </div>
 
@@ -47,6 +48,12 @@
                             }
                         </select>
                         <input type="number" class="input-number" step="0.01" min="0" max="100" @bind="rule.Percentage" style="width:80px;" />
+                        <select class="input-select" @bind="rule.Direction" style="width:200px;">
+                            @foreach (var kv in _directionOptions)
+                            {
+                                <option value="@kv.Value">@kv.Key</option>
+                            }
+                        </select>
                         <input type="number" class="input-number" min="0" max="1440" @bind="rule.CoolDown" style="width:70px;" />
                     </div>
                 }
@@ -59,6 +66,14 @@
 @code {
     private List<RuleItem> _rules = [];
     private Dictionary<string, CryptoIntervalPeriod> _intervalOptions = [];
+
+    // The same captions as the Avalonia screen (TraderRuleItemViewModel.PauseDirectionCaptions)
+    private readonly Dictionary<string, CryptoPauseDirection> _directionOptions = new()
+    {
+        ["Both ways (pauses long and short)"] = CryptoPauseDirection.Both,
+        ["Down (pauses long)"] = CryptoPauseDirection.Down,
+        ["Up (pauses short)"] = CryptoPauseDirection.Up,
+    };
 
     protected override void OnInitialized()
     {
@@ -80,6 +95,7 @@
                 Interval = rule.Interval,
                 Percentage = rule.Percentage,
                 CoolDown = rule.CoolDown,
+                Direction = rule.Direction,
             });
         }
     }
@@ -96,6 +112,7 @@
                 Interval = item.Interval,
                 Percentage = item.Percentage,
                 CoolDown = item.CoolDown,
+                Direction = item.Direction,
             });
         }
     }
@@ -127,5 +144,6 @@
         public CryptoIntervalPeriod Interval { get; set; } = CryptoIntervalPeriod.interval5m;
         public double Percentage { get; set; } = 4.0;
         public int CoolDown { get; set; } = 20;
+        public CryptoPauseDirection Direction { get; set; } = CryptoPauseDirection.Both;
     }
 }

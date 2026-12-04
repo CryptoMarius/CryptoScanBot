@@ -323,6 +323,12 @@ public static class IndicatorEngine
     /// </summary>
     private static void ApplyLux(CryptoSymbol symbol, CryptoSymbolInterval symbolInterval, CandleTime candleOpenTime)
     {
+        // Only for the user's live data grid, which the emulator does not have; no strategy, filter or
+        // trader rule reads it (04-12-2026). It was 24% of the indicator time of emulator run 2528.
+        // The Lux column of a signal is calculated by SignalCreate itself and stays filled.
+        if (GlobalData.IsEmulatorMode)
+            return;
+
         if (!symbolInterval.Data.TryGetValue(candleOpenTime, out CryptoData? data))
             return;
 

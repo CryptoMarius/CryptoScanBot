@@ -8,7 +8,7 @@ namespace CryptoScanner.Core.Trader;
 
 public static class TradingRules
 {
-    private static void CalculateTradingRules(PauseTradingRule pause, CandleTime candleUnixDate, uint candleDuration)
+    private static void CalculateTradingRules(CryptoExchangeData data, CandleTime candleUnixDate, uint candleDuration)
     {
         // Als een munt (met name BTC) snel gedaald is dan stoppen
         var exchange = GlobalData.ActiveExchange;
@@ -36,6 +36,8 @@ public static class TradingRules
                         bool missingCandles = false;
                         decimal low = decimal.MaxValue;
                         decimal high = decimal.MinValue;
+                        // The close of the most recent candle of the window, for the rules with a direction
+                        decimal? lastClose = null;
                         CandleTime loop = IntervalTools.StartOfIntervalCandle2(candleUnixDate, candleDuration, symbolInterval.Interval.Duration);
                         //DateTime loopDate = CandleTools.GetUnixDate(loop);
                         if (!symbolInterval.CandleList.ContainsKey(loop))
@@ -54,6 +56,7 @@ public static class TradingRules
                             {
                                 low = Math.Min(low, candle.Low);
                                 high = Math.Max(high, candle.High);
+                                lastClose ??= candle.Close;
                                 //GlobalData.AddTextToLogTab(candle.OhlcText(symbol, symbolInterval.Interval, symbol.PriceDisplayFormat));
                             }
                             else
@@ -65,21 +68,38 @@ public static class TradingRules
                             //loopDate = CandleTools.GetUnixDate(loop);
                         }
 
-                        if (!missingCandles)
+                        if (!missingCandles && lastClose.HasValue)
                         {
                             // TODO: het percentage wordt echt niet negatief als je met de high en low werkt..
-                            double percentage = (double)(100m * (high / low - 1m));
+                            // (Both stays the range; Down and Up measure the move to the latest close, 04-12-2026)
+                            double percentage = rule.Direction switch
+                            {
+                                CryptoPauseDirection.Down => (double)(100m * (high - lastClose.Value) / high),
+                                CryptoPauseDirection.Up => (double)(100m * (lastClose.Value - low) / low),
+                                _ => (double)(100m * (high / low - 1m)),
+                            };
                             if (percentage >= rule.Percentage)
                             {
                                 CandleTime pauseUntil = candleUnixDate + candleDuration * rule.CoolDown; // * 60;
                                 DateTime pauseUntilDate = pauseUntil.ToDateTime();
 
-                                if (!pause.Until.HasValue || pauseUntilDate > pause.Until)
+                                string sideText = rule.Direction switch
                                 {
-                                    pause.Until = pauseUntilDate;
-                                    pause.Text = $"{symbol.Name} #{index} price={symbol.LastPrice.ToString0()} heeft {percentage:N2}% bewogen (gepauseerd tot {pauseUntilDate.ToLocalTime()})";
-                                    GlobalData.AddTextToLogTab(pause.Text);
-                                    GlobalData.AddTextToTelegram(pause.Text, CryptoTelegramCategory.System);
+                                    CryptoPauseDirection.Down => "long",
+                                    CryptoPauseDirection.Up => "short",
+                                    _ => "long+short",
+                                };
+                                string text = $"{symbol.Name} #{index} price={symbol.LastPrice.ToString0()} heeft {percentage:N2}% bewogen (gepauseerd tot {pauseUntilDate.ToLocalTime()}) pauses {sideText}";
+
+                                bool extended = false;
+                                if (rule.Direction != CryptoPauseDirection.Up)
+                                    extended |= ExtendPause(data.PauseTradingLong, pauseUntilDate, text);
+                                if (rule.Direction != CryptoPauseDirection.Down)
+                                    extended |= ExtendPause(data.PauseTradingShort, pauseUntilDate, text);
+                                if (extended)
+                                {
+                                    GlobalData.AddTextToLogTab(text);
+                                    GlobalData.AddTextToTelegram(text, CryptoTelegramCategory.System);
                                 }
                             }
                         }
@@ -98,30 +118,57 @@ public static class TradingRules
     }
 
 
-    public static bool CheckTradingRules(PauseTradingRule pause, CandleTime candleDate, uint candleDuration)
+    /// <summary>
+    /// Pause one side until <paramref name="until"/>, unless it is already paused longer.
+    /// </summary>
+    private static bool ExtendPause(PauseTradingRule pause, DateTime until, string text)
+    {
+        if (pause.Until.HasValue && until <= pause.Until)
+            return false;
+        pause.Until = until;
+        pause.Text = text;
+        return true;
+    }
+
+
+    /// <summary>
+    /// May <paramref name="side"/> step in? The rules are calculated once per minute for both sides
+    /// together; a rule with a direction pauses only its own side (04-12-2026).
+    /// </summary>
+    public static bool CheckTradingRules(CryptoExchangeData data, CryptoTradeSide side, CandleTime candleDate, uint candleDuration)
     {
         // Controleer de trading pauseer regels
 
 
         // Ongeveer iedere minuut c.q. candle berekenen
         DateTime lastCandle1mCloseTime = (candleDate + candleDuration).ToDateTime();
-        if (!pause.Calculated.HasValue || pause.Calculated < lastCandle1mCloseTime)
+        PauseTradingRule pause = data.GetPauseTrading(side);
+        lock (data.PauseTradingLock)
         {
-            pause.Text = "";
-            pause.Calculated = lastCandle1mCloseTime;
+            if (!data.PauseTradingLong.Calculated.HasValue || data.PauseTradingLong.Calculated < lastCandle1mCloseTime)
+            {
+                foreach (PauseTradingRule sidePause in new[] { data.PauseTradingLong, data.PauseTradingShort })
+                {
+                    sidePause.Text = "";
+                    sidePause.Calculated = lastCandle1mCloseTime;
+                }
 
-            //GlobalData.AddTextToLogTab("CheckTradingRules()");
-            CalculateTradingRules(pause, candleDate, candleDuration);
+                //GlobalData.AddTextToLogTab("CheckTradingRules()");
+                CalculateTradingRules(data, candleDate, candleDuration);
 
-            GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
-            if (pause.Text != "")
+                GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
+            }
+
+            // The text is only filled by a rule that fired in this minute's calculation (a cooldown
+            // of 0 candles then still pauses that one minute)
+            if (!string.IsNullOrEmpty(pause.Text))
                 return false;
-        }
 
-        if (pause.Until.HasValue && pause.Until >= lastCandle1mCloseTime)
-            return false;
-        else
-            return true;
+            if (pause.Until.HasValue && pause.Until >= lastCandle1mCloseTime)
+                return false;
+            else
+                return true;
+        }
     }
 
 

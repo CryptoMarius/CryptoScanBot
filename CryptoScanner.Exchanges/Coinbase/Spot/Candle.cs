@@ -46,37 +46,79 @@ public class Candle(ExchangeBase api) : CandleBase(api), ICandle
         // interval and leaves a hole in the history until the next refresh cycle. Bounded on purpose:
         // an address that stays blocked must not keep a fetch thread here forever.
         int attempt = 0;
+        List<CoinbaseKline> klines;
     Again:
         var result = await api.ExchangeData.GetKlinesAsync(symbol.ExchangeName, (KlineInterval)exchangeInterval,
             startTime: fetchFrom.ToDateTime(), endTime: maxTime.ToDateTime(), limit: Api.ExchangeOptions.CandleLimit);
+        //if (!result.Success)
+        //{
+        //    if (await RetryAfterRateLimitAsync(result.Error, prefix, ++attempt))
+        //        goto Again;
+        //    GlobalData.AddErrorToLogTab($"{prefix} error getting klines {result.Error}");
+        //    return (false, 0, fetchFrom);
+        //}
         if (!result.Success)
         {
             if (await RetryAfterRateLimitAsync(result.Error, prefix, ++attempt))
                 goto Again;
-            GlobalData.AddErrorToLogTab($"{prefix} error getting klines {result.Error}");
-            return (false, 0, fetchFrom);
+
+            // Since 04-12-2026: an answer the package cannot read (empty prices on a candle without a
+            // trade, see CoinbaseCandleClient) is read again without the package
+            if (result.Error?.ToString().Contains("Deserializ", StringComparison.OrdinalIgnoreCase) != true)
+            {
+                GlobalData.AddErrorToLogTab($"{prefix} error getting klines {result.Error}");
+                return (false, 0, fetchFrom);
+            }
+            LimitRate.WaitForFairWeight(1);
+            var raw = await CoinbaseCandleClient.GetCandlesAsync(symbol.ExchangeName, (KlineInterval)exchangeInterval,
+                fetchFrom.ToDateTime(), maxTime.ToDateTime(), Api.ExchangeOptions.CandleLimit);
+            if (!raw.Success)
+            {
+                GlobalData.AddErrorToLogTab($"{prefix} error getting klines {result.Error}, read without the package: {raw.Error}");
+                return (false, 0, fetchFrom);
+            }
+            klines = raw.Klines;
         }
-
-
-        // Might have problems with no internet etc.
-        if (result.Data == null)
+        else
         {
-            GlobalData.AddTextToLogTab($"{prefix} fetch from {fetchFrom.ToDateTime()} no candles received");
-            return (false, 0, fetchFrom);
+            // Might have problems with no internet etc.
+            if (result.Data == null)
+            {
+                GlobalData.AddTextToLogTab($"{prefix} fetch from {fetchFrom.ToDateTime()} no candles received");
+                return (false, 0, fetchFrom);
+            }
+            klines = [.. result.Data.Select(k => new CoinbaseKline(k.OpenTime, k.OpenPrice, k.HighPrice, k.LowPrice, k.ClosePrice, k.Volume))];
         }
+
+
+        //// Might have problems with no internet etc.
+        //if (result.Data == null)
+        //{
+        //    GlobalData.AddTextToLogTab($"{prefix} fetch from {fetchFrom.ToDateTime()} no candles received");
+        //    return (false, 0, fetchFrom);
+        //}
 
 
         CandleTime fetchedUpTo = CandleTime.MinValue;
         await symbol.Data.CandleLock.WaitAsync();
         try
         {
-            foreach (var kline in result.Data)
+            //foreach (var kline in result.Data)
+            foreach (var kline in klines)
             {
                 if (CheckFutureCandleReceived(kline.OpenTime, symbol, interval, kline.ClosePrice))
                     continue;
 
+                // The quote volume, the unit of every other exchange and of the live stream (price x size,
+                // SubscriptionKLineTicker). Coinbase's candle only carries the base volume; until 02-12-2026
+                // that went in as it was, so the candles fetched here and the candles of the stream had a
+                // different unit in the same series, and the volume filters compared base with a quote amount.
+                // Estimated with the middle of the candle, as Bitvavo and HyperLiquid do.
                 CryptoCandle candle = CandleTools.CreateCandle(symbol, interval, kline.OpenTime,
-                    kline.OpenPrice, kline.HighPrice, kline.LowPrice, kline.ClosePrice, kline.Volume);
+                    kline.OpenPrice, kline.HighPrice, kline.LowPrice, kline.ClosePrice,
+                    kline.Volume * 0.5m * (kline.HighPrice + kline.LowPrice));
+                //CryptoCandle candle = CandleTools.CreateCandle(symbol, interval, kline.OpenTime,
+                //    kline.OpenPrice, kline.HighPrice, kline.LowPrice, kline.ClosePrice, kline.Volume);
 
                 // remember the newest candle
                 if (candle.OpenTime > fetchedUpTo)
@@ -105,7 +147,8 @@ public class Candle(ExchangeBase api) : CandleBase(api), ICandle
         }
 
 
-        int count = result.Data.Count();
+        //int count = result.Data.Count();
+        int count = klines.Count;
         CryptoSymbolInterval symbolPeriod = symbol.GetSymbolInterval(interval.IntervalPeriod);
         CryptoCandleList candles = symbolPeriod.CandleList;
         string s = $"{symbol.Exchange.Name} {symbol.Name} {interval.Name} fetch from {fetchFrom.ToLocalTime()} .. {fetchedUpTo.ToLocalTime()}";

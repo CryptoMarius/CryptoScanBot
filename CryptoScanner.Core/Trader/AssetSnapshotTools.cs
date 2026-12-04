@@ -577,10 +577,20 @@ public static class AssetSnapshotTools
 
             // Value is stored as TEXT (like every other decimal in this database), so it has to be
             // CAST before it can be summed.
+            // The live series starts on the day of the last "start over": everything before it is the
+            // course of an account that was thrown away. Left in, the line fell in one straight
+            // stroke from 18.790 to 4.000 (Bitvavo Spot, reset on 24-10-2026) and squashed the weeks
+            // after it flat. The reset takes a fresh snapshot of its own day (PaperAssetsEditor.Reset),
+            // so that day already starts on the new capital, and the bookings of the reset itself fall
+            // into the starting point (see ApplyAdjustments). Not for an emulator run: its reset is
+            // its start, and is stamped while the clock is parked on the end of the replay window.
             List<AssetSnapshotDay> days = [.. database.Connection.Query<AssetSnapshotDay>(
                 "select SnapshotDate as Date, sum(cast(Value as REAL)) as Value " +
                 "from AssetSnapshot where EmulatorRunId is @runId " + LiveSeriesOfExchange +
-                "group by SnapshotDate order by SnapshotDate", new { runId = emulatorRunId, exchangeId = GlobalData.ActiveExchange?.Id })];
+                "and (@runId is not null or SnapshotDate >= coalesce((select date(max(EventTime)) from AssetAdjustment " +
+                "where EmulatorRunId is null and ExchangeId is @exchangeId and Reason = @reset), '')) " +
+                "group by SnapshotDate order by SnapshotDate",
+                new { runId = emulatorRunId, exchangeId = GlobalData.ActiveExchange?.Id, reset = (int)CryptoAssetAdjustmentReason.Reset })];
 
             ApplyAdjustments(days, AssetAdjustmentTools.LoadDailyTotals(emulatorRunId));
             return days;

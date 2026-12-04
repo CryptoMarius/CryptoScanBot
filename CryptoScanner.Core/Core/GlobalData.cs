@@ -1011,6 +1011,24 @@ public static class GlobalData
     /// silently returning here is what made a failed save look like a successful one - the screen
     /// closed, and at the next start the previous values were back.
     /// </summary>
+    /// <summary>
+    /// Save after one of the on/off switches (scanner, trader, sounds) was flipped in the menu or on
+    /// the dashboard. Without it a switch only reached the settings file on a clean exit. A failed
+    /// write is already logged by <see cref="SaveConfiguration"/> and must not break the click.
+    /// </summary>
+    public static void SaveConfigurationAfterSwitch()
+    {
+        try
+        {
+            SaveConfiguration();
+        }
+        catch
+        {
+            // Already logged by SaveConfiguration
+        }
+    }
+
+
     public static void SaveConfiguration()
     {
         if (SettingsLoadFailed)

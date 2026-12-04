@@ -302,6 +302,41 @@ public static class PositionTools
 
 
     /// <summary>
+    /// The ordinary positions that still hold their place on the coin: <see cref="OrdinaryPositionsOf"/>
+    /// without the positions their strategy already asked out of (ExitRequested, see
+    /// SignalCreateBase.IsExitSignal). Such a position is on its way out - its take profit is aimed
+    /// through the last price and it closes on the next minute - so it no longer makes the coin full.
+    /// <para>
+    /// Why (01-12-2026): xsmom asks its long out at the rebalance moment and wants the short on the same
+    /// candle. The long closed one minute later, so at the moment of the short signal the coin was full,
+    /// the signal was skipped and the next chance came a week later: 150 entries in run 2384. Used for the
+    /// "coin is full" questions only (signal skip, duplicate signal, room for a new position, pair slot);
+    /// everything that manages, books or closes positions keeps asking OrdinaryPositionsOf.
+    /// </para>
+    /// <para>
+    /// Paper trading (and so the emulator) only, like parallel positions: Altrady and an exchange in
+    /// one-way mode hold one position per market, where an order of the other side while the old
+    /// position is still closing would shrink that position, and Altrady's close of the old one would
+    /// close the new one as well. There the leaving position keeps the coin full, as before.
+    /// </para>
+    /// </summary>
+    public static List<CryptoPosition> OccupyingPositionsOf(Model.CryptoExchange exchange, CryptoSymbol symbol)
+    {
+        List<CryptoPosition> list = OrdinaryPositionsOf(exchange, symbol);
+        if (LeavingPositionsFreeTheCoin)
+            list.RemoveAll(p => p.ExitRequested);
+        return list;
+    }
+
+
+    /// <summary>
+    /// True when a position its strategy asked out of no longer makes the coin full, see
+    /// <see cref="OccupyingPositionsOf"/>: paper trading only.
+    /// </summary>
+    public static bool LeavingPositionsFreeTheCoin => GlobalData.Settings.Trading.TradeVia == CryptoTradeVia.PaperTrade;
+
+
+    /// <summary>
     /// Every open position on this symbol: those of the ordinary strategies first, then the parallel
     /// ones, both in the order of their id. Empty when there is none.
     /// </summary>

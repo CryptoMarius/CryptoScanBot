@@ -1,0 +1,89 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="450" d:DesignHeight="420"
+             xmlns:vm="using:CryptoScanner.Analyzers.TrendBreak.Config"
+             x:DataType="vm:StrategyTrendBreakSettingsViewModel"
+             x:CompileBindings="True"
+             x:Class="CryptoScanner.Analyzers.TrendBreak.Config.StrategyTrendBreakSettingsView">
+
+    <HeaderedContentControl Classes="groupbox" Header="Settings">
+        <StackPanel Margin="4" Spacing="4">
+
+            <!-- The entry: a close beyond the breakout level, on the side of the trend EMA. -->
+            <TextBlock Text="Entry" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,2"/>
+
+            <Grid ColumnDefinitions="240,80,*" RowDefinitions="Auto"
+                  ToolTip.Tip="A long wants a close above the highest high of this many previous candles, a short a close below their lowest low. The candle itself does not count.">
+                <TextBlock Grid.Column="0" Text="Breakout candles:" VerticalAlignment="Center" FontSize="12"/>
+                <TextBox Grid.Column="1"
+                         Text="{Binding BreakoutCandles, Mode=TwoWay}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+            </Grid>
+
+            <Grid ColumnDefinitions="240,80,*" RowDefinitions="Auto"
+                  ToolTip.Tip="Longs only when the close is above this EMA of the close, shorts only when it is below.">
+                <TextBlock Grid.Column="0" Text="Trend EMA length:" VerticalAlignment="Center" FontSize="12"/>
+                <TextBox Grid.Column="1"
+                         Text="{Binding TrendEmaLength, Mode=TwoWay}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+            </Grid>
+
+            <CheckBox IsChecked="{Binding StepFilter, Mode=TwoWay}"
+                      Content="Step filter" FontSize="12"
+                      ToolTip.Tip="A new long has to enter above the previous long, a new short below the previous short. The previous entry is forgotten once the close crosses the trend EMA. The strategy follows its own trades on the candles for this, also the ones the trader did not open."/>
+
+            <Separator Margin="0,4"/>
+
+            <TextBlock Text="Filters" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,2"/>
+
+            <Grid ColumnDefinitions="240,80,*" RowDefinitions="Auto"
+                  ToolTip.Tip="The ADX(14) of the signal candle has to be above this value. Zero switches the filter off.">
+                <TextBlock Grid.Column="0" Text="Minimum ADX (0 = off):" VerticalAlignment="Center" FontSize="12"/>
+                <TextBox Grid.Column="1"
+                         Text="{Binding MinimumAdx, Mode=TwoWay}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+            </Grid>
+
+            <Grid ColumnDefinitions="240,80,*" RowDefinitions="Auto"
+                  ToolTip.Tip="The close has to be at least this many ATR away from the trend EMA. Zero switches the filter off.">
+                <TextBlock Grid.Column="0" Text="Minimum distance from the EMA (ATR, 0 = off):" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap"/>
+                <TextBox Grid.Column="1"
+                         Text="{Binding MinimumEmaDistanceAtr, Mode=TwoWay}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+            </Grid>
+
+            <Grid ColumnDefinitions="240,80,*" RowDefinitions="Auto"
+                  ToolTip.Tip="The volume of the signal candle has to be above this multiple of the average volume of the 20 candles before it. Zero switches the filter off.">
+                <TextBlock Grid.Column="0" Text="Volume multiple (0 = off):" VerticalAlignment="Center" FontSize="12"/>
+                <TextBox Grid.Column="1"
+                         Text="{Binding VolumeMultiple, Mode=TwoWay}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+            </Grid>
+
+            <Separator Margin="0,4"/>
+
+            <!-- The exit: a stop in ATR and one take profit in R for the whole position, no DCA's. -->
+            <TextBlock Text="Exit" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,2"/>
+
+            <Grid ColumnDefinitions="240,80,*" RowDefinitions="Auto"
+                  ToolTip.Tip="The stop loss lies this many ATR(14) of the signal candle away from the entry. It is handed to the trader as a percentage of the entry.">
+                <TextBlock Grid.Column="0" Text="Stop loss (ATR):" VerticalAlignment="Center" FontSize="12"/>
+                <TextBox Grid.Column="1"
+                         Text="{Binding StopLossAtr, Mode=TwoWay}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+            </Grid>
+
+            <Grid ColumnDefinitions="240,80,*" RowDefinitions="Auto"
+                  ToolTip.Tip="The take profit lies this many times the stop loss distance away from the entry, as one order for the whole position. No DCA's.">
+                <TextBlock Grid.Column="0" Text="Take profit (R):" VerticalAlignment="Center" FontSize="12"/>
+                <TextBox Grid.Column="1"
+                         Text="{Binding TakeProfitR, Mode=TwoWay}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+            </Grid>
+
+        </StackPanel>
+    </HeaderedContentControl>
+
+</UserControl>

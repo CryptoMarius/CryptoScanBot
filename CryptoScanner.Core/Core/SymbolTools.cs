@@ -117,8 +117,9 @@ public class SymbolTools
     {
         // Zijn er slots beschikbaar?
 
-        // The positions of the ordinary strategies; a strategy with parallel positions counts its own
-        int slotsOccupied = PositionTools.OrdinaryPositionsOf(activeExchange, symbol).Count;
+        // The positions of the ordinary strategies; a strategy with parallel positions counts its own.
+        // A position its strategy already asked out of does not take the slot any more (OccupyingPositionsOf).
+        int slotsOccupied = PositionTools.OccupyingPositionsOf(activeExchange, symbol).Count;
 
         if (slotsOccupied >= slotLimit)
         {

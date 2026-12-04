@@ -88,6 +88,10 @@ public static class AnalyzerRegistration
         // right after a band break is the rarer situation that is worth opening the chart for.
         PluginManager.Register(new MacdCrossBand.MacdCrossBandPlugin());
 
+        // The stobb signal with a limit entry behind the close, DCAs and stop-loss in band widths and a
+        // take profit inside the band. Being measured in the emulator against the study it came from.
+        PluginManager.Register(new StobbBand.StobbBandPlugin());
+
         // Large breakous with large profits and large losses
         PluginManager.Register(new Nwe.NwePlugin());
 
@@ -95,6 +99,9 @@ public static class AnalyzerRegistration
         PluginManager.Register(new SrFlip.SrFlipPlugin());
 
         PluginManager.Register(new SuperTrendBreakout.SuperTrendBreakoutPlugin());
+
+        // Trend breakout: a close beyond the 20-candle high/low on the side of the EMA 200, stop 2 ATR, take profit 2R, step filter (I35, not in the emulator yet).
+        PluginManager.Register(new TrendBreak.TrendBreakPlugin());
 
         // VWAP mean reversion: a touch of a band around the day VWAP with a reversal candle, out
         // when a candle closes back at the VWAP. Measured on 18/19-10-2026: the VWAP exit loses on

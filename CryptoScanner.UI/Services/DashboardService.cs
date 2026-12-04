@@ -153,8 +153,8 @@ public class DashboardService : IDisposable
             var exchange = GlobalData.ActiveExchange;
             if (exchange == null)
                 return false;
-            var pause = exchange.Data.PauseTrading;
-            return pause.Calculated.HasValue && !(pause.Until.HasValue && pause.Until > DateTime.UtcNow);
+            // Green only while neither side is paused (per side since 04-12-2026)
+            return !exchange.Data.IsPausedByTradingRules(DateTime.UtcNow);
         }
     }
 
@@ -227,18 +227,21 @@ public class DashboardService : IDisposable
     public void ToggleScanner()
     {
         GlobalData.Settings.Signal.Active = !GlobalData.Settings.Signal.Active;
+        GlobalData.SaveConfigurationAfterSwitch();
         GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
     }
 
     public void ToggleTrader()
     {
         GlobalData.Settings.Trading.Active = !GlobalData.Settings.Trading.Active;
+        GlobalData.SaveConfigurationAfterSwitch();
         GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
     }
 
     public void ToggleSounds()
     {
         GlobalData.Settings.Signal.SoundsActive = !GlobalData.Settings.Signal.SoundsActive;
+        GlobalData.SaveConfigurationAfterSwitch();
         GlobalData.SendMvvmMessage(new StatusesHaveChangedMessage());
     }
 

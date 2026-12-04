@@ -12,7 +12,7 @@ public class SignalStobbMultiLong : SignalStobbBase
     public override bool AdditionalChecks(MyData data, out string response)
     {
         // Controle op de ma-lijnen
-        if (StobbPlugin.Settings.IncludeSoftSbm)
+        if (Settings.IncludeSoftSbm)
         {
             // Check ma lines
             if (!CandleLast!.IsSbmConditionsOversold())
@@ -23,7 +23,7 @@ public class SignalStobbMultiLong : SignalStobbBase
         }
 
         // Controle op de ma-kruisingen
-        if (StobbPlugin.Settings.IncludeSbmPercAndCrossing)
+        if (Settings.IncludeSbmPercAndCrossing)
         {
             var sbm = SbmPlugin.Settings;
             if (sbm.CheckMa200AndMa50Percentage &&
@@ -45,13 +45,13 @@ public class SignalStobbMultiLong : SignalStobbBase
         }
 
         // Controle op de RSI
-        if (StobbPlugin.Settings.IncludeRsi && !CandleLast.RsiOversold())
+        if (Settings.IncludeRsi && !CandleLast.RsiOversold())
         {
             response = "rsi not oversold";
             return false;
         }
 
-        if (StobbPlugin.Settings.OnlyIfPreviousStobb && HadStobbInThelastXCandles(SignalSide, 5, 60, StobbPlugin.Settings.UseLowHigh) == null)
+        if (Settings.OnlyIfPreviousStobb && HadStobbInThelastXCandles(SignalSide, 5, 60, Settings.UseLowHigh) == null)
         {
             response = "no previous stobb found";
             return false;
@@ -64,7 +64,7 @@ public class SignalStobbMultiLong : SignalStobbBase
     public override bool IsSignal()
     {
         ExtraText = "";
-        var settings = StobbPlugin.Settings;
+        var settings = Settings;
 
         // De breedte van de bb is ten minste 1.5%
         if (!CandleLast.CheckBollingerBandsWidth(settings.BBMinPercentage, settings.BBMaxPercentage))
@@ -89,7 +89,7 @@ public class SignalStobbMultiLong : SignalStobbBase
                 return false;
 
             if (IndicatorsOkay(result.candle!) && result.candle!.StochOversold()
-                && result.candle!.IsBelowBollingerBands(StobbPlugin.Settings.UseLowHigh))
+                && result.candle!.IsBelowBollingerBands(Settings.UseLowHigh))
             {
                 if (ExtraText != "")
                     ExtraText += ',';

@@ -13,8 +13,7 @@ public class VwapMrConfigView : IConfigView
     // The same two strings the header of StrategyVwapMrTabView.axaml shows.
     public string StrategyTitle => "VWAPMR – VWAP mean reversion";
     public string StrategyDescription => "A touch of a band around the day VWAP with a reversal candle opens the position, the price back at the VWAP closes it";
-    // No wiki page yet.
-    public string? WikiUrl => null;
+    public string WikiUrl => "https://github.com/CryptoMarius/CryptoScanBot/wiki/VWAP-Mean-Reversion-(VwapMr)";
 
     public object CreateSettingsView()
     {
