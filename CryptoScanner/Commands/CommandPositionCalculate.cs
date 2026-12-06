@@ -1,5 +1,6 @@
 ﻿using CryptoScanner.Core.Context;
 using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Trader;
 
 namespace CryptoScanner.Commands;
@@ -17,29 +18,34 @@ public class CommandPositionCalculate : CommandBase
         System.Diagnostics.Debug.WriteLine($"CommandPositionCalculate");
         if (GetObjectInformation(parameter, out ParameterObjects dto) && dto.symbol != null && dto.position != null)
         {
-            try
+            // Every selected position (the clicked one alone when the selection does not contain it)
+            List<CryptoPosition> positions = GetSelectedPositions(dto);
+
+            using CryptoDatabase databaseThread = new();
+            databaseThread.Connection.Open();
+            foreach (CryptoPosition position in positions)
             {
+                try
+                {
 
-                // Implement your external program logic here
-                System.Diagnostics.Debug.WriteLine($"Opening {dto.symbol.Name} in internal program");
+                    // Implement your external program logic here
+                    System.Diagnostics.Debug.WriteLine($"Opening {position.Symbol.Name} in internal program");
 
-                using CryptoDatabase databaseThread = new();
-                databaseThread.Connection.Open();
+                    // Controleer de orders, en herbereken het geheel
+                    PositionTools.LoadPosition(databaseThread, position);
+                    await TradeTools.CalculatePositionResultsViaOrders(databaseThread, position, forceCalculation: true);
 
-                // Controleer de orders, en herbereken het geheel
-                PositionTools.LoadPosition(databaseThread, dto.position);
-                await TradeTools.CalculatePositionResultsViaOrders(databaseThread, dto.position, forceCalculation: true);
+                    //Grid.InvalidateRow(rowIndex);
+                    GlobalData.AddTextToLogTab($"{position.Symbol.Name} handmatig positie {position.Id} herberekend");
 
-                //Grid.InvalidateRow(rowIndex);
-                GlobalData.AddTextToLogTab($"{dto.position.Symbol.Name} handmatig positie {dto.position.Id} herberekend");
-
-                // i'm afraid the view wil not be updated ...
-                // We need a reference to the view model to update the binding (still there, but need to parse the damned parameter again)
-            }
-            catch (Exception error)
-            {
-                ScannerLog.Logger.Error(error, "");
-                GlobalData.AddTextToLogTab($"error calculating position {dto.symbol.Name} {error.Message}");
+                    // i'm afraid the view wil not be updated ...
+                    // We need a reference to the view model to update the binding (still there, but need to parse the damned parameter again)
+                }
+                catch (Exception error)
+                {
+                    ScannerLog.Logger.Error(error, "");
+                    GlobalData.AddTextToLogTab($"error calculating position {position.Symbol.Name} {error.Message}");
+                }
             }
         }
     }

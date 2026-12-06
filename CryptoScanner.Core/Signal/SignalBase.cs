@@ -169,6 +169,29 @@ public class SignalCreateBase
     /// </summary>
     public virtual bool WithdrawEntry(CryptoPosition position) => false;
 
+    /// <summary>
+    /// Whether this strategy moves the take profit of its open positions along with the market.
+    /// PositionMonitor.CheckStrategyTakeProfit asks <see cref="MovingTakeProfitPercentage"/> on every
+    /// close of the position's own interval, but only for strategies that say yes here.
+    /// </summary>
+    public virtual bool HasMovingTakeProfit => false;
+
+    /// <summary>
+    /// The take profit as a percentage from <paramref name="breakEvenPrice"/> (the price the trader
+    /// measures the take profit from), evaluated on the last closed candle of the position's
+    /// interval: SignalSide is the side of the POSITION and CandleLast that candle. Null keeps the
+    /// take profit where it is.
+    /// </summary>
+    public virtual decimal? MovingTakeProfitPercentage(decimal breakEvenPrice) => null;
+
+    /// <summary>
+    /// With a moving take profit: the take profit Altrady gets at the open, as a percentage from the
+    /// entry. Altrady cannot move it, so it is a safety net beyond the moving one and the scanner
+    /// sends a close when its own take profit fills (ThreadCheckFinishedPosition.ClosedOnTakeProfit).
+    /// Null sends the take profit of the signal.
+    /// </summary>
+    public virtual decimal? OverrideSafetyNetProfitPercentage => null;
+
 
     public virtual bool AdditionalChecks(MyData candle, out string response)
     {

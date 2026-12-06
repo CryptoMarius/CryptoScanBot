@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="600"
+             xmlns:controls="using:CryptoScanner.Config.Controls"
              xmlns:vm="using:CryptoScanner.Analyzers.Sbm.Config"
              xmlns:configviews="using:CryptoScanner.Config.Views"
              x:DataType="vm:StrategySbmTabViewModel"
@@ -16,13 +17,16 @@
                     <Run Text=" — Signals based on Bollinger Band and Moving Average alignment" Foreground="{DynamicResource SystemBaseMediumColor}"/>
                 </TextBlock>
             </StackPanel>
-            <WrapPanel>
+            <controls:ColumnFlowPanel>
                 <configviews:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
-                <vm:StrategySbmSettingsView DataContext="{Binding StrategySbmSettingsViewModel}" />
-                <vm:StrategySbmSettingsMethodsView DataContext="{Binding StrategySbmSettingsMethodsViewModel}" />
+                <!-- The strategy's own group boxes stay together, in this order, in one column -->
+                <StackPanel>
+                    <vm:StrategySbmSettingsView DataContext="{Binding StrategySbmSettingsViewModel}" />
+                    <vm:StrategySbmSettingsMethodsView DataContext="{Binding StrategySbmSettingsMethodsViewModel}" />
+                </StackPanel>
                 <configviews:IntervalView DataContext="{Binding IntervalViewModel}" />
                 <configviews:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
-            </WrapPanel>
+            </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>
 

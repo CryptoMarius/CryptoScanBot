@@ -6,6 +6,8 @@ using CommunityToolkit.Mvvm.Input;
 
 using CryptoScanner.Core.Core;
 
+using System.Collections.Concurrent;
+
 namespace CryptoScanner.Emulator.ViewModels;
 
 /// <summary>
@@ -29,18 +31,30 @@ namespace CryptoScanner.Emulator.ViewModels;
 /// Older entries are pruned at <see cref="MaxLines"/> to stop the list from growing without bound
 /// during long runs. The deliberate simplification vs the scanner version: no DataGrid sort, no
 /// timer flush — for the emulator's volume an immediate dispatcher-post is fast enough.
+/// Note 05-12-2026: no longer true, a run can write 600k lines; the lines are now buffered and
+/// flushed on a timer (see <see cref="Flush"/>).
 /// </summary>
 public partial class LogTabViewModel : ObservableObject
 {
     private const int MaxLines = 5000;
 
+    // How often the buffered lines are moved onto the list (05-12-2026)
+    private static readonly TimeSpan FlushInterval = TimeSpan.FromMilliseconds(300);
+
     [ObservableProperty]
     private AvaloniaList<string> _lines = [];
+
+    // Lines arrive from every worker thread; they are collected here and moved onto the list in one go
+    // per FlushInterval. A run like stobb.band 2m writes 600k lines, and posting each one separately to
+    // the UI thread (plus a RemoveAt(0) per line once the list is full) cost CPU the run needs (05-12-2026).
+    private readonly ConcurrentQueue<string> pending = new();
+    private IDisposable? flushTimer;
 
 
     public LogTabViewModel()
     {
         GlobalData.LogToLogTabEvent += OnLog;
+        Dispatcher.UIThread.Post(() => flushTimer = DispatcherTimer.Run(Flush, FlushInterval, DispatcherPriority.Background));
     }
 
 
@@ -52,6 +66,36 @@ public partial class LogTabViewModel : ObservableObject
     public void Detach()
     {
         GlobalData.LogToLogTabEvent -= OnLog;
+        Dispatcher.UIThread.Post(() =>
+        {
+            flushTimer?.Dispose();
+            flushTimer = null;
+        });
+    }
+
+
+    /// <summary>
+    /// Moves the buffered lines onto the list on the UI thread and trims it once. Returns true so the
+    /// timer keeps running.
+    /// </summary>
+    private bool Flush()
+    {
+        if (pending.IsEmpty)
+            return true;
+
+        List<string> batch = [];
+        while (pending.TryDequeue(out string? line))
+            batch.Add(line);
+
+        // Only the newest MaxLines can stay visible anyway
+        if (batch.Count > MaxLines)
+            batch.RemoveRange(0, batch.Count - MaxLines);
+
+        int overflow = Lines.Count + batch.Count - MaxLines;
+        if (overflow > 0)
+            Lines.RemoveRange(0, overflow);
+        Lines.AddRange(batch);
+        return true;
     }
 
 
@@ -73,15 +117,21 @@ public partial class LogTabViewModel : ObservableObject
 
         // Marshal to the UI thread because LogToLogTabEvent fires from any worker (REST
         // fetch, TickRunner, etc.). Without the post Avalonia logs binding errors.
-        Dispatcher.UIThread.Post(() =>
-        {
-            Lines.Add(stamped);
-            while (Lines.Count > MaxLines)
-                Lines.RemoveAt(0);
-        });
+        //Dispatcher.UIThread.Post(() =>
+        //{
+        //    Lines.Add(stamped);
+        //    while (Lines.Count > MaxLines)
+        //        Lines.RemoveAt(0);
+        //});
+        // Buffered since 05-12-2026: Flush moves the lines onto the list on the UI thread in batches
+        pending.Enqueue(stamped);
     }
 
 
     [RelayCommand]
-    private void Clear() => Lines.Clear();
+    private void Clear()
+    {
+        pending.Clear();
+        Lines.Clear();
+    }
 }

@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 
 using CryptoScanner.Chart.ViewModels.Chart;
 using CryptoScanner.Core.Context;
+using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Trader;
 
 using Dapper;
@@ -130,6 +131,81 @@ public partial class CapitalCurveViewModel : ObservableObject
     }
 
 
+    /// <summary>
+    /// The realised profit of every closed position of the run at its close time, in close order,
+    /// from the position digest. Positions still open at the end have no close time and are left out:
+    /// their value is in the daily line.
+    /// </summary>
+    private static List<(DateTime Time, decimal Profit)> LoadClosedPositions(int runId)
+    {
+        List<(DateTime Time, decimal Profit)> result = [];
+        using var database = new CryptoDatabase();
+        database.Open();
+        string? json = PositionDigest.Unpack(database.Connection.QueryFirstOrDefault<string?>(
+            "select PositionDigestJson from EmulatorRun where Id = @runId", new { runId }));
+        if (string.IsNullOrEmpty(json))
+            return result;
+
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement root = document.RootElement;
+        List<string> columns = root.GetProperty("cols").EnumerateArray().Select(c => c.GetString() ?? "").ToList();
+        int close = columns.IndexOf("close"), profit = columns.IndexOf("profit");
+        if (close < 0 || profit < 0)
+            return result;
+
+        foreach (JsonElement row in root.GetProperty("rows").EnumerateArray())
+        {
+            if (row.GetArrayLength() <= Math.Max(close, profit) || row[close].ValueKind == JsonValueKind.Null
+                || row[profit].ValueKind == JsonValueKind.Null)
+                continue;
+            result.Add((CandleTime.Epoch.AddMinutes(row[close].GetInt64()), row[profit].GetDecimal()));
+        }
+        result.Sort((a, b) => a.Time.CompareTo(b.Time));
+        return result;
+    }
+
+
+    /// <summary>The market state per hour the run stored (MarketStateJson); null for a run from before 05-12-2026.</summary>
+    private sealed class MarketStateSeries
+    {
+        public string Interval = "";
+        public decimal[]? Long;
+        public decimal[]? Short;
+        public List<(DateTime Time, double Score)> Points = [];
+    }
+
+
+    private static MarketStateSeries? LoadMarketState(int runId)
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        string? json = PositionDigest.Unpack(database.Connection.QueryFirstOrDefault<string?>(
+            "select MarketStateJson from EmulatorRun where Id = @runId", new { runId }));
+        if (string.IsNullOrEmpty(json))
+            return null;
+
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement root = document.RootElement;
+        static decimal[]? Band(JsonElement root, string name) =>
+            root.TryGetProperty(name, out JsonElement band) && band.ValueKind == JsonValueKind.Array && band.GetArrayLength() == 2
+                ? [band[0].GetDecimal(), band[1].GetDecimal()] : null;
+
+        MarketStateSeries series = new()
+        {
+            Interval = root.TryGetProperty("interval", out JsonElement interval) ? interval.GetString() ?? "" : "",
+            Long = Band(root, "long"),
+            Short = Band(root, "short"),
+        };
+        List<string> columns = root.GetProperty("cols").EnumerateArray().Select(c => c.GetString() ?? "").ToList();
+        int time = columns.IndexOf("time"), score = columns.IndexOf("score");
+        if (time < 0 || score < 0)
+            return null;
+        foreach (JsonElement row in root.GetProperty("rows").EnumerateArray())
+            series.Points.Add((CandleTime.Epoch.AddMinutes(row[time].GetInt64()), row[score].GetDouble()));
+        return series.Points.Count > 0 ? series : null;
+    }
+
+
     private void Show(int runId, string label)
     {
         List<AssetSnapshotTools.AssetSnapshotDay> days = LoadDays(runId);
@@ -150,6 +226,12 @@ public partial class CapitalCurveViewModel : ObservableObject
         Caption = $"Run #{runId} {label}: {start:N2} to {end:N2} over {days.Count} day(s): Total PnL {end - start:+#,##0.00;-#,##0.00}, " +
             $"{change:+0.00;-0.00}% of the start, open positions included";
 
+        // The realised line: the start capital plus the profit of every closed position at its close
+        // time (05-12-2026). The daily points value the open positions as well, so where the two lines
+        // part, positions were open under water (or in profit) on that day.
+        List<(DateTime Time, decimal Profit)> closed = LoadClosedPositions(runId);
+        MarketStateSeries? marketState = LoadMarketState(runId);
+
         // Larger fonts than the OxyPlot default: this is read at a glance from across the desk.
         var model = new PlotModel
         {
@@ -157,8 +239,16 @@ public partial class CapitalCurveViewModel : ObservableObject
             Background = Const.ChartSurfaceColor,
             DefaultFontSize = 14,
             TitleFontSize = 16,
-            Title = "Capital per day",
+            //Title = "Capital per day",
+            Title = marketState != null ? "Capital, and the market state per hour" : "Capital",
+            IsLegendVisible = true,
         };
+        model.Legends.Add(new OxyPlot.Legends.Legend
+        {
+            LegendPosition = OxyPlot.Legends.LegendPosition.TopLeft,
+            LegendTextColor = Const.ChartTextColor,
+            LegendBackground = OxyColor.FromArgb(160, 0, 0, 0),
+        });
 
         model.Axes.Add(new DateTimeAxis
         {
@@ -175,12 +265,28 @@ public partial class CapitalCurveViewModel : ObservableObject
         // its gridlines a few cents apart, and with N0 every label read "2,000".
         decimal lowest = days.Min(day => day.Value);
         decimal highest = days.Max(day => day.Value);
+        // The realised line counts as well, it can run below or above every daily point
+        List<DataPoint> realised = [new DataPoint(DateTimeAxis.ToDouble(days[0].Date), (double)start)];
+        decimal running = start;
+        foreach ((DateTime time, decimal profit) in closed)
+        {
+            running += profit;
+            realised.Add(new DataPoint(DateTimeAxis.ToDouble(time), (double)running));
+            if (running < lowest)
+                lowest = running;
+            if (running > highest)
+                highest = running;
+        }
         decimal range = highest - lowest;
         string valueFormat = range >= 100m ? "N0" : range >= 10m ? "N1" : "N2";
 
         model.Axes.Add(new LinearAxis
         {
             Position = AxisPosition.Left,
+            Key = "capital",
+            // The upper part of the chart when the market state gets the strip below it
+            StartPosition = marketState != null ? 0.30 : 0.0,
+            EndPosition = 1.0,
             // Not from zero: the movement on top of the start capital is the interesting part
             MajorGridlineStyle = LineStyle.Solid,
             MajorGridlineColor = OxyColor.FromArgb(80, 255, 255, 255),
@@ -190,9 +296,25 @@ public partial class CapitalCurveViewModel : ObservableObject
             StringFormat = valueFormat,
         });
 
+        if (closed.Count > 0)
+        {
+            var realisedSeries = new LineSeries
+            {
+                Title = $"Realised, per closed position ({closed.Count:N0})",
+                Color = OxyColors.Orange,
+                StrokeThickness = 1.5,
+                YAxisKey = "capital",
+                TrackerFormatString = "{2:dd-MM-yyyy HH:mm}\n{4:N2}",
+            };
+            realisedSeries.Points.AddRange(realised);
+            model.Series.Add(realisedSeries);
+        }
+
         var series = new LineSeries
         {
-            Title = "Capital",
+            //Title = "Capital",
+            Title = "Capital per day, open positions included",
+            YAxisKey = "capital",
             Color = OxyColors.DodgerBlue,
             StrokeThickness = 2,
             MarkerType = MarkerType.Circle,
@@ -209,11 +331,79 @@ public partial class CapitalCurveViewModel : ObservableObject
         {
             Type = LineAnnotationType.Horizontal,
             Y = (double)start,
+            YAxisKey = "capital",
             Color = OxyColors.White,
             StrokeThickness = 1,
             LineStyle = LineStyle.Dash,
         });
 
+        if (marketState != null)
+            AddMarketState(model, marketState);
+
         Model = model;
+    }
+
+
+    /// <summary>
+    /// The market state per hour in its own strip under the capital, -100..+100, with the band each
+    /// side of the run was allowed to trade in (green long, red short). Without a band the market
+    /// state did not limit that side in this run; the line is then only there to read along.
+    /// </summary>
+    private static void AddMarketState(PlotModel model, MarketStateSeries marketState)
+    {
+        model.Axes.Add(new LinearAxis
+        {
+            Position = AxisPosition.Left,
+            Key = "state",
+            StartPosition = 0.0,
+            EndPosition = 0.26,
+            Minimum = -100,
+            Maximum = 100,
+            MajorStep = 50,
+            MajorGridlineStyle = LineStyle.Solid,
+            MajorGridlineColor = OxyColor.FromArgb(50, 255, 255, 255),
+            AxislineColor = OxyColors.White,
+            AxislineStyle = LineStyle.Solid,
+            TextColor = Const.ChartTextColor,
+            Title = "Market",
+        });
+
+        var line = new LineSeries
+        {
+            Title = $"Market state ({marketState.Interval} BTC)",
+            Color = OxyColors.LightGray,
+            StrokeThickness = 1,
+            YAxisKey = "state",
+            TrackerFormatString = "{2:dd-MM-yyyy HH:mm}\nMarket state {4:N0}",
+        };
+        foreach ((DateTime time, double score) in marketState.Points)
+            line.Points.Add(new DataPoint(DateTimeAxis.ToDouble(time), score));
+        model.Series.Add(line);
+
+        void AddBand(decimal[]? band, OxyColor color)
+        {
+            if (band == null)
+                return;
+            model.Annotations.Add(new RectangleAnnotation
+            {
+                YAxisKey = "state",
+                MinimumY = (double)band[0],
+                MaximumY = (double)band[1],
+                Fill = OxyColor.FromAColor(40, color),
+                Layer = AnnotationLayer.BelowSeries,
+            });
+        }
+        AddBand(marketState.Long, OxyColors.LimeGreen);
+        AddBand(marketState.Short, OxyColors.Red);
+
+        model.Annotations.Add(new LineAnnotation
+        {
+            Type = LineAnnotationType.Horizontal,
+            Y = 0,
+            YAxisKey = "state",
+            Color = OxyColors.White,
+            StrokeThickness = 1,
+            LineStyle = LineStyle.Dot,
+        });
     }
 }

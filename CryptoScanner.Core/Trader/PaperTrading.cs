@@ -72,7 +72,7 @@ public class PaperTrading
         if (part.Purpose == CryptoPartPurpose.Dca)
             order.Status = CryptoOrderStatus.Filled;
 
-        database.Connection.Insert<CryptoOrder>(order);
+        TradeWrites.Insert(database, order);
         position.OrderList.AddOrder(order);
 
 
@@ -146,7 +146,7 @@ public class PaperTrading
                 }
             }
         }
-        database.Connection.Insert<CryptoTrade>(trade);
+        TradeWrites.Insert(database, trade);
         position.TradeList.AddTrade(trade);
 
         // In paper/emulator mode all orders+trades are created in-memory above, so
@@ -270,7 +270,11 @@ public class PaperTrading
             // it - on a real exchange a touch leaves you at the back of the order book. The stop
             // orders above do fill on a touch, which is the pessimistic side for them too.
             if (candle.Low < step.Price)
+            {
+                if (MovedTakeProfitTakesTheOpen(position, part, step, candle, candleDuration))
+                    return CreatePaperTradeOrder(database, position, part, step, candle.Open, candle.OpenTime, candleDuration, false);
                 return CreatePaperTradeOrder(database, position, part, step, step.Price, candle.OpenTime, candleDuration, IsMakerFill(step, candle, candleDuration));
+            }
         }
         else if (step.Side == CryptoOrderSide.Sell)
         {
@@ -280,10 +284,29 @@ public class PaperTrading
                 return CreatePaperTradeOrder(database, position, part, step, StopFillPrice(step.Side, step.StopPrice.Value, candle), candle.OpenTime, candleDuration);
             // Strict > on purpose: see the buy side above.
             if (candle.High > step.Price)
+            {
+                if (MovedTakeProfitTakesTheOpen(position, part, step, candle, candleDuration))
+                    return CreatePaperTradeOrder(database, position, part, step, candle.Open, candle.OpenTime, candleDuration, false);
                 return CreatePaperTradeOrder(database, position, part, step, step.Price, candle.OpenTime, candleDuration, IsMakerFill(step, candle, candleDuration));
+            }
         }
 
         return null;
+    }
+
+
+    /// <summary>
+    /// A take profit the strategy moved (CryptoPosition.TakeProfitMoves) to the other side of the
+    /// price: on the exchange it takes the book at once, at the price of that moment, as a taker. In
+    /// the first candle after it was placed that is the open. Only for moving take profits, every
+    /// other limit keeps filling at its own price (IsMakerFill decides the fee).
+    /// </summary>
+    internal static bool MovedTakeProfitTakesTheOpen(CryptoPosition position, CryptoPositionPart part,
+        CryptoPositionStep step, CryptoCandle candle, uint candleDuration)
+    {
+        if (!position.TakeProfitMoves || part.Purpose != CryptoPartPurpose.TakeProfit)
+            return false;
+        return !IsMakerFill(step, candle, candleDuration);
     }
 
 

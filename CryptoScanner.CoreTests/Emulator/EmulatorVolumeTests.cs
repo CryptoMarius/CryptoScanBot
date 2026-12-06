@@ -157,4 +157,70 @@ public class EmulatorVolumeTests : TestBase
         Assert.IsFalse(symbol.CheckValidMinimalVolume(anyMoment, 1440, out string _),
             "en er daarna weer uit");
     }
+
+
+    /// <summary>A 1h candle opening at the given hour (counted from the epoch), carrying the given quote volume.</summary>
+    private static void AddHour(CryptoSymbol symbol, int hour, decimal volume)
+    {
+        CryptoCandle candle = new()
+        {
+            OpenTime = new CandleTime((uint)(hour * 60)),
+            Open = 100m,
+            High = 100m,
+            Low = 100m,
+            Close = 100m,
+            Volume = volume,
+        };
+        symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1h).CandleList.TryAdd(candle.OpenTime, candle);
+    }
+
+
+    /// <summary>
+    /// Since 06-12-2026 the volume rolls over the last 24 closed hours, like the ticker of the live
+    /// scanner: the hour that drops out of the window no longer counts, the newest one does.
+    /// </summary>
+    [TestMethod]
+    public void TheRollingVolume_AddsUpExactlyTheLast24Hours()
+    {
+        CryptoSymbol symbol = MakeSymbol();
+        for (int hour = 100; hour < 125; hour++)
+            AddHour(symbol, hour, hour == 100 ? 999_000_000m : 1_000_000m);
+
+        // Newest hour 124: hours 101..124, so the busy hour 100 is just outside the window
+        EmulatorVolume.ApplyRollingVolume(symbol, new CandleTime(124 * 60));
+        Assert.AreEqual(24_000_000d, symbol.Volume, "only the 24 hours up to and including the newest count");
+
+        // One hour earlier the busy hour is still inside
+        EmulatorVolume.ApplyRollingVolume(symbol, new CandleTime(123 * 60));
+        Assert.AreEqual(1_022_000_000d, symbol.Volume, "hour 100 is inside the window ending at hour 123");
+    }
+
+
+    /// <summary>A coin with fewer than 24 hours gets the hours it has, as the ticker of a new listing would.</summary>
+    [TestMethod]
+    public void TheRollingVolume_OfANewListing_IsTheHoursItHas()
+    {
+        CryptoSymbol symbol = MakeSymbol();
+        for (int hour = 10; hour < 15; hour++)
+            AddHour(symbol, hour, 2_000_000m);
+
+        EmulatorVolume.ApplyRollingVolume(symbol, new CandleTime(14 * 60));
+
+        Assert.AreEqual(10_000_000d, symbol.Volume, "five hours of 2 million");
+    }
+
+
+    /// <summary>With 1h candles in the warmup the seed rolls over them and no longer takes the daily candle.</summary>
+    [TestMethod]
+    public void TheSeed_RollsOverTheHoursOfTheWarmup()
+    {
+        CryptoSymbol symbol = MakeSymbol();
+        AddDaily(symbol, DailyCandle(3, 30_000_000m));
+        for (int hour = 0; hour < 30; hour++)
+            AddHour(symbol, 4 * 24 + hour, 500_000m);
+
+        EmulatorVolume.SeedFromWarmup(symbol);
+
+        Assert.AreEqual(12_000_000d, symbol.Volume, "24 hours of 0.5 million, not the daily candle");
+    }
 }

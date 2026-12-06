@@ -470,7 +470,7 @@ public class TradeTools
     }
 
 
-    private static void CalculateOrderFeeFromTrades(CryptoPosition position, CryptoPositionStep step)
+    private static void CalculateOrderFeeFromTrades(CryptoPosition position, CryptoPositionStep step, List<CryptoTrade>? tradesOfOrder = null)
     {
         //ScannerLog.Logger.Trace($"CalculateOrderFeeFromTrades: Positie {position.Symbol.Name} check step={step.OrderId}");
 
@@ -484,7 +484,10 @@ public class TradeTools
         step.CommissionBase = 0;
         step.CommissionQuote = 0;
         step.CommissionAsset = "";
-        foreach (CryptoTrade trade in position.TradeList.Values.ToList())
+        // The caller can hand over the trades of this order, grouped once per position in the same
+        // order as TradeList: walking all trades of the position for every order was quadratic.
+        //foreach (CryptoTrade trade in position.TradeList.Values.ToList())
+        foreach (CryptoTrade trade in tradesOfOrder ?? position.TradeList.Values.ToList())
         {
             if (trade != null && trade.OrderId == step.OrderId)
             {
@@ -639,8 +642,25 @@ public class TradeTools
         // report: the result of that one order, or the final result of the whole position.
         List<(string Text, string Realized)> filledMessages = [];
         DateTime? lastDateTime = null;
+        // Profiling inside the order loop (05-12-2026)
+        long profLoopOrders = 0, profLoopChanged = 0, profLoopMsg = 0, profLoopFee = 0, profLoopPaper = 0;
+        // The trades grouped per order once, in TradeList order, for CalculateOrderFeeFromTrades
+        Dictionary<string, List<CryptoTrade>> tradesByOrder = [];
+        foreach (CryptoTrade trade in position.TradeList.Values.ToList())
+        {
+            if (trade == null)
+                continue;
+            if (!tradesByOrder.TryGetValue(trade.OrderId, out List<CryptoTrade>? tradesOfOrder))
+            {
+                tradesOfOrder = [];
+                tradesByOrder[trade.OrderId] = tradesOfOrder;
+            }
+            tradesOfOrder.Add(trade);
+        }
+        bool traceEnabled = ScannerLog.Logger.IsTraceEnabled;
         foreach (CryptoOrder order in position.OrderList.Values.ToList())
         {
+            profLoopOrders++;
             if (order != null && order.OrderId != null && position.StepOrderList.TryGetValue(order.OrderId, out CryptoPositionStep? step))
             {
                 // Remember the last datetime so we can close the position with this date if needed
@@ -657,10 +677,14 @@ public class TradeTools
                 if (step.Status != orderStatus || step.QuoteQuantityFilled != order.QuoteQuantityFilled || forceCalculation)
                 {
                     orderStatusChanged = true;
+                    profLoopChanged++;
+                    long profMsgStart = Stopwatch.GetTimestamp();
                     //ScannerLog.Logger.Trace($"CalculatePositionResultsViaOrders: Positie {position.Symbol.Name} check order {order.OrderId} {order.Side}");
 
                     CryptoPositionPart part = PositionTools.FindPositionPart(position, step.PositionPartId) ?? throw new Exception("Problem finding parent part");
-                    string msgInfo = $"{position.Symbol.Name} " +
+                    // Only built when a message is actually sent (a fill or a user takeover): with
+                    // forceCalculation every order of the position passes here, the cancelled ones too.
+                    string BuildMsgInfo() => $"{position.Symbol.Name} " +
                         $"{orderStatus.ToText().ToLower()} " + // ToText = PartiallyAndClosed -> Filled
                         $"{part.Purpose.ToString().ToLower()} " +
                         $"{order.Side.ToString().ToLower()} " +
@@ -670,7 +694,11 @@ public class TradeTools
                         $"quantity={order.QuantityFilled?.ToString0()} " +
                         $"value={order.QuoteQuantity.ToString0(position.Symbol.QuoteData.DisplayFormat)}";
 
-                    CalculateOrderFeeFromTrades(position, step);
+                    long profFeeStart = Stopwatch.GetTimestamp();
+                    profLoopMsg += profFeeStart - profMsgStart;
+                    //CalculateOrderFeeFromTrades(position, step);
+                    CalculateOrderFeeFromTrades(position, step, tradesByOrder.GetValueOrDefault(order.OrderId) ?? []);
+                    profLoopFee += Stopwatch.GetTimestamp() - profFeeStart;
 
                     // Avoid messages to the user if already closed
                     // (the first report of a fill behind our cancel is news, although the cancel closed the step)
@@ -687,7 +715,8 @@ public class TradeTools
 
                             // NB: Er is nu wat overlappende code door die CancelInProgress
                             step.CloseTime = order.UpdateTime;
-                            ScannerLog.Logger.Trace($"CalculatePositionResultsViaOrders: Positie {position.Symbol.Name} check order {order.OrderId} -> Canceled by trader");
+                            if (traceEnabled)
+                                ScannerLog.Logger.Trace($"CalculatePositionResultsViaOrders: Positie {position.Symbol.Name} check order {order.OrderId} -> Canceled by trader");
                         }
                         else
                         {
@@ -724,16 +753,18 @@ public class TradeTools
                             // Geen melding geven bij afgesloten orders
                             if (!isOrderClosed)
                             {
-                                string s = $"{msgInfo} user takeover";
+                                string s = $"{BuildMsgInfo()} user takeover";
                                 GlobalData.AddTextToLogTab(s);
                                 GlobalData.AddTextToTelegram(s, position, CryptoTelegramCategory.OrderFilled);
                             }
-                            ScannerLog.Logger.Trace($"CalculatePositionResultsViaOrders: Positie {position.Symbol.Name} check order {order.OrderId} {order.Side} -> Canceled by user");
+                            if (traceEnabled)
+                                ScannerLog.Logger.Trace($"CalculatePositionResultsViaOrders: Positie {position.Symbol.Name} check order {order.OrderId} {order.Side} -> Canceled by user");
                         }
                     }
                     else if (orderStatus.IsFilled())
                     {
-                        ScannerLog.Logger.Trace($"CalculatePositionResultsViaOrders: Positie {position.Symbol.Name} check order {order.OrderId} {order.Side} -> IsFilled");
+                        if (traceEnabled)
+                            ScannerLog.Logger.Trace($"CalculatePositionResultsViaOrders: Positie {position.Symbol.Name} check order {order.OrderId} {order.Side} -> IsFilled");
 
                         // Statistics entry or take profit order.
                         step.CloseTime = order.UpdateTime;
@@ -745,7 +776,7 @@ public class TradeTools
                         // Bybit Spot Market order, niet alles kan gevuld worden vanwege tick sizes enz.
                         if (orderStatus == CryptoOrderStatus.PartiallyAndClosed && order.Type == CryptoOrderType.Market)
                         {
-                            if (!isOrderClosed)
+                            if (!isOrderClosed && traceEnabled)
                             {
                                 ScannerLog.Logger.Trace($"TradeTools.CalculatePositionResultsViaOrders: {position.Symbol.Name} status=PartiallyAndClosed reduced quantity from {step.Quantity} to {order.QuantityFilled}");
                             }
@@ -822,8 +853,9 @@ public class TradeTools
 
                         // Geen melding geven bij afgesloten orders
                         if (!isOrderClosed)
-                            filledMessages.Add((msgInfo, FormatRealizedResult(position, step, breakEvenPriceBeforeFills)));
+                            filledMessages.Add((BuildMsgInfo(), FormatRealizedResult(position, step, breakEvenPriceBeforeFills)));
 
+                        long profPaperStart = Stopwatch.GetTimestamp();
                         if (!step.IsCalculated)
                         {
                             // Claim the profits (on )papertrading/emulator)
@@ -833,8 +865,9 @@ public class TradeTools
                                 PaperAssets.BookCommission(GlobalData.ActiveExchange!, position.Symbol, step.CommissionBase, step.CommissionQuote, "TradeTools.CalculatePositionResultsViaOrders.Fees");
 
                             step.IsCalculated = true;
-                            database.Connection.Update<CryptoPositionStep>(step);
+                            TradeWrites.Update(database, step);
                         }
+                        profLoopPaper += Stopwatch.GetTimestamp() - profPaperStart;
                     }
 
                     // De reden van annuleren niet overschrijven
@@ -847,6 +880,7 @@ public class TradeTools
             }
         }
         long profOrderLoopTicks = Stopwatch.GetTimestamp() - profOrderLoopStart;
+        PipelineProfiler.RecordPositionOrderLoop(profLoopOrders, profLoopChanged, profLoopMsg, profLoopFee, profLoopPaper);
 
         long profCalcProfitTicks = 0;
         long profPersistTicks = 0;
@@ -964,20 +998,51 @@ public class TradeTools
 
 
             // Persist position state (only when something actually changed — saves are expensive)
-            if (orderStatusChanged || markedAsReady)
+            if ((orderStatusChanged || markedAsReady) && TradeWrites.Deferred)
+            {
+                // Emulator: the same rows, written at the end of the minute (TradeWrites).
+                long profPersistStart = Stopwatch.GetTimestamp();
+                foreach (CryptoPositionPart part in position.PartList.Values.ToList())
+                {
+                    foreach (CryptoPositionStep step in part.StepList.Values.ToList())
+                    {
+                        if (step.ChangedSincePersisted())
+                        {
+                            TradeWrites.Update(database, step);
+                            step.MarkPersisted();
+                        }
+                    }
+                    TradeWrites.Update(database, part);
+                }
+                TradeWrites.Update(database, position);
+                profPersistTicks = Stopwatch.GetTimestamp() - profPersistStart;
+            }
+            else if (orderStatusChanged || markedAsReady)
             {
                 long profPersistStart = Stopwatch.GetTimestamp();
                 using var transaction = database.BeginTransaction();
+                // Steps whose columns are the same as at their last write here are skipped: every
+                // recalculation used to rewrite all steps, the long closed and cancelled ones too.
+                List<CryptoPositionStep> writtenSteps = [];
                 try
                 {
                     foreach (CryptoPositionPart part in position.PartList.Values.ToList())
                     {
                         foreach (CryptoPositionStep step in part.StepList.Values.ToList())
-                            database.Connection.Update<CryptoPositionStep>(step, transaction);
+                        {
+                            //database.Connection.Update<CryptoPositionStep>(step, transaction);
+                            if (step.ChangedSincePersisted())
+                            {
+                                database.Connection.Update<CryptoPositionStep>(step, transaction);
+                                writtenSteps.Add(step);
+                            }
+                        }
                         database.Connection.Update<CryptoPositionPart>(part, transaction);
                     }
                     database.Connection.Update<CryptoPosition>(position, transaction);
                     transaction.Commit();
+                    foreach (CryptoPositionStep step in writtenSteps)
+                        step.MarkPersisted();
                 }
                 catch (Exception ex)
                 {
@@ -1090,7 +1155,7 @@ public class TradeTools
         ScannerLog.Logger.Trace($"{position.Symbol.Name} {part.Purpose} cancelling {step.Side} {step.OrderType} order={step.OrderId} {cancelReason}");
 
         position.UpdateTime = currentTime;
-        database.Connection.Update<CryptoPosition>(position);
+        TradeWrites.Update(database, position);
 
         // Aankondiging dat we deze order gaan annuleren (de tradehandler weet dan dat wij het waren en het niet de user was via de exchange)
         //step.CancelInProgress = true;
@@ -1114,7 +1179,7 @@ public class TradeTools
         }
         else
             step.CancelInProgress = true;
-        database.Connection.Update<CryptoPositionStep>(step);
+        TradeWrites.Update(database, step);
 
         // Annuleer de order
         var exchangeApi = GlobalData.ActiveExchange!.GetApiInstance();
@@ -1123,7 +1188,7 @@ public class TradeTools
         {
             step.Status = newStatus;
             step.CloseTime = currentTime;
-            database.Connection.Update<CryptoPositionStep>(step);
+            TradeWrites.Update(database, step);
 
             PaperAssets.Change(GlobalData.ActiveExchange!, position.Symbol, position.Side, result.tradeParams!.OrderSide,
                 CryptoOrderStatus.Canceled, result.tradeParams.Quantity, result.tradeParams.QuoteQuantity, "TradeTools.CancelOrder");
@@ -1242,8 +1307,8 @@ public class TradeTools
                 PositionTools.AddPositionPartStep(part, step);
 
                 //part.ProfitMethod = CryptoEntryOrDcaStrategy.FixedPercentage;
-                database.Connection.Update<CryptoPositionPart>(part);
-                database.Connection.Update<CryptoPosition>(position);
+                TradeWrites.Update(database, part);
+                TradeWrites.Update(database, position);
 
                 PaperAssets.Change(GlobalData.ActiveExchange!, position.Symbol, position.Side, result.tradeParams.OrderSide,
                     step.Status, result.tradeParams.Quantity, result.tradeParams.QuoteQuantity, "TradeTools.PlaceTakeProfitOrderAtPrice");

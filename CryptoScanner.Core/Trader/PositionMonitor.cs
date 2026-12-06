@@ -28,7 +28,26 @@ public class PositionMonitor : IDisposable
     public CandleTime LastCandle1mCloseTime { get; set; }
     // De sluittijd van deze candle (als DateTime) - De CurrentTime bij backtesting
     public DateTime LastCandle1mCloseTimeDate { get; set; }
-    public CryptoDatabase Database { get; set; } = new();
+    //public CryptoDatabase Database { get; set; } = new();
+
+    // Opened on first use instead of in the constructor. A monitor is made for every symbol on every
+    // 1m candle, and most of them never touch the database (no position, or nothing changed); each
+    // still leased a connection from the pool and ran two PRAGMAs on it. In run 2550 that was the
+    // largest unmeasured part of the pipeline (29,4 million monitors). Same connection, same order of
+    // the writes, only later or not at all.
+    private CryptoDatabase? database;
+    public CryptoDatabase Database
+    {
+        get
+        {
+            if (database == null)
+            {
+                database = new CryptoDatabase();
+                database.Open();
+            }
+            return database;
+        }
+    }
     // Per side since 04-12-2026 (a rule with a direction pauses only one side)
     public bool PauseBecauseOfTradingRulesLong { get; set; } = false;
     public bool PauseBecauseOfTradingRulesShort { get; set; } = false;
@@ -52,7 +71,7 @@ public class PositionMonitor : IDisposable
         LastCandle1mCloseTime = lastCandle1m.OpenTime + baseIntervalDuration;
         LastCandle1mCloseTimeDate = LastCandle1mCloseTime.ToDateTime();
 
-        Database.Open();
+        //Database.Open();
     }
 
     /// <summary>
@@ -60,9 +79,23 @@ public class PositionMonitor : IDisposable
     /// database connection, so it must be disposed deterministically instead of leaving the SQLite
     /// connection to the finalizer (a constant stream of leaked handles with hundreds of symbols).
     /// </summary>
+    /// <summary>
+    /// An update of a position, part or step. In the emulator it is queued for the end of the minute
+    /// (TradeWrites) without opening the connection of this monitor at all.
+    /// </summary>
+    private void UpdateRow<T>(T entity) where T : class
+    {
+        if (TradeWrites.Deferred)
+            GlobalData.ThreadSaveObjects!.Defer(entity);
+        else
+            Database.Connection.Update(entity);
+    }
+
+
     public void Dispose()
     {
-        Database.Dispose();
+        // Not through the property: that would open a connection only to close it again.
+        database?.Dispose();
         GC.SuppressFinalize(this);
     }
 
@@ -552,7 +585,7 @@ public class PositionMonitor : IDisposable
                             {
                                 position.Status = CryptoPositionStatus.Cancelled;
                                 position.CloseTime = LastCandle1mCloseTimeDate;
-                                Database.Connection.Update(position);
+                                UpdateRow(position);
 
                                 // 02-11-2026: this path does not pass ThreadCheckFinishedPosition, so the close
                                 // for Altrady went missing: their entry stayed until its own expiration and the
@@ -1282,6 +1315,62 @@ public class PositionMonitor : IDisposable
     }
 
     /// <summary>
+    /// Asks the strategy of an open position whether its take profit moves
+    /// (SignalCreateBase.HasMovingTakeProfit), on the close of a candle of the position's own
+    /// interval. The new level is stored as the position's TpPercentage, measured from
+    /// TpGridBreakEvenPrice like every take profit, and the position is forced through the gates so
+    /// HandlePosition replaces the order on this same candle (after the fills of this candle, which
+    /// the old order stood through). The new order works from the next candle on.
+    /// </summary>
+    private void CheckStrategyTakeProfit(CryptoPosition position)
+    {
+        if (position.ExitRequested || position.CloseTime.HasValue)
+            return;
+        if (position.Status != CryptoPositionStatus.Trading || position.Quantity <= 0)
+            return;
+
+        CryptoInterval? interval = position.Interval;
+        if (interval == null || position.Strategy == null)
+            return;
+
+        // Only on the close of a candle of the position's interval, the rhythm the entry was made in.
+        if (LastCandle1mCloseTime % interval.Duration != 0)
+            return;
+
+        SignalCreateBase? algorithm = RegisterAlgorithms.GetAlgorithm(position.Side, position.Strategy);
+        if (algorithm == null || !algorithm.HasMovingTakeProfit)
+            return;
+        position.TakeProfitMoves = true;
+
+        decimal breakEvenPrice = position.TpGridBreakEvenPrice;
+        if (breakEvenPrice <= 0)
+            return;
+
+        // The candle that just closed on that interval, with its indicators.
+        CandleTime openTime = LastCandle1mCloseTime - interval.Duration;
+        var result = IndicatorEngine.CalculateIndicatorsForInterval(Symbol, interval, openTime, interval.IntervalPeriod);
+        if (!result.success || result.candle == null)
+            return;
+
+        algorithm.Symbol = Symbol;
+        algorithm.Interval = interval;
+        algorithm.SymbolInterval = Symbol.GetSymbolInterval(interval.IntervalPeriod);
+        algorithm.CandleLast = result.candle;
+
+        if (!algorithm.IndicatorsOkay(result.candle))
+            return;
+        decimal? percentage = algorithm.MovingTakeProfitPercentage(breakEvenPrice);
+        if (percentage == null || percentage <= 0 || percentage == position.TpPercentage)
+            return;
+
+        decimal? oldPercentage = position.TpPercentage;
+        position.TpPercentage = percentage;
+        position.ForceCheckPosition = true;
+        if (ScannerLog.Logger.IsTraceEnabled)
+            ScannerLog.Logger.Trace($"{Symbol.Name} {position.SideText} position {position.Id} take profit moves from {oldPercentage:N2}% to {percentage:N2}% (break-even {breakEvenPrice.ToString0()})");
+    }
+
+    /// <summary>
     /// Asks the strategy of a WAITING position with a standing entry (StrategyRegistration.StandingEntry)
     /// whether the entry order may stay on the book (SignalCreateBase.WithdrawEntry), on the close of
     /// a candle of the position's own interval. A no sets EntryWithdrawn, after which
@@ -1764,7 +1853,7 @@ public class PositionMonitor : IDisposable
                 GlobalData.AddTextToLogTab($"{position.Symbol.Name} TP{lastLevel + 1} reached at {targetPrice.ToString0()}, " +
                     $"trailing {trailPct:N2}% behind the price from {position.TakeProfitTrailStopPrice.ToString0()}");
             if (position.TakeProfitTrailStopPrice != previous)
-                Database.Connection.Update(position);
+                UpdateRow(position);
         }
 
         // Park the limit where it cannot fill, the stop does the exit
@@ -2076,7 +2165,7 @@ public class PositionMonitor : IDisposable
             if (GlobalData.Settings.Trading.TradeVia == CryptoTradeVia.Altrady)
             {
                 part.CloseTime = LastCandle1mCloseTimeDate;
-                Database.Connection.Update(part);
+                UpdateRow(part);
 
                 position.Reposition = false;
                 position.EntryPrice = price;
@@ -2088,13 +2177,13 @@ public class PositionMonitor : IDisposable
                 position.UpdateTime = LastCandle1mCloseTimeDate;
                 position.CloseTime = LastCandle1mCloseTimeDate;
                 position.Status = CryptoPositionStatus.Altrady;
-                Database.Connection.Update(position);
+                UpdateRow(position);
 
                 // Only the entry is delegated, see the note in the PaperTradingAndAltrady branch below
                 if (part.Purpose == CryptoPartPurpose.Entry)
                 {
                     await AltradyWebhook.DelegateControlToAltradyAsync(position);
-                    Database.Connection.Update(position);
+                    UpdateRow(position);
                 }
             }
             else if (GlobalData.Settings.Trading.TradeVia == CryptoTradeVia.PaperTradingAndAltrady)
@@ -2116,8 +2205,8 @@ public class PositionMonitor : IDisposable
                         step = PositionTools.CreatePositionStep(position, part, result.tradeParams, trailing);
                         Database.Connection.Insert(step);
                         PositionTools.AddPositionPartStep(part, step);
-                        Database.Connection.Update(part);
-                        Database.Connection.Update(position);
+                        UpdateRow(part);
+                        UpdateRow(position);
 
                         ExchangeBase.Dump(position, result.result, result.tradeParams, logText);
 
@@ -2136,7 +2225,7 @@ public class PositionMonitor : IDisposable
                         if (part.Purpose == CryptoPartPurpose.Entry)
                         {
                             bool accepted = await AltradyWebhook.DelegateControlToAltradyAsync(position);
-                            Database.Connection.Update(position);
+                            UpdateRow(position);
                             if (!accepted)
                             {
                                 await ClosePaperPositionAfterAltradyRefusal(position, part, step);
@@ -2175,8 +2264,8 @@ public class PositionMonitor : IDisposable
                         step = PositionTools.CreatePositionStep(position, part, result.tradeParams, trailing);
                         Database.Connection.Insert(step);
                         PositionTools.AddPositionPartStep(part, step);
-                        Database.Connection.Update(part);
-                        Database.Connection.Update(position);
+                        UpdateRow(part);
+                        UpdateRow(position);
 
                         ExchangeBase.Dump(position, result.result, result.tradeParams, logText);
 
@@ -2223,12 +2312,12 @@ public class PositionMonitor : IDisposable
         }
 
         part.CloseTime = LastCandle1mCloseTimeDate;
-        Database.Connection.Update(part);
+        UpdateRow(part);
 
         position.Status = CryptoPositionStatus.Cancelled;
         position.CloseTime = LastCandle1mCloseTimeDate;
         position.UpdateTime = LastCandle1mCloseTimeDate;
-        Database.Connection.Update(position);
+        UpdateRow(position);
 
         PositionTools.RemovePosition(GlobalData.ActiveExchange!, position, true);
         GlobalData.AddTextToLogTab($"{position.Symbol.Name} paper position closed because Altrady refused it");
@@ -2458,7 +2547,7 @@ public class PositionMonitor : IDisposable
         position.Status = CryptoPositionStatus.Timeout;
         position.UpdateTime = LastCandle1mCloseTimeDate;
         position.CloseTime = LastCandle1mCloseTimeDate;
-        Database.Connection.Update<CryptoPosition>(position);
+        UpdateRow(position);
 
         // Nothing was bought: the entry never filled. LastTradeDate was
         // stamped when the part was PLACED (PositionTools.CreatePositionPart),
@@ -2521,7 +2610,7 @@ public class PositionMonitor : IDisposable
             if (part.Purpose == CryptoPartPurpose.Entry && !part.CloseTime.HasValue)
             {
                 part.CloseTime = LastCandle1mCloseTimeDate;
-                Database.Connection.Update<CryptoPositionPart>(part);
+                UpdateRow(part);
             }
         }
         CloseUnfilledEntryAsTimeout(position, cancelled.Status);
@@ -2675,7 +2764,7 @@ public class PositionMonitor : IDisposable
                                 if (closePart)
                                 {
                                     part.CloseTime = LastCandle1mCloseTimeDate;
-                                    Database.Connection.Update<CryptoPositionPart>(part);
+                                    UpdateRow(part);
 
                                     // Als de entry niet lukt dan mag de positie gesloten worden
                                     // With real trading not yet: the cancel only takes what had not
@@ -2703,7 +2792,7 @@ public class PositionMonitor : IDisposable
         if (position.Reposition)
         {
             position.Reposition = false;
-            Database.Connection.Update<CryptoPosition>(position);
+            UpdateRow(position);
         }
 
         // Een afgesloten posities is niet meer interessant, verplaatsen
@@ -2860,6 +2949,10 @@ public class PositionMonitor : IDisposable
     {
         //GlobalData.Logger.Info($"position:" + LastCandle1m.OhlcText(Symbol, GlobalData.IntervalList[0], Symbol.PriceDisplayFormat, true, false, true));
         Dictionary<int, CryptoPositionPart> takeProfitPartsByLevel = [];
+        // Profiling of the phases (05-12-2026), see PipelineProfiler.RecordHandlePosition
+        long profStart = Stopwatch.GetTimestamp();
+        long profEntryDca = 0, profTpCompute = 0, profTpReplace = 0, profTriggers = 0;
+        bool profReplaced = false;
 
         foreach (CryptoPositionPart part in position.PartList.Values.ToList())
         {
@@ -2880,6 +2973,9 @@ public class PositionMonitor : IDisposable
                     await HandleEntryPart(position, part, CryptoOrderType.Limit);
             }
         }
+
+        long profTpStart = Stopwatch.GetTimestamp();
+        profEntryDca = profTpStart - profStart;
 
         // remember the tp parts, one per configured TP level - PartNumber is the 1-based level
         // ("TP 1", "TP 2", ...); convert back to the 0-based index used for TpList/levels lookups.
@@ -2927,7 +3023,7 @@ public class PositionMonitor : IDisposable
                 {
                     CryptoPositionPart reopenPart = takeProfitPartsByLevel[reopenLevel];
                     reopenPart.CloseTime = null;
-                    Database.Connection.Update(reopenPart);
+                    UpdateRow(reopenPart);
                     openLevelIndexes.Add(reopenLevel);
                     GlobalData.AddTextToLogTab($"{Symbol.Name} reopening TP{reopenLevel + 1}: {remaining.ToString0()} {Symbol.Base} left without an exit order " +
                         "(a DCA and the exit order filled in the same candle)");
@@ -3003,9 +3099,12 @@ public class PositionMonitor : IDisposable
                     }
                 }
 
+                long profReplaceStart = Stopwatch.GetTimestamp();
+                profTpCompute = profReplaceStart - profTpStart;
                 bool cancelFailed = false;
                 if (anyChange)
                 {
+                    profReplaced = true;
                     // Cancel all open take profit orders (across every level)
                     if (await CancelAllOrders(position, takeProfitOrderSide))
                     {
@@ -3029,7 +3128,7 @@ public class PositionMonitor : IDisposable
                         if (trail.TargetPrice.HasValue)
                         {
                             position.ProfitPrice = trail.TargetPrice.Value;
-                            Database.Connection.Update(position);
+                            UpdateRow(position);
                         }
                     }
                     else
@@ -3039,6 +3138,8 @@ public class PositionMonitor : IDisposable
                     }
                 }
 
+                long profTriggersStart = Stopwatch.GetTimestamp();
+                profTpReplace = profTriggersStart - profReplaceStart;
                 if (!cancelFailed)
                 {
                     decimal? nearestDca = FindNearestUnfilledDcaPrice(position);
@@ -3049,13 +3150,19 @@ public class PositionMonitor : IDisposable
                     (decimal? nearestStop, _) = StopFor(levels.Count - 1);
                     UpdateTriggerPrices(position, nearestTp, nearestStop ?? sl.stop, nearestDca);
                 }
+                profTriggers = Stopwatch.GetTimestamp() - profTriggersStart;
             }
+            else
+                profTpCompute = Stopwatch.GetTimestamp() - profTpStart;
         }
         else if (position.Status == CryptoPositionStatus.Waiting)
         {
+            long profWaitingStart = Stopwatch.GetTimestamp();
             UpdateTriggerPricesForWaiting(position);
+            profTriggers = Stopwatch.GetTimestamp() - profWaitingStart;
         }
 
+        PipelineProfiler.RecordHandlePosition(profEntryDca, profTpCompute, profTpReplace, profTriggers, profReplaced);
     }
 
 
@@ -3529,6 +3636,10 @@ public class PositionMonitor : IDisposable
             // skip decision below, because a requested exit has to force the position through it.
             foreach (CryptoPosition position in positions)
                 CheckStrategyExit(position);
+
+            // The take profit of a strategy that moves it with the market, on the same closes
+            foreach (CryptoPosition position in positions)
+                CheckStrategyTakeProfit(position);
 
             // The same door when the whole market turned against the position since its entry
             foreach (CryptoPosition position in positions)

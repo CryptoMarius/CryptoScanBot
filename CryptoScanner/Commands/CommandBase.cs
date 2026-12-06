@@ -108,4 +108,67 @@ public abstract class CommandBase : ICommand
 
         return false;
     }
+
+    /// <summary>
+    /// Every selected position of the grid (it allows a multi selection), or the clicked one alone
+    /// when the selection somehow does not contain it.
+    /// </summary>
+    internal static List<CryptoPosition> GetSelectedPositions(ParameterObjects dto)
+    {
+        return GetSelectedPositionRows(dto).Select(row => row.Object).ToList();
+    }
+
+    /// <summary>
+    /// The rows behind <see cref="GetSelectedPositions"/>, to refresh them afterwards. Call it on the
+    /// UI thread (before the first await), the selection of the grid belongs to that thread.
+    /// </summary>
+    internal static List<PositionViewModel> GetSelectedPositionRows(ParameterObjects dto)
+    {
+        List<PositionViewModel> rows = dto.datagrid?.SelectedItems?.OfType<PositionViewModel>().ToList() ?? [];
+        if (dto.PositionViewModel != null && !rows.Contains(dto.PositionViewModel))
+            rows = [dto.PositionViewModel];
+        return rows;
+    }
+
+    /// <summary>
+    /// Every selected signal, or the clicked one alone when the selection does not contain it.
+    /// </summary>
+    internal static List<CryptoSignal> GetSelectedSignals(ParameterObjects dto)
+    {
+        List<SignalViewModel> rows = dto.datagrid?.SelectedItems?.OfType<SignalViewModel>().ToList() ?? [];
+        if (dto.SignalViewModel != null && !rows.Contains(dto.SignalViewModel))
+            rows = [dto.SignalViewModel];
+        return rows.Select(row => row.Object).ToList();
+    }
+
+    /// <summary>
+    /// The symbols of the selected rows, each once and in grid order, whatever the grid shows
+    /// (symbols, signals, live data or positions). The clicked symbol alone when the selection does
+    /// not contain the clicked row.
+    /// </summary>
+    internal static List<CryptoSymbol> GetSelectedSymbols(ParameterObjects dto)
+    {
+        object? clicked = (object?)dto.SymbolViewModel ?? (object?)dto.SignalViewModel ?? (object?)dto.LiveDataViewModel ?? dto.PositionViewModel;
+        List<object> rows = dto.datagrid?.SelectedItems?.Cast<object>().ToList() ?? [];
+        if (clicked != null && !rows.Contains(clicked))
+            rows = [clicked];
+
+        List<CryptoSymbol> symbols = [];
+        foreach (object row in rows)
+        {
+            CryptoSymbol? symbol = row switch
+            {
+                SymbolViewModel vm => vm.Object,
+                SignalViewModel vm => vm.Object.Symbol,
+                LiveDataViewModel vm => vm.Object.Symbol,
+                PositionViewModel vm => vm.Object.Symbol,
+                _ => null,
+            };
+            if (symbol != null && !symbols.Contains(symbol))
+                symbols.Add(symbol);
+        }
+        if (symbols.Count == 0 && dto.symbol != null)
+            symbols.Add(dto.symbol);
+        return symbols;
+    }
 }

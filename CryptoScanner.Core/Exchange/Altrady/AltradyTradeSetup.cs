@@ -48,7 +48,26 @@ public static class AltradyTradeSetup
     /// </summary>
     public static void Send(CryptoSignal signal)
     {
+        _ = Task.Run(() => SendAsync(signal));
+    }
+
+
+    /// <summary>
+    /// Hand several signals to Altrady (a multi selection), one after the other: every setup first
+    /// switches the Altrady tab to its own market, so two at the same time would land on the wrong one.
+    /// </summary>
+    public static void Send(IReadOnlyList<CryptoSignal> signals)
+    {
         _ = Task.Run(async () =>
+        {
+            foreach (CryptoSignal signal in signals)
+                await SendAsync(signal);
+        });
+    }
+
+
+    private static async Task SendAsync(CryptoSignal signal)
+    {
         {
             string caption = $"{signal.Symbol.Name} {signal.Interval.Name} {signal.SideText} {signal.StrategyText}";
             try
@@ -87,7 +106,7 @@ public static class AltradyTradeSetup
                 ScannerLog.Logger.Error(error, "");
                 GlobalData.AddErrorToLogTab($"{caption} Altrady trade setup error: {error.Message}");
             }
-        });
+        }
     }
 
 
@@ -159,7 +178,10 @@ public static class AltradyTradeSetup
         };
 
         // Take profits: a per-signal take profit collapses to one level, the same as EffectiveTpList
-        List<CryptoTpEntry> tpList = signal.TpPercentage is decimal tpPercentage && tpPercentage > 0
+        // (a moving take profit sends the safety net of the strategy, Altrady cannot move it)
+        List<CryptoTpEntry> tpList = signal.TpSafetyNetPercentage is decimal safetyNet && safetyNet > 0
+            ? [new CryptoTpEntry { Factor = 100m, Percentage = safetyNet }]
+            : signal.TpPercentage is decimal tpPercentage && tpPercentage > 0
             ? [new CryptoTpEntry { Factor = 100m, Percentage = tpPercentage }]
             : trading.TpList;
         if (tpList.Count > 0)

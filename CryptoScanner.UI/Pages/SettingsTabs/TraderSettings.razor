@@ -29,6 +29,12 @@
     {
 <div class="settings-wrap">
 
+    @* Three columns in the order of a trade, the same as TraderTabView.axaml: the common settings,
+       the entry conditions, and then the order with everything that happens to the position (entry,
+       DCA, take profit, stop loss). In one flex-wrap row the take profit, stop loss and DCA ended up
+       scattered over the rows. *@
+    <div class="settings-column">
+
     @* Order, captions and grouping of TraderMiscSettingsView: the slot limits are a groupbox INSIDE
        Common, not one of their own. "Trading active" is not on the Avalonia view at all (it is the
        Trader active item in the menu), so it is not rendered here either — the value keeps loading
@@ -111,6 +117,41 @@
             </div>
         </div>
     </div>
+
+    @* Avalonia carries this same group in TraderFuturesView.axaml but with IsVisible="false".
+       Hidden rather than removed, so the settings keep loading and saving unchanged. *@
+    <!-- Futures -->
+    <div class="settings-group" style="display:none;">
+        <div class="settings-group-header">Futures</div>
+        <div class="settings-group-body">
+            <div class="field">
+                <label>Margin</label>
+                <select class="input-select" @bind="_crossOrIsolated">
+                    <option value="0">Cross</option>
+                    <option value="1">Isolated</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>Leverage</label>
+                <input type="number" class="input-number" step="0.01" @bind="_leverage" />
+            </div>
+        </div>
+    </div>
+    </div>
+
+    <div class="settings-column">
+
+    @* Two columns, exactly as the Grid ColumnDefinitions="*,12,*" of TraderEntryConditionsView:
+       oscillator conditions on the left, trend/price conditions on the right. Stacked in one column
+       this box became far taller than everything around it. *@
+    <!-- Entry conditions -->
+    <div class="settings-group">
+        <div class="settings-group-header">Entry conditions</div>
+        <EntryConditionsEditor Data="_entryConditions" />
+    </div>
+    </div>
+
+    <div class="settings-column">
 
     <!-- Entry -->
     <div class="settings-group">
@@ -340,34 +381,6 @@
             }
         </div>
     </div>
-
-    @* Two columns, exactly as the Grid ColumnDefinitions="*,12,*" of TraderEntryConditionsView:
-       oscillator conditions on the left, trend/price conditions on the right. Stacked in one column
-       this box became far taller than everything around it. *@
-    <!-- Entry conditions -->
-    <div class="settings-group">
-        <div class="settings-group-header">Entry conditions</div>
-        <EntryConditionsEditor Data="_entryConditions" />
-    </div>
-
-    @* Avalonia carries this same group in TraderFuturesView.axaml but with IsVisible="false".
-       Hidden rather than removed, so the settings keep loading and saving unchanged. *@
-    <!-- Futures -->
-    <div class="settings-group" style="display:none;">
-        <div class="settings-group-header">Futures</div>
-        <div class="settings-group-body">
-            <div class="field">
-                <label>Margin</label>
-                <select class="input-select" @bind="_crossOrIsolated">
-                    <option value="0">Cross</option>
-                    <option value="1">Isolated</option>
-                </select>
-            </div>
-            <div class="field">
-                <label>Leverage</label>
-                <input type="number" class="input-number" step="0.01" @bind="_leverage" />
-            </div>
-        </div>
     </div>
 
 </div>

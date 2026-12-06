@@ -20,6 +20,11 @@ public class StobbBandShort : SignalStobbShort
     public override decimal? OverrideProfitPercentage => levels.ProfitPercentage;
     public override List<CryptoDcaEntry>? OverrideDcaList => levels.DcaList;
 
+    public override decimal? OverrideSafetyNetProfitPercentage => levels.SafetyNetProfitPercentage;
+    public override bool HasMovingTakeProfit => StobbBandPlugin.Settings.TakeProfitMoving;
+    public override decimal? MovingTakeProfitPercentage(decimal breakEvenPrice)
+        => StobbBandLevelsOfSignal.MovingTakeProfitPercentage(this, StobbBandPlugin.Settings, breakEvenPrice);
+
 
     public override bool IsSignal()
     {

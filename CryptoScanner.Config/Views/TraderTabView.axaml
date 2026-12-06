@@ -12,14 +12,24 @@
     <TabControl Grid.Row="2" Margin="0">
         <TabItem Header="Trader common" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <!-- Three columns in the order of a trade: the common settings, the entry conditions, and
+                     then the order with everything that happens to the position (entry, DCA, take profit,
+                     stop loss). Loose in the WrapPanel the take profit, stop loss and DCA were scattered over the
+                     rows; now every column is one block, and when the width runs out a whole column wraps under. -->
                 <WrapPanel Orientation="Horizontal" VerticalAlignment="Top">
-                    <settings:TraderMiscSettingsView DataContext="{Binding TraderMiscSettingsViewModel}" />
-                    <settings:TraderEntryConditionsView DataContext="{Binding TraderEntryConditionsViewModel}" />
-                    <settings:TraderFuturesView DataContext="{Binding TraderFuturesViewModel}" />
-                    <settings:TraderEntryView DataContext="{Binding TraderEntryViewModel}" />
-                    <settings:TraderTakeProfitView DataContext="{Binding TraderTakeProfitViewModel}" />
-                    <settings:TraderStopLossView DataContext="{Binding TraderStopLossViewModel}" />
-                    <settings:TraderDcaView DataContext="{Binding TraderDcaViewModel}" />
+                    <StackPanel VerticalAlignment="Top">
+                        <settings:TraderMiscSettingsView DataContext="{Binding TraderMiscSettingsViewModel}" />
+                        <settings:TraderFuturesView DataContext="{Binding TraderFuturesViewModel}" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Top">
+                        <settings:TraderEntryConditionsView DataContext="{Binding TraderEntryConditionsViewModel}" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Top">
+                        <settings:TraderEntryView DataContext="{Binding TraderEntryViewModel}" />
+                        <settings:TraderDcaView DataContext="{Binding TraderDcaViewModel}" />
+                        <settings:TraderTakeProfitView DataContext="{Binding TraderTakeProfitViewModel}" />
+                        <settings:TraderStopLossView DataContext="{Binding TraderStopLossViewModel}" />
+                    </StackPanel>
                 </WrapPanel>
             </ScrollViewer>
         </TabItem>

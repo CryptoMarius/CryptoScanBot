@@ -8,7 +8,7 @@ namespace CryptoScanner.Core.Context;
 public class DatabaseMigration
 {
     // Latest and greatest database version
-    public readonly static int CurrentDatabaseVersion = 116;
+    public readonly static int CurrentDatabaseVersion = 117;
 
 
     /// <summary>
@@ -2774,6 +2774,21 @@ public class DatabaseMigration
             using var transaction = database.BeginTransaction();
 
             try { database.Connection.Execute("alter table Position add Funding TEXT NULL", transaction); } catch { } // ignore
+
+            // update version
+            version.Version += 1;
+            database.Connection.Update(version, transaction);
+            transaction.Commit();
+        }
+
+
+        // Version 117 (05-12-2026): the market state per whole hour of an emulator run, drawn under the
+        // capital line. Null for every existing run: those were never measured.
+        if (CurrentVersion > version.Version && version.Version == 116)
+        {
+            using var transaction = database.BeginTransaction();
+
+            try { database.Connection.Execute("alter table EmulatorRun add MarketStateJson TEXT NULL", transaction); } catch { } // ignore
 
             // update version
             version.Version += 1;

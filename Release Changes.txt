@@ -1,6 +1,8 @@
 CryptoScanBot release historie:
 
-04-12-2026 2.7.0
+06-12-2026 2.7.0
+- Posities: Het contextmenu van signalen, live data, symbolen en posities werkt op de hele selectie: kopiëren, liquiditeitszones, herberekenen, DCA toevoegen of weghalen, stop-loss weghalen, sluiten en naar Altrady sturen
+- Instellingen: De tabbladen van de strategieën en de Trader staan in kolommen, in de volgorde van een trade; in beide scanners hetzelfde
 - Instellingen: Een handelsregel die pauzeert na een snelle beweging heeft een richting: Both ways, Down (pauzeert alleen long) of Up (pauzeert alleen short); Both ways is het gedrag van tot nu toe
 - Trader: Een signaal waarmee een positie is geopend is opgebruikt; het verving daarna bij elke candle-sluiting zijn eigen wachtende instap, waardoor Altrady steeds een close en een nieuwe open kreeg
 - Trader: Een positie waar de strategie al uit wil telt niet meer mee voor de bezetting van de munt (alleen papertrading), zodat de short op dezelfde candle als het sluiten van de long wel opent
@@ -30,6 +32,8 @@ CryptoScanBot release historie:
 - Candles: Een kline zonder tijd (Kraken Spot) liet de hele candle-opvraag van die munt mislukken; die ene kline wordt overgeslagen
 - Zones: "Max touches" en "Close zones past the midpoint" zijn één keuze geworden, "Zone closes on": Body through, Body past midpoint of Touches; een fair value gap sluit nu standaard alleen als een candle-body erdoor sluit (was na 2 touches)
 - Chart: Een strategie die alleen een zone vraagt (candlepatroon, failed breakout, supertrend breakout) opent de chart en TradingView op het interval van de geraakte zone
+- Emulator: Het volume dat bepaalt welke munten meedoen loopt over de laatste 24 uur, zoals de ticker van de live scanner; een reeks die eerder is gemeten geeft daardoor eenmalig andere cijfers
+- Emulator: De markttoestand per uur staat onder de kapitaallijn van een run
 - Emulator: Het venster met posities toont de stop-loss van de run-instellingen als de strategie er geen meegaf
 - Emulator: "Run again" in de resultaten zet de gekozen runs opnieuw klaar met hun eigen instellingen en verwijdert het origineel na afloop
 - Emulator: De digest en het venster met posities tonen de signaalprijs, de afstand tot de stop-loss en de waarde van een positie die aan het eind nog openstaat

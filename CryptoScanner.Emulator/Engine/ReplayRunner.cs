@@ -91,6 +91,15 @@ public sealed class ReplayRunner
     // the pipeline bucket; logged on its own so the price of running it serially stays visible.
     private long elapsedSerialTrade;
 
+    // Wall-clock of phase A (the parallel per-symbol compute), of loading the chunks and of booking
+    // the funding. Together with the ones above they give a tree of the run in wall-clock seconds:
+    // the pipeline bucket adds up the time of all phase A threads, so it is larger than the time on
+    // the clock and could not be set next to the serial parts (run 2550: 7129s "measured" in a run of
+    // 3648s).
+    private long elapsedPhaseA;
+    private long elapsedChunkLoad;
+    private long elapsedFunding;
+
     // Whether the trade half of every minute runs one symbol at a time. Always on since 26-10-2026, so
     // every run is repeatable; it was a switch of the run configuration (EmulatorRunConfig.SerialTradeHalf)
     // and the parallel branch below is kept for measuring what it costs. Not const, or the compiler
@@ -102,8 +111,13 @@ public sealed class ReplayRunner
     // the pause between two saves grows with what one costs: at least RunningStatsMinimumInterval, and
     // at least RunningStatsCostFactor times the previous save - about 5% of the run at most. On a run
     // of 121 coins and 2.6 million signals one save takes seconds, on a small run milliseconds.
-    private static readonly TimeSpan RunningStatsMinimumInterval = TimeSpan.FromSeconds(15);
-    private const int RunningStatsCostFactor = 20;
+    // 05-12-2026: 15 s and 20x cost 149 s (4,3%) in stobb.band run 2530 with 33.000 positions; now at
+    // least 2 minutes and 50x the previous save, so at most about 2% of the run. The final numbers are
+    // written by FinishRun either way, only the live Results grid updates less often.
+    //private static readonly TimeSpan RunningStatsMinimumInterval = TimeSpan.FromSeconds(15);
+    //private const int RunningStatsCostFactor = 20;
+    private static readonly TimeSpan RunningStatsMinimumInterval = TimeSpan.FromSeconds(120);
+    private const int RunningStatsCostFactor = 50;
     private long nextRunningStats;
     private long elapsedRunningStats;
     private int runningStatsCount;
@@ -135,6 +149,9 @@ public sealed class ReplayRunner
     // The funding settlements of the run, booked on the open positions as the clock passes them.
     // Null for an exchange without funding history. See FundingReplay.
     private FundingReplay? funding;
+
+    // The market state at every whole hour, stored with the run for the capital tab. See MarketStateRecorder.
+    private MarketStateRecorder? marketStateRecorder;
 
     // The barometer of a replay that ran to the end, kept for CommitBarometerSeries: its marker may
     // only be written once the candles of the run are on disk, which happens after RunAsync.
@@ -182,7 +199,8 @@ public sealed class ReplayRunner
                     continue;
 
                 CryptoSymbolInterval symbolInterval = Symbol.GetSymbolInterval(interval.IntervalPeriod);
-                bool isDaily = interval.IntervalPeriod == CryptoIntervalPeriod.interval1d;
+                //bool isDaily = interval.IntervalPeriod == CryptoIntervalPeriod.interval1d;
+                bool isHourly = interval.IntervalPeriod == CryptoIntervalPeriod.interval1h;
                 CandleTime at = cursor[interval.IntervalPeriod];
                 while (at + interval.Duration <= clockTime)
                 {
@@ -192,8 +210,12 @@ public sealed class ReplayRunner
 
                         // The symbol's 24 hour volume, taken from the day being replayed instead of
                         // from the last "fetch symbols". See EmulatorVolume for why.
-                        if (isDaily)
-                            EmulatorVolume.ApplyDailyVolume(Symbol, candle);
+                        //if (isDaily)
+                        //    EmulatorVolume.ApplyDailyVolume(Symbol, candle);
+                        // Rolling over the last 24 closed hours since 06-12-2026, as the ticker of the
+                        // live scanner, instead of yesterday's daily candle (EmulatorVolume.ApplyRollingVolume).
+                        if (isHourly)
+                            EmulatorVolume.ApplyRollingVolume(Symbol, at);
                     }
                     at += interval.Duration;
                 }
@@ -234,6 +256,11 @@ public sealed class ReplayRunner
         // quiet because the previous run already mentioned that symbol.
         ZoneCandleGaps.Reset();
         PipelineProfiler.Enabled = true;
+        // The writes of the trader go to the save queue and are written in phase B at the end of
+        // every minute (TradeWrites); nothing reads those rows back during the run. Off again after
+        // the final flush below, so whatever happens after the run writes directly as before.
+        if (GlobalData.ThreadSaveObjects != null)
+            GlobalData.ThreadSaveObjects.DeferTradeWrites = true;
         runWall.Restart();
         try
         {
@@ -347,7 +374,9 @@ public sealed class ReplayRunner
             // The volume follows the replayed day from here on, so say so - the minimum-volume check
             // is the symbol selection in practice, and a silent switch of what feeds it would make
             // this run incomparable with every earlier one without a trace in the log.
-            GlobalData.AddTextToLogTab($"Volume: taken from the daily candle being replayed" +
+            //GlobalData.AddTextToLogTab($"Volume: taken from the daily candle being replayed" +
+            // Rolling over the last 24 closed hours since 06-12-2026 (EmulatorVolume.ApplyRollingVolume)
+            GlobalData.AddTextToLogTab($"Volume: rolling 24 hours from the replayed 1h candles" +
                 (EmulatorVolume.SymbolsWithoutDailyVolume > 0
                     ? $" ({EmulatorVolume.SymbolsWithoutDailyVolume} symbol(s) start at zero, no daily candle in the warmup)"
                     : ""));
@@ -433,6 +462,9 @@ public sealed class ReplayRunner
                 GlobalData.AddTextToLogTab("Funding: switched off for this run");
             }
 
+            // ───── Market state per hour, for the capital tab ───────────────────────
+            marketStateRecorder = MarketStateRecorder.Create(symbols);
+
             // ───── Determine chunks ─────────────────────────────────────────────────
             uint chunkMinutes = ChunkDays > 0 ? (uint)ChunkDays * 24 * 60 : 0;
             bool useChunks = chunkMinutes > 0 && (replayTo.Minutes - replayFrom.Minutes) > chunkMinutes;
@@ -505,6 +537,7 @@ public sealed class ReplayRunner
                 // (see BarometerReplay.LoadStoredSeries for what happened without this).
                 barometer?.LoadStoredSeries(windowFrom, chunk.End);
                 long loadElapsed = Stopwatch.GetTimestamp() - loadStart;
+                elapsedChunkLoad += loadElapsed;
 
                 if (useChunks)
                 {
@@ -527,7 +560,12 @@ public sealed class ReplayRunner
                     // The funding settled up to the end of this minute, before phase A: a position
                     // closed on this minute still pays it, one opened on it does not (FundingReplay).
                     // Before the "no ticks" skip, so a quiet minute cannot move a settlement later.
-                    funding?.BookUpTo(closeTime);
+                    if (funding != null)
+                    {
+                        long fundingStart = Stopwatch.GetTimestamp();
+                        funding.BookUpTo(closeTime);
+                        elapsedFunding += Stopwatch.GetTimestamp() - fundingStart;
+                    }
 
                     List<(SymbolReplay Replay, CryptoCandle Candle)> ticksThisMinute = [];
                     foreach (var replay in replays)
@@ -556,18 +594,40 @@ public sealed class ReplayRunner
                         // got the last slot or the last money, and the same run gave a different result
                         // every time (Session2 runs 49 and 71, 13-10-2026).
                         var monitors = new PositionMonitor?[ticksThisMinute.Count];
+                        long phaseAStart = Stopwatch.GetTimestamp();
+
+                        // Hand every symbol its closed candles (and, at midnight, its new 24 hour
+                        // volume) BEFORE any symbol starts computing. Phase A also reads OTHER symbols:
+                        // the market exit averages the 1h candles of every coin with enough volume
+                        // (MarketMove.Since). With the hand-over inside each symbol's own thread, which
+                        // coins had their new candle and volume at that moment depended on which thread
+                        // came first, and the first answer is cached for the hour. Run 2558 (repeat of
+                        // 2550) missed the market exit of 29-06-2026 00:00 on four positions that way:
+                        // -3.02% in 2550, just short of 3% in 2558. Each symbol only writes itself
+                        // here, so the hand-over itself may still run in parallel.
+                        var computes = new bool[ticksThisMinute.Count];
+                        if (RunParallel && ticksThisMinute.Count > 1)
+                            Parallel.For(0, ticksThisMinute.Count, parallelOptions,
+                                index => computes[index] = AdvanceForCompute(ticksThisMinute[index].Replay, ticksThisMinute[index].Candle, closeTime));
+                        else
+                        {
+                            for (int index = 0; index < ticksThisMinute.Count; index++)
+                                computes[index] = AdvanceForCompute(ticksThisMinute[index].Replay, ticksThisMinute[index].Candle, closeTime);
+                        }
+
                         if (RunParallel && ticksThisMinute.Count > 1)
                         {
                             await Parallel.ForEachAsync(Enumerable.Range(0, ticksThisMinute.Count), parallelOptions,
-                                async (index, _) => monitors[index] = await ProcessComputeAsync(
-                                    ticksThisMinute[index].Replay, ticksThisMinute[index].Candle, openTime, closeTime));
+                                async (index, _) => monitors[index] = computes[index] ? await ProcessComputeAsync(
+                                    ticksThisMinute[index].Replay, ticksThisMinute[index].Candle, openTime, closeTime) : null);
                         }
                         else
                         {
                             for (int index = 0; index < ticksThisMinute.Count; index++)
-                                monitors[index] = await ProcessComputeAsync(
-                                    ticksThisMinute[index].Replay, ticksThisMinute[index].Candle, openTime, closeTime);
+                                monitors[index] = computes[index] ? await ProcessComputeAsync(
+                                    ticksThisMinute[index].Replay, ticksThisMinute[index].Candle, openTime, closeTime) : null;
                         }
+                        elapsedPhaseA += Stopwatch.GetTimestamp() - phaseAStart;
 
                         // ── Phase A2: the trade half, one symbol at a time in symbol order ──────────
                         long serialStart = Stopwatch.GetTimestamp();
@@ -603,6 +663,10 @@ public sealed class ReplayRunner
                         barometer.Execute(closeTime - 1u);
                         elapsedBarometer += Stopwatch.GetTimestamp() - barometerStart;
                     }
+
+                    // The market state of the whole hour, for the capital tab. After the trade half on
+                    // purpose: the trader asked for this hour first, so this cannot change its answer.
+                    marketStateRecorder?.RecordIfDue(closeTime);
 
                     // The interim numbers for the Results grid. Here, after phase B: this minute is on
                     // disk, and nothing else writes the run row while the loop is going.
@@ -704,6 +768,25 @@ public sealed class ReplayRunner
             if (funding != null)
                 GlobalData.AddTextToLogTab(funding.SummaryText);
             funding = null;
+            // The market state per hour on the run row, also after a Stop (as far as it got). Before
+            // FinishRun, which reads the row fresh and so keeps this column.
+            try
+            {
+                if (GlobalData.CurrentEmulatorRunId is int marketStateRunId)
+                    marketStateRecorder?.Save(marketStateRunId);
+            }
+            catch (Exception ex)
+            {
+                GlobalData.AddErrorToLogTab($"Market state per hour not saved: {ex.Message}");
+            }
+            marketStateRecorder = null;
+            // What the trader queued after the last phase B (a stop, funding on a quiet last minute)
+            // still has to reach the database before the digest of the run is read from it.
+            if (GlobalData.ThreadSaveObjects != null)
+            {
+                GlobalData.ThreadSaveObjects.Flush();
+                GlobalData.ThreadSaveObjects.DeferTradeWrites = false;
+            }
             LogPhaseTimings();
             PipelineProfiler.Enabled = false;
         }
@@ -963,6 +1046,29 @@ public sealed class ReplayRunner
             $"Running stats (Results grid) — {runningStatsCount} save(s), {Seconds(elapsedRunningStats):F1}s wall-clock " +
             $"({(wall > 0 ? Seconds(elapsedRunningStats) / wall : 0):P1} of the run)");
 
+        // The same run as a tree in wall-clock seconds only, so every branch adds up to its parent.
+        // Phase A is the parallel part; the per-thread buckets below (pipeline, indicators, trade)
+        // are thread time and belong under it, divided over the threads that ran at the same time.
+        double phaseA = Seconds(elapsedPhaseA);
+        double serialTrade = Seconds(elapsedSerialTrade);
+        double runningStats = Seconds(elapsedRunningStats);
+        double chunkLoad = Seconds(elapsedChunkLoad);
+        double fundingTime = Seconds(elapsedFunding);
+        double loopRest = outerLoop - phaseA - serialTrade - flush - zoneDrain - barometerTime - runningStats;
+        double outsideRest = overheadOutsideLoop - chunkLoad - fundingTime;
+        GlobalData.AddTextToLogTab(
+            $"Wall-clock tree — run {wall:F1}s = warmup {warmup:F1}s + minute loop {outerLoop:F1}s + outside the loop {overheadOutsideLoop:F1}s");
+        GlobalData.AddTextToLogTab(
+            $"Wall-clock tree — minute loop {outerLoop:F1}s = phase A (parallel) {phaseA:F1}s + phase A2 (serial trade) {serialTrade:F1}s + " +
+            $"flush {flush:F1}s + zones {zoneDrain:F1}s + barometer {barometerTime:F1}s + running stats {runningStats:F1}s + rest {loopRest:F1}s");
+        GlobalData.AddTextToLogTab(
+            $"Wall-clock tree — outside the loop {overheadOutsideLoop:F1}s = chunk load {chunkLoad:F1}s + funding {fundingTime:F1}s + rest {outsideRest:F1}s");
+        double phaseAThreads = process1m + pipeline - serialTrade;
+        if (phaseA > 0)
+            GlobalData.AddTextToLogTab(
+                $"Wall-clock tree — phase A: {phaseAThreads:F1}s thread time in {phaseA:F1}s wall-clock, " +
+                $"{phaseAThreads / phaseA:F1} threads busy on average");
+
         // Sub-breakdown of the "pipeline" phase from the PipelineProfiler (NewCandleArrivedAsync).
         // Percentages are of the pipeline total so they line up with the line above. Only emitted
         // when the profiler actually accumulated something this run.
@@ -1158,6 +1264,27 @@ public sealed class ReplayRunner
                 $"orderLoop {posLoop:F1}s ({posLoop / posMeasured:P0}), " +
                 $"calcProfit {posCalc:F1}s ({posCalc / posMeasured:P0}), " +
                 $"persist {posPersist:F1}s ({posPersist / posMeasured:P0})");
+            // Inside the order loop (05-12-2026)
+            double loopMsg = Seconds(PipelineProfiler.PosLoopMsgTicks);
+            double loopFee = Seconds(PipelineProfiler.PosLoopFeeTicks);
+            double loopPaper = Seconds(PipelineProfiler.PosLoopPaperTicks);
+            GlobalData.AddTextToLogTab(
+                $"PositionResults orderLoop — {PipelineProfiler.PosLoopOrders} order(s) visited, {PipelineProfiler.PosLoopChanged} changed | " +
+                $"message {loopMsg:F1}s, fee {loopFee:F1}s, paperAssets+stepUpdate {loopPaper:F1}s, " +
+                $"rest {Math.Max(0, posLoop - loopMsg - loopFee - loopPaper):F1}s");
+        }
+
+        // Sub-breakdown of PositionMonitor.HandlePosition (05-12-2026). The entry/DCA part includes a
+        // nested HandlePosition after a market fill, so the parts can add up to more than the calls.
+        double hpEntryDca = Seconds(PipelineProfiler.HpEntryDcaTicks);
+        double hpTpCompute = Seconds(PipelineProfiler.HpTpComputeTicks);
+        double hpTpReplace = Seconds(PipelineProfiler.HpTpReplaceTicks);
+        double hpTriggers = Seconds(PipelineProfiler.HpTriggersTicks);
+        if (PipelineProfiler.HpCalls > 0)
+        {
+            GlobalData.AddTextToLogTab(
+                $"HandlePosition — {PipelineProfiler.HpCalls} call(s), take profit replaced {PipelineProfiler.HpTpReplaceCount} time(s) | " +
+                $"entry/dca {hpEntryDca:F1}s, tp compute {hpTpCompute:F1}s, tp cancel+place {hpTpReplace:F1}s, triggers {hpTriggers:F1}s");
         }
 
         // Sub-breakdown of the positionCheck bucket's OTHER path: PositionMonitor.CheckThePosition,
@@ -1269,6 +1396,30 @@ public sealed class ReplayRunner
 
 
     /// <summary>
+    /// Before phase A: hand the symbol the candles that have closed at <paramref name="closeTime"/>
+    /// (and with a daily candle its 24 hour volume, see <see cref="EmulatorVolume"/>), unless this
+    /// base candle can move an open position and has to be handled per minute in phase A2 - then
+    /// nothing is handed over here and false comes back, as ProcessComputeAsync returned null before.
+    /// Only writes this symbol, so it may run in parallel; what matters is that every symbol is done
+    /// before phase A reads across symbols.
+    /// </summary>
+    private bool AdvanceForCompute(SymbolReplay replay, CryptoCandle candle, CandleTime closeTime)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        CryptoSymbol symbol = replay.Symbol;
+
+        var exchange = GlobalData.ActiveExchange!;
+        bool descend = activeBaseInterval.Duration > 1
+            && PositionTools.PositionsOf(exchange, symbol).Any(position => PositionMonitor.CandleCanMovePosition(position, candle, closeTime));
+        if (!descend)
+            replay.AdvanceTo(closeTime);
+
+        Interlocked.Add(ref elapsedProcess1m, Stopwatch.GetTimestamp() - t0);
+        return !descend;
+    }
+
+
+    /// <summary>
     /// Phase A — per-symbol compute (parallel-safe). Hands the engine the candles that have closed
     /// and runs the first half of the pipeline (PositionMonitor.PrepareCandleAsync: indicators,
     /// order fills, signals). Returns the monitor so phase A2 can run the trade half in a fixed
@@ -1281,13 +1432,15 @@ public sealed class ReplayRunner
         long t0 = Stopwatch.GetTimestamp();
         CryptoSymbol symbol = replay.Symbol;
 
-        var exchange = GlobalData.ActiveExchange!;
-        bool descend = activeBaseInterval.Duration > 1
-            && PositionTools.PositionsOf(exchange, symbol).Any(position => PositionMonitor.CandleCanMovePosition(position, candle, closeTime));
-        if (descend)
-            return null;
-
-        replay.AdvanceTo(closeTime);
+        // The descend decision and the hand-over of the closed candles moved to AdvanceForCompute,
+        // which the replay loop runs for every symbol before phase A starts.
+        //var exchange = GlobalData.ActiveExchange!;
+        //bool descend = activeBaseInterval.Duration > 1
+        //    && PositionTools.PositionsOf(exchange, symbol).Any(position => PositionMonitor.CandleCanMovePosition(position, candle, closeTime));
+        //if (descend)
+        //    return null;
+        //
+        //replay.AdvanceTo(closeTime);
         symbol.LastPrice = candle.Close;
 
         long t1 = Stopwatch.GetTimestamp();

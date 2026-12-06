@@ -121,6 +121,12 @@ public partial class App : Application
         desktop.MainWindow = main;
         main.Show();
 
+        // Only now below the normal priority (it used to be the first line of Program.Main). The
+        // start-up itself is short work the user waits for: at below normal it only got what the
+        // live scanners left over, so an emulator started first was ready after the scanners
+        // started later (05-12-2026). The runs come after this point, so they still give way.
+        LastFolderMemory.CreatePlatformService().LowerProcessPriority();
+
         // Signal readiness. Logged AFTER the MainWindow exists so the LogTabViewModel (which
         // subscribes in its constructor) is already hooked and shows it; the file log captures
         // it too. Tells the user bootstrap finished and the app is ready for input.

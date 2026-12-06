@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="400" d:DesignHeight="500"
+             xmlns:controls="using:CryptoScanner.Config.Controls"
              xmlns:vm="using:CryptoScanner.Analyzers.HeikinAshi.Config"
              xmlns:configviews="using:CryptoScanner.Config.Views"
              x:DataType="vm:StrategyHeikinAshiTabViewModel"
@@ -17,12 +18,12 @@
                     <Run Text=" — The Heikin Ashi candle turning with the higher interval on the same colour opens the position, the first candle of the other colour or with a wick on the other side closes it" Foreground="{DynamicResource SystemBaseMediumColor}"/>
                 </TextBlock>
             </StackPanel>
-            <WrapPanel>
+            <controls:ColumnFlowPanel>
                 <configviews:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
                 <vm:StrategyHeikinAshiSettingsView DataContext="{Binding StrategyHeikinAshiSettingsViewModel}" />
                 <configviews:IntervalView DataContext="{Binding IntervalViewModel}" />
                 <configviews:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
-            </WrapPanel>
+            </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>
 

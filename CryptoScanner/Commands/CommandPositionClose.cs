@@ -3,7 +3,9 @@ using Avalonia.Threading;
 
 using CryptoScanner.Core.Context;
 using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Trader;
+using CryptoScanner.ViewModels;
 using CryptoScanner.Views;
 
 namespace CryptoScanner.Commands;
@@ -18,7 +20,7 @@ public class CommandPositionClose : CommandBase
     public override bool CanExecute(object? parameter)
     {
         if (GetObjectInformation(parameter, out ParameterObjects dto) && dto.symbol != null && dto.position != null)
-            return ManualExit.CanExit(dto.position);
+            return GetSelectedPositions(dto).Any(ManualExit.CanExit);
         return false;
     }
 
@@ -34,8 +36,15 @@ public class CommandPositionClose : CommandBase
         if (!GetObjectInformation(parameter, out ParameterObjects dto) || dto.symbol == null || dto.position == null || dto.parentWindow == null)
             return;
 
+        // Every selected position that can be closed (the clicked one alone when the selection does
+        // not contain it); the rows are taken now, on the UI thread, before the first await
+        List<PositionViewModel> rows = GetSelectedPositionRows(dto).Where(row => ManualExit.CanExit(row.Object)).ToList();
+        if (rows.Count == 0)
+            return;
+        List<CryptoPosition> positions = rows.Select(row => row.Object).ToList();
+
         // Money moves on this one, so ask first (the delete-all does the same)
-        var dialog = new ConfirmDialog(ManualExit.ConfirmationText(dto.position), "Close position")
+        var dialog = new ConfirmDialog(ManualExit.ConfirmationText(positions), positions.Count == 1 ? "Close position" : "Close positions")
         {
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
@@ -43,20 +52,23 @@ public class CommandPositionClose : CommandBase
         if (confirmed != true)
             return;
 
-        try
+        using CryptoDatabase databaseThread = new();
+        databaseThread.Connection.Open();
+        foreach (PositionViewModel row in rows)
         {
-            using CryptoDatabase databaseThread = new();
-            databaseThread.Connection.Open();
-            await ManualExit.RequestExitAsync(databaseThread, dto.position);
+            CryptoPosition position = row.Object;
+            try
+            {
+                await ManualExit.RequestExitAsync(databaseThread, position);
 
-            // Refresh() raises INotifyPropertyChanged, which Avalonia's bindings must receive on the UI thread.
-            if (dto.PositionViewModel != null)
-                await Dispatcher.UIThread.InvokeAsync(dto.PositionViewModel.Refresh);
-        }
-        catch (Exception error)
-        {
-            ScannerLog.Logger.Error(error, "");
-            GlobalData.AddTextToLogTab($"error closing position {dto.position.Id} {dto.symbol.Name} {error.Message}");
+                // Refresh() raises INotifyPropertyChanged, which Avalonia's bindings must receive on the UI thread.
+                await Dispatcher.UIThread.InvokeAsync(row.Refresh);
+            }
+            catch (Exception error)
+            {
+                ScannerLog.Logger.Error(error, "");
+                GlobalData.AddTextToLogTab($"error closing position {position.Id} {position.Symbol.Name} {error.Message}");
+            }
         }
     }
 }

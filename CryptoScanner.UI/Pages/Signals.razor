@@ -476,17 +476,35 @@
         CloseContextMenu();
     }
 
+    /// <summary>
+    /// The rows a context menu action works on: the whole selection in grid order, or the clicked
+    /// row alone when the selection does not contain it.
+    /// </summary>
+    private List<SignalViewModel> ContextMenuRows()
+    {
+        if (_contextMenuSignal == null)
+            return [];
+        if (SelectedSignals.Contains(_contextMenuSignal))
+            return _signals.Where(SelectedSignals.Contains).ToList();
+        return [_contextMenuSignal];
+    }
+
+    private List<CryptoSymbol> ContextMenuSymbols()
+    {
+        return ContextMenuRows().Select(vm => vm.Object.Symbol).Where(s => s != null).Distinct().ToList();
+    }
+
     private async Task OnMenuCopySymbolName()
     {
-        if (_contextMenuSignal?.Object.Symbol != null)
-            await GridCommandService.CopySymbolNameAsync(_contextMenuSignal.Object.Symbol);
+        var symbols = ContextMenuSymbols();
+        if (symbols.Count > 0)
+            await GridCommandService.CopySymbolNameAsync(symbols);
         CloseContextMenu();
     }
 
     private void OnMenuCalculateZones()
     {
-        if (_contextMenuSignal?.Object.Symbol != null)
-            GridCommandService.CalculateLiquidityZones(_contextMenuSignal.Object.Symbol);
+        GridCommandService.CalculateLiquidityZones(ContextMenuSymbols());
         CloseContextMenu();
     }
 
@@ -537,18 +555,22 @@
 
     private async Task OnMenuCopyDataCells()
     {
-        if (_contextMenuSignal != null)
+        // One line per selected row, the cells tab separated (like the Avalonia grid)
+        var rows = ContextMenuRows();
+        if (rows.Count > 0)
         {
-            var cells = string.Join("\t", _columnState!.VisibleColumns.Select(c => _contextMenuSignal.GetCellValue(c.Column)));
-            await GridCommandService.CopyDataCellsAsync(cells);
+            var lines = rows.Select(vm => string.Join("\t", _columnState!.VisibleColumns.Select(c => vm.GetCellValue(c.Column))));
+            await GridCommandService.CopyDataCellsAsync(string.Join(Environment.NewLine, lines));
         }
         CloseContextMenu();
     }
 
     private void OnMenuAltradyTradeSetup()
     {
-        if (_contextMenuSignal?.Object != null)
-            GridCommandService.SendAltradyTradeSetup(_contextMenuSignal.Object);
+        // Every selected signal, handed to Altrady one after the other
+        var signals = ContextMenuRows().Select(vm => vm.Object).ToList();
+        if (signals.Count > 0)
+            GridCommandService.SendAltradyTradeSetup(signals);
         CloseContextMenu();
     }
 

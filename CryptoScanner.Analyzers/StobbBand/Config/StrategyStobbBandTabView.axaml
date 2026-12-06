@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="400" d:DesignHeight="500"
+             xmlns:controls="using:CryptoScanner.Config.Controls"
              xmlns:vm="using:CryptoScanner.Analyzers.StobbBand.Config"
              xmlns:stobb="using:CryptoScanner.Analyzers.Stobb.Config"
              xmlns:configviews="using:CryptoScanner.Config.Views"
@@ -17,13 +18,16 @@
                     <Run Text=" — The stobb signal with a limit entry behind the close, DCAs and stop-loss in band widths and a take profit inside the band" Foreground="{DynamicResource SystemBaseMediumColor}"/>
                 </TextBlock>
             </StackPanel>
-            <WrapPanel>
+            <controls:ColumnFlowPanel>
                 <configviews:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
-                <stobb:StrategyStobbSettingsView DataContext="{Binding StrategyStobbSettingsViewModel}" />
-                <vm:StrategyStobbBandSettingsView DataContext="{Binding StrategyStobbBandSettingsViewModel}" />
+                <!-- The strategy's own group boxes stay together, in this order, in one column -->
+                <StackPanel>
+                    <stobb:StrategyStobbSettingsView DataContext="{Binding StrategyStobbSettingsViewModel}" />
+                    <vm:StrategyStobbBandSettingsView DataContext="{Binding StrategyStobbBandSettingsViewModel}" />
+                </StackPanel>
                 <configviews:IntervalView DataContext="{Binding IntervalViewModel}" />
                 <configviews:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
-            </WrapPanel>
+            </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>
 

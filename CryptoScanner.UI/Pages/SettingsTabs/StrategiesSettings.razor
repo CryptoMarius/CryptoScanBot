@@ -47,6 +47,10 @@
             </div>
         }
 
+        @* The group boxes go in columns instead of rows, like the ColumnFlowPanel of the Avalonia
+           tab (column-flow.js). Only group boxes belong in here: every child is positioned. *@
+        <div class="column-flow" @ref="_columnFlow">
+
         @* One row per direction, laid out like the Avalonia ColorAndSoundView:
            caption | colour | "Sound file:" | file | browse | play.
            Avalonia has the "Play speech" checkbox commented out in SoundAndColorsView, so it is not
@@ -83,8 +87,6 @@
             </div>
         </div>
 
-        <SoundFilePickerDialog @bind-Visible="_browseLong" @bind-Value="state.SoundFileLong" />
-        <SoundFilePickerDialog @bind-Visible="_browseShort" @bind-Value="state.SoundFileShort" />
 
         @* Plugin specific parameters. The Avalonia window renders a plugin supplied control here;
            these fields are the same settings object, discovered by reflection. One box per
@@ -103,7 +105,9 @@
                differs. *@
             var columns = group.Columns(state.IsFieldVisible);
 
-            <div class="settings-group">
+            @* The strategy's own boxes share a flow group, so they stay together, in this order,
+               in one column; the interval box is a block of its own. *@
+            <div class="settings-group" data-flow-group="@(IsIntervalGroup(group) ? null : "strategy")">
                 <div class="settings-group-header">@group.Header</div>
                 <div class="settings-group-columns">
                 @foreach (var columnFields in columns)
@@ -238,6 +242,12 @@
         </div>
 
         </div>
+
+        @* Outside the column flow: an open dialog would otherwise be positioned as a group box. *@
+        <SoundFilePickerDialog @bind-Visible="_browseLong" @bind-Value="state.SoundFileLong" />
+        <SoundFilePickerDialog @bind-Visible="_browseShort" @bind-Value="state.SoundFileShort" />
+
+        </div>
     }
 
 </div>
@@ -268,6 +278,30 @@
     private int _activePlugin;
     private bool _browseLong;
     private bool _browseShort;
+
+    /// <summary>The container whose group boxes column-flow.js lays out in columns.</summary>
+    private ElementReference _columnFlow;
+
+    [Inject] private IJSRuntime JS { get; set; } = default!;
+
+    /// <summary>The interval box is a block of its own in the column flow, apart from the strategy's boxes.</summary>
+    private static bool IsIntervalGroup(PluginFieldGroup group) =>
+        group.Fields.Exists(f => f.Kind == PluginFieldKind.IntervalList);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Idempotent: the script hooks the container once and lays it out again after every render.
+        if (_activePlugin >= 0 && _activePlugin < _plugins.Count)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("columnFlow.attach", _columnFlow);
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+    }
 
     protected override void OnInitialized()
     {

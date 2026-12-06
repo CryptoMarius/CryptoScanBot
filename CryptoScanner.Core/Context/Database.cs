@@ -1131,7 +1131,8 @@ public class CryptoDatabase : IDisposable
                 "MinDurationSec REAL NULL," +
                 "MaxDurationSec REAL NULL," +
                 "DcaBreakdownJson TEXT NULL," +
-                "PositionDigestJson TEXT NULL" +
+                "PositionDigestJson TEXT NULL," +
+                "MarketStateJson TEXT NULL" +
             ")");
             connection.Connection.Execute("CREATE INDEX IdxEmulatorRunId ON EmulatorRun(Id)");
         }

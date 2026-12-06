@@ -131,7 +131,11 @@ internal sealed class BarometerReplay
         // other trend settings read back the market trend of an earlier setting (31-10-2026). Only
         // added when the settings differ from the defaults, so the series measured so far - all on
         // the defaults, as far as known - stay valid instead of all being measured again.
-        return $"volume={quoteData.MinimalVolume};{TrendMarkerPart()}coins={string.Join(",", names)}";
+        //return $"volume={quoteData.MinimalVolume};{TrendMarkerPart()}coins={string.Join(",", names)}";
+        // Since 06-12-2026 the volume that decides which coins take part rolls over the last 24 hours
+        // (EmulatorVolume.ApplyRollingVolume) instead of yesterday's daily candle: another set of coins
+        // per hour, so a series measured before is measured again once.
+        return $"volume={quoteData.MinimalVolume};volume24=rolling;{TrendMarkerPart()}coins={string.Join(",", names)}";
     }
 
 

@@ -65,6 +65,24 @@ public static class ManualExit
     }
 
     /// <summary>
+    /// The confirmation for a multi selection; one position gets the text of <see cref="ConfirmationText(CryptoPosition)"/>.
+    /// </summary>
+    public static string ConfirmationText(IReadOnlyList<CryptoPosition> positions)
+    {
+        if (positions.Count == 1)
+            return ConfirmationText(positions[0]);
+
+        int open = positions.Count(p => !p.CloseTime.HasValue);
+        int atAltrady = positions.Count - open;
+        string text = $"Close {positions.Count} positions?";
+        if (open > 0)
+            text += $"\n\n{open} open position(s) close at the current price (take the profit or the loss).";
+        if (atAltrady > 0)
+            text += $"\n\n{atAltrady} position(s) are already closed here, a close is sent to Altrady.";
+        return text;
+    }
+
+    /// <summary>
     /// Close the position. Returns false when there was nothing to close, with the reason in the log.
     /// Runs on a background thread in both UIs, so everything it touches is the shared position
     /// object and the database; the grids learn about the result through the usual messages.

@@ -1636,7 +1636,10 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         try
         {
-            ThreadSoundPlayer.AddToQueue("sound-trade-notification.wav", true);
+            //ThreadSoundPlayer.AddToQueue("sound-trade-notification.wav", true);
+            // Not the trade sound: the end of the emulator has to be told apart from a trade of the
+            // live scanner on the same machine (05-12-2026).
+            ThreadSoundPlayer.AddToQueue(Path.Combine("Other", "boxing_bell.wav"), true);
         }
         catch (Exception ex)
         {

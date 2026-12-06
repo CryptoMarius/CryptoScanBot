@@ -602,7 +602,7 @@ public class PaperAssets
         locked[assetName] = locked.TryGetValue(assetName, out decimal current) ? current + value : value;
     }
 
-    public static void UpdateAsset(Model.CryptoExchange activeExchange, CryptoDatabase database, SqliteTransaction transaction, CryptoAsset asset)
+    public static void UpdateAsset(Model.CryptoExchange activeExchange, CryptoDatabase? database, SqliteTransaction? transaction, CryptoAsset asset)
     {
         // Quote
         // The floors only apply while asset management guards the entries; without that guard a
@@ -620,9 +620,24 @@ public class PaperAssets
         // order. Deleting it while orders were still on the book threw their reservation away.
         // Nor while it carries a default: that is the setting of the next reset (since 31-10-2026).
         asset.ExchangeId = activeExchange.Id;
-        if (asset.Total == 0 && asset.Locked == 0 && asset.DefaultTotal == 0)
-        {
+        bool gone = asset.Total == 0 && asset.Locked == 0 && asset.DefaultTotal == 0;
+        if (gone)
             activeExchange.Data.AssetList.TryRemove(asset.Name, out _);
+
+        // The emulator writes the row at the end of the minute (TradeWrites); the bookkeeping above
+        // in memory is the same either way.
+        if (database == null || transaction == null)
+        {
+            GlobalData.ThreadSaveObjects!.Defer(asset);
+            return;
+        }
+        WriteAsset(database, transaction, asset, gone);
+    }
+
+    private static void WriteAsset(CryptoDatabase database, SqliteTransaction transaction, CryptoAsset asset, bool gone)
+    {
+        if (gone)
+        {
             if (asset.Id > 0)
                 database.Connection.Delete(asset, transaction);
         }
@@ -633,6 +648,40 @@ public class PaperAssets
             else
                 database.Connection.Update(asset, transaction);
         }
+    }
+
+    /// <summary>
+    /// Write an asset that waited in the save queue (emulator). Whether it is still held is decided
+    /// now, from the list in memory, not from its numbers: the asset may have been dropped from the
+    /// list since it was queued, or a new object with the same name may have taken its place.
+    /// </summary>
+    internal static void WriteDeferredAsset(CryptoDatabase database, SqliteTransaction transaction, CryptoAsset asset)
+    {
+        bool held = GlobalData.ExchangeListId.TryGetValue(asset.ExchangeId, out Model.CryptoExchange? exchange)
+            && exchange.Data.AssetList.TryGetValue(asset.Name, out CryptoAsset? current)
+            && ReferenceEquals(current, asset);
+        WriteAsset(database, transaction, asset, !held);
+    }
+
+    /// <summary>
+    /// The rows of these assets after a change: in one transaction, or in the emulator at the end of
+    /// the minute (TradeWrites).
+    /// </summary>
+    private static void PersistAssets(Model.CryptoExchange activeExchange, params CryptoAsset[] assets)
+    {
+        if (TradeWrites.Deferred)
+        {
+            foreach (CryptoAsset asset in assets)
+                UpdateAsset(activeExchange, null, null, asset);
+            return;
+        }
+
+        using CryptoDatabase database = new();
+        database.Open();
+        using var transaction = database.BeginTransaction();
+        foreach (CryptoAsset asset in assets)
+            UpdateAsset(activeExchange, database, transaction, asset);
+        transaction.Commit();
     }
 
     /// <summary>
@@ -665,12 +714,7 @@ public class PaperAssets
 
             RecalculateLocked(activeExchange);
 
-            using CryptoDatabase database = new();
-            database.Open();
-            using var transaction = database.BeginTransaction();
-            UpdateAsset(activeExchange, database, transaction, assetBase);
-            UpdateAsset(activeExchange, database, transaction, assetQuote);
-            transaction.Commit();
+            PersistAssets(activeExchange, assetBase, assetQuote);
 
             if (GlobalData.Settings.General.DebugAssetManagement)
                 GlobalData.AddTextToLogTab($"Debug asset commission {symbol.Name} {assetBase.Name}=-{commissionBase} {assetQuote.Name}=-{commissionQuote} {debugText}");
@@ -703,11 +747,7 @@ public class PaperAssets
 
             RecalculateLocked(activeExchange);
 
-            using CryptoDatabase database = new();
-            database.Open();
-            using var transaction = database.BeginTransaction();
-            UpdateAsset(activeExchange, database, transaction, assetQuote);
-            transaction.Commit();
+            PersistAssets(activeExchange, assetQuote);
 
             if (GlobalData.Settings.General.DebugAssetManagement)
                 GlobalData.AddTextToLogTab($"Debug asset funding {symbol.Name} {assetQuote.Name}={amount} {debugText}");
@@ -875,11 +915,7 @@ public class PaperAssets
             RecalculateLocked(activeExchange);
 
 
-            using CryptoDatabase database = new();
-            database.Open();
-            using var transaction = database.BeginTransaction();
-            UpdateAsset(activeExchange, database, transaction, assetBase);
-            UpdateAsset(activeExchange, database, transaction, assetQuote);
+            PersistAssets(activeExchange, assetBase, assetQuote);
 
             // Base
             //if (assetBase.Total < 0)
@@ -924,7 +960,6 @@ public class PaperAssets
             //    else
             //        database.Connection.Update(assetQuote, transaction);
             //}
-            transaction.Commit();
 
             if (GlobalData.Settings.General.DebugAssetManagement)
                 GlobalData.AddTextToLogTab($"Debug asset after {symbol.Name} {tradeSide} {side} {assetBase.Name} total={assetBase.Total} locked={assetBase.Locked}  {assetQuote.Name} total={assetQuote.Total} locked={assetQuote.Locked} {debugText}");

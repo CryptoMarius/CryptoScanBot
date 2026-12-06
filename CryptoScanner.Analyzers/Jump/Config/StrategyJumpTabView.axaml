@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="400" d:DesignHeight="500"
+             xmlns:controls="using:CryptoScanner.Config.Controls"
              xmlns:vm="using:CryptoScanner.Analyzers.Jump.Config"
              xmlns:configviews="using:CryptoScanner.Config.Views"
              x:DataType="vm:StrategyJumpTabViewModel"
@@ -16,12 +17,12 @@
                     <Run Text=" — Detects sudden large price movements" Foreground="{DynamicResource SystemBaseMediumColor}"/>
                 </TextBlock>
             </StackPanel>
-            <WrapPanel>
+            <controls:ColumnFlowPanel>
                 <configviews:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
                 <vm:StrategyJumpSettingsView DataContext="{Binding StrategyJumpSettingsViewModel}" />
                 <configviews:IntervalView DataContext="{Binding IntervalViewModel}" />
                 <configviews:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
-            </WrapPanel>
+            </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>
 

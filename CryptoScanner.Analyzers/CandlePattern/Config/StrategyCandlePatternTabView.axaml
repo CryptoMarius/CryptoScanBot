@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="400" d:DesignHeight="500"
+             xmlns:controls="using:CryptoScanner.Config.Controls"
              xmlns:vm="using:CryptoScanner.Analyzers.CandlePattern.Config"
              xmlns:configviews="using:CryptoScanner.Config.Views"
              x:DataType="vm:StrategyCandlePatternTabViewModel"
@@ -17,13 +18,16 @@
                     <Run Text=" — Fires on any of the ticked shapes; the trade side decides whether a shape is read bullish or bearish" Foreground="{DynamicResource SystemBaseMediumColor}"/>
                 </TextBlock>
             </StackPanel>
-            <WrapPanel>
+            <controls:ColumnFlowPanel>
                 <configviews:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
-                <vm:StrategyCandlePatternSettingsView DataContext="{Binding StrategyCandlePatternSettingsViewModel}" />
-                <vm:StrategyCandlePatternShapeView DataContext="{Binding StrategyCandlePatternSettingsViewModel}" />
+                <!-- The strategy's own group boxes stay together, in this order, in one column -->
+                <StackPanel>
+                    <vm:StrategyCandlePatternSettingsView DataContext="{Binding StrategyCandlePatternSettingsViewModel}" />
+                    <vm:StrategyCandlePatternShapeView DataContext="{Binding StrategyCandlePatternSettingsViewModel}" />
+                </StackPanel>
                 <configviews:IntervalView DataContext="{Binding IntervalViewModel}" />
                 <configviews:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
-            </WrapPanel>
+            </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>
 

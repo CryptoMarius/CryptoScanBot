@@ -43,6 +43,13 @@ Never closer than `TakeProfitMinimumPercentage` (0.5%). Handed over as a percent
 (`OverrideProfitPercentage`); the trader measures it from the break-even price, so after a DCA the take
 profit moves along with the new average rather than staying on the price of the signal candle.
 
+With `TakeProfitMoving` on, the take profit moves with the band: on every close of a candle of the
+position's interval it goes to the same level in the band of that candle, as a percentage from the
+break-even price and never closer to it than the minimum. A level that lands on the other side of the
+price fills at the open of the next candle as a taker. Altrady cannot move a take profit, so at the
+open it gets the opposite band of the signal candle as a safety net, and the scanner sends a close
+when its own take profit fills.
+
 ## Settings
 
 | setting | default | meaning |
@@ -56,6 +63,7 @@ profit moves along with the new average rather than staying on the price of the 
 | `StopLossBandWidths` | 4 | stop-loss beyond the average after the last DCA, 0 = the trader's stop-loss |
 | `TakeProfitBandPercentage` | 75 | take profit level in the band, 0 = the trader's take profit |
 | `TakeProfitMinimumPercentage` | 0.5 | take profit at least this far from the entry |
+| `TakeProfitMoving` | off | the take profit follows the band on every candle close of the position's interval |
 
 ## Measured
 

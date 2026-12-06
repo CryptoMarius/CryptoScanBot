@@ -21,6 +21,8 @@ internal sealed class StobbBandLevelsOfSignal
     public decimal? EntryPrice { get; private set; }
     public decimal? StopLossPercentage { get; private set; }
     public decimal? ProfitPercentage { get; private set; }
+    /// <summary>With TakeProfitMoving: the opposite band of the signal candle, the safety net for Altrady.</summary>
+    public decimal? SafetyNetProfitPercentage { get; private set; }
     public List<CryptoDcaEntry>? DcaList { get; private set; }
 
 
@@ -29,6 +31,7 @@ internal sealed class StobbBandLevelsOfSignal
         EntryPrice = null;
         StopLossPercentage = null;
         ProfitPercentage = null;
+        SafetyNetProfitPercentage = null;
         DcaList = null;
     }
 
@@ -95,6 +98,9 @@ internal sealed class StobbBandLevelsOfSignal
         decimal upper = (decimal)(sma.Value + deviation.Value);
         ProfitPercentage = StobbBandLevels.TakeProfitPercentage(side, entry, lower, upper,
             settings.TakeProfitBandPercentage, settings.TakeProfitMinimumPercentage);
+        if (settings.TakeProfitMoving)
+            SafetyNetProfitPercentage = StobbBandLevels.TakeProfitPercentage(side, entry, lower, upper,
+                100m, settings.TakeProfitMinimumPercentage);
 
         if (DcaList != null)
             text += $", dca {string.Join("/", DcaList.Select(d => d.Percentage.ToString("N2")))}%";
@@ -103,6 +109,26 @@ internal sealed class StobbBandLevelsOfSignal
         if (ProfitPercentage != null)
             text += $", tp {ProfitPercentage:N2}%";
         return true;
+    }
+
+
+    /// <summary>
+    /// The take profit of an open position when it moves with the band (TakeProfitMoving): the same
+    /// level in the band of the last closed candle, as a percentage from the break-even price and
+    /// never closer to it than TakeProfitMinimumPercentage. Null when the band is not known.
+    /// </summary>
+    public static decimal? MovingTakeProfitPercentage(SignalCreateBase signal, StobbBandSettings settings, decimal breakEvenPrice)
+    {
+        if (!settings.TakeProfitMoving || breakEvenPrice <= 0)
+            return null;
+        double? sma = signal.CandleLast?.CandleData?.Sma20;
+        double? deviation = signal.CandleLast?.CandleData?.BollingerBandsDeviation;
+        if (sma == null || deviation == null)
+            return null;
+        decimal lower = (decimal)(sma.Value - deviation.Value);
+        decimal upper = (decimal)(sma.Value + deviation.Value);
+        return StobbBandLevels.TakeProfitPercentage(signal.SignalSide, breakEvenPrice, lower, upper,
+            settings.TakeProfitBandPercentage, settings.TakeProfitMinimumPercentage);
     }
 
 

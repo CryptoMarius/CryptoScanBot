@@ -9,7 +9,8 @@
              x:Class="CryptoScanner.Analyzers.FvgLadder.Config.StrategyFvgLadderSettingsView">
 
     <!-- The groups and captions of FvgLadderSettings, in the same order (the Photino tab is built from that class). -->
-    <WrapPanel>
+    <!-- Under each other, so the groups stay together in this order in one column of the tab (ColumnFlowPanel) -->
+    <StackPanel>
 
         <HeaderedContentControl Classes="groupbox" Header="General">
             <StackPanel Margin="4" Spacing="4">
@@ -89,5 +90,5 @@
             </StackPanel>
         </HeaderedContentControl>
 
-    </WrapPanel>
+    </StackPanel>
 </UserControl>

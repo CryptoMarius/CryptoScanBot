@@ -146,7 +146,7 @@
     OnConfirmed="OnConfirmDelete" />
 
 <CryptoScanner.UI.Components.ConfirmDialog @bind-Visible="_confirmCloseVisible"
-    Title="Close position"
+    Title="@_confirmCloseTitle"
     Message="@_confirmCloseMessage"
     OnConfirmed="OnConfirmClose" />
 
@@ -192,7 +192,9 @@
     private List<CryptoPosition> _positionsToDelete = [];
     private bool _confirmCloseVisible;
     private string _confirmCloseMessage = "";
-    private CryptoPosition? _positionToClose;
+    //private CryptoPosition? _positionToClose;
+    private List<CryptoPosition> _positionsToClose = [];
+    private string _confirmCloseTitle = "Close position";
     private double _contextMenuX;
     private double _contextMenuY;
     private ContextMenuType _contextMenuType;
@@ -500,24 +502,48 @@
         CloseContextMenu();
     }
 
+    /// <summary>
+    /// The rows a context menu action works on: the whole selection in grid order, or the clicked
+    /// row alone when the selection does not contain it (like "Delete position").
+    /// </summary>
+    private List<PositionViewModel> ContextMenuRows()
+    {
+        if (_contextMenuPosition == null)
+            return [];
+        if (SelectedPositions.Contains(_contextMenuPosition))
+            return _positions.Where(SelectedPositions.Contains).ToList();
+        return [_contextMenuPosition];
+    }
+
+    private List<CryptoPosition> ContextMenuPositions()
+    {
+        return ContextMenuRows().Select(vm => vm.Object).ToList();
+    }
+
+    private List<CryptoSymbol> ContextMenuSymbols()
+    {
+        return ContextMenuRows().Select(vm => vm.Object.Symbol).Where(s => s != null).Distinct().ToList();
+    }
+
     private async Task OnMenuCopySymbolName()
     {
-        if (_contextMenuPosition?.Object.Symbol != null)
-            await GridCommandService.CopySymbolNameAsync(_contextMenuPosition.Object.Symbol);
+        var symbols = ContextMenuSymbols();
+        if (symbols.Count > 0)
+            await GridCommandService.CopySymbolNameAsync(symbols);
         CloseContextMenu();
     }
 
     private void OnMenuCalculateZones()
     {
-        if (_contextMenuPosition?.Object.Symbol != null)
-            GridCommandService.CalculateLiquidityZones(_contextMenuPosition.Object.Symbol);
+        GridCommandService.CalculateLiquidityZones(ContextMenuSymbols());
         CloseContextMenu();
     }
 
     private void OnMenuPositionRecalculate()
     {
-        if (_contextMenuPosition?.Object != null)
-            GridCommandService.PositionRecalculate(_contextMenuPosition.Object);
+        var positions = ContextMenuPositions();
+        if (positions.Count > 0)
+            GridCommandService.PositionRecalculate(positions);
         CloseContextMenu();
     }
 
@@ -552,32 +578,41 @@
 
     private void OnMenuPositionAddDca()
     {
-        if (_contextMenuPosition?.Object != null && _contextMenuPosition.Object.CloseTime == null)
-            GridCommandService.PositionAddDca(_contextMenuPosition.Object);
+        var positions = ContextMenuPositions().Where(p => p.CloseTime == null).ToList();
+        if (positions.Count > 0)
+            GridCommandService.PositionAddDca(positions);
         CloseContextMenu();
     }
 
     private void OnMenuPositionCancelDca()
     {
-        if (_contextMenuPosition?.Object != null && _contextMenuPosition.Object.CloseTime == null)
-            GridCommandService.PositionCancelDca(_contextMenuPosition.Object);
+        var positions = ContextMenuPositions().Where(p => p.CloseTime == null).ToList();
+        if (positions.Count > 0)
+            GridCommandService.PositionCancelDca(positions);
         CloseContextMenu();
     }
 
+    /// <summary>
+    /// "Position remove stop loss" works on the whole selection (the clicked row alone when the
+    /// selection does not contain it), like "Delete position". Positions that are closed or have no
+    /// stop loss anymore are skipped.
+    /// </summary>
     private void OnMenuPositionRemoveStopLoss()
     {
-        if (_contextMenuPosition?.Object != null && _contextMenuPosition.Object.CloseTime == null
-            && !_contextMenuPosition.Object.StopLossDisabled)
-            GridCommandService.PositionRemoveStopLoss(_contextMenuPosition.Object);
+        var positions = ContextMenuPositions().Where(p => p.CloseTime == null && !p.StopLossDisabled).ToList();
+        if (positions.Count > 0)
+            GridCommandService.PositionRemoveStopLoss(positions);
         CloseContextMenu();
     }
 
     private async Task OnMenuCopyDataCells()
     {
-        if (_contextMenuPosition != null)
+        // One line per selected row, the cells tab separated (like the Avalonia grid)
+        var rows = ContextMenuRows();
+        if (rows.Count > 0)
         {
-            var cells = string.Join("\t", _columnState!.VisibleColumns.Select(c => _contextMenuPosition.GetCellValue(c.Column)));
-            await GridCommandService.CopyDataCellsAsync(cells);
+            var lines = rows.Select(vm => string.Join("\t", _columnState!.VisibleColumns.Select(c => vm.GetCellValue(c.Column))));
+            await GridCommandService.CopyDataCellsAsync(string.Join(Environment.NewLine, lines));
         }
         CloseContextMenu();
     }
@@ -620,10 +655,12 @@
     {
         // Money moves on this one, so ask first; the position is remembered because the
         // context menu (and its row) is gone by the time the dialog answers.
-        if (_contextMenuPosition?.Object != null && ManualExit.CanExit(_contextMenuPosition.Object))
+        // The whole selection, only the positions that can still be closed.
+        _positionsToClose = ContextMenuPositions().Where(ManualExit.CanExit).ToList();
+        if (_positionsToClose.Count > 0)
         {
-            _positionToClose = _contextMenuPosition.Object;
-            _confirmCloseMessage = ManualExit.ConfirmationText(_positionToClose);
+            _confirmCloseTitle = _positionsToClose.Count == 1 ? "Close position" : "Close positions";
+            _confirmCloseMessage = ManualExit.ConfirmationText(_positionsToClose);
             _confirmCloseVisible = true;
         }
         CloseContextMenu();
@@ -631,9 +668,9 @@
 
     private void OnConfirmClose()
     {
-        if (_positionToClose != null)
-            GridCommandService.PositionClose(_positionToClose);
-        _positionToClose = null;
+        if (_positionsToClose.Count > 0)
+            GridCommandService.PositionClose(_positionsToClose);
+        _positionsToClose = [];
     }
 
     private void OnMenuDeleteAllPositions()

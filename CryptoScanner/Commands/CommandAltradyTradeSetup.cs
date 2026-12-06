@@ -9,7 +9,8 @@ public class CommandAltradyTradeSetup : CommandBase
 {
     public override void Execute(object? parameter)
     {
+        // Every selected signal, sent one after the other (the clicked one alone when the selection does not contain it)
         if (GetObjectInformation(parameter, out ParameterObjects dto) && dto.signal != null)
-            AltradyTradeSetup.Send(dto.signal);
+            AltradyTradeSetup.Send(GetSelectedSignals(dto));
     }
 }

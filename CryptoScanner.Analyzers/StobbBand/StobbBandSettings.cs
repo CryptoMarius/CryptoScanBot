@@ -80,6 +80,17 @@ public class StobbBandSettings : StobbSettings
         Tooltip = "The take profit is never closer than this percentage to the entry.")]
     public decimal TakeProfitMinimumPercentage { get; set; } = 0.5m;
 
+    /// <summary>
+    /// Moves the take profit along with the band: on every close of a candle of the position's
+    /// interval the take profit goes to the same level in the band of that candle, never closer than
+    /// the minimum above to the break-even price. Off keeps the level of the signal candle.
+    /// </summary>
+    [SettingCaption("Take profit moves with the band", Indented = true,
+        Tooltip = "On every close of a candle of the position's interval the take profit moves to the "
+            + "same level in the band of that candle, never closer than the minimum to the break-even "
+            + "price. Off keeps the level of the signal candle.")]
+    public bool TakeProfitMoving { get; set; } = false;
+
     public StobbBandSettings() : base()
     {
         // No upper limit on the band width: wide bands are the ones that pay the most here.

@@ -32,7 +32,9 @@ internal class Program
         // waiting 10 to 15 seconds - one click there passes through several WebView2 processes and
         // each of them had to win a time slice from the emulator threads. Below normal, the run
         // still gets every cycle the scanners do not use.
-        LastFolderMemory.CreatePlatformService().LowerProcessPriority();
+        //LastFolderMemory.CreatePlatformService().LowerProcessPriority();
+        // Moved to App.OnSetupClosed, after the main window is shown: the start-up runs at the normal
+        // priority, the runs still below it.
 
         // The data folder is no longer fixed at process start — the SetupWindow asks the user
         // for it (with a sensible default). That keeps the UI as the single source of truth

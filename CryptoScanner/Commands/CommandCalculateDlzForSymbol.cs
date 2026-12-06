@@ -15,12 +15,16 @@ public class CommandCalculateDlzForSymbol : CommandBase
     {
         if (GetObjectInformation(parameter, out ParameterObjects dto) && dto.symbol != null)
         {
-            System.Diagnostics.Debug.WriteLine($"Calculate dlz for {dto.symbol.Name}");
-            foreach (string intervalName in GlobalData.Settings.Signal.ZonesDlz.IntervalList)
+            // Every selected row's symbol (the clicked one alone when the selection does not contain it)
+            foreach (CryptoSymbol symbol in GetSelectedSymbols(dto))
             {
-                if (GlobalData.IntervalListPeriodName.TryGetValue(intervalName, out CryptoInterval? intervalX))
+                System.Diagnostics.Debug.WriteLine($"Calculate dlz for {symbol.Name}");
+                foreach (string intervalName in GlobalData.Settings.Signal.ZonesDlz.IntervalList)
                 {
-                    GlobalData.ThreadZoneCalculate?.AddToQueue(dto.symbol, intervalX);
+                    if (GlobalData.IntervalListPeriodName.TryGetValue(intervalName, out CryptoInterval? intervalX))
+                    {
+                        GlobalData.ThreadZoneCalculate?.AddToQueue(symbol, intervalX);
+                    }
                 }
             }
         }

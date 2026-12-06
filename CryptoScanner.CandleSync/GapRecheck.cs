@@ -70,6 +70,15 @@ namespace CryptoScanner.CandleSync;
 /// the window is proven empty and filled flat (GRAMUSDT, halted from 16-06 08:04 up to 22-06-2026 08:00).
 /// See CandleBase.PageAnsweredUpTo. A full page with only candles after the window is still skipped.
 /// </para>
+/// <para>
+/// Since 05-12-2026 a hole that starts before the oldest candle the exchange keeps is no longer skipped as a
+/// whole: the part the exchange still serves is walked, only the part before it is left alone. HyperLiquid
+/// Spot had 81 symbols with such a hole (1.26 million minutes, 151,000 of them still served), growing every
+/// night: HyperLiquid serves a candle without volume for every minute without a trade, but only up to the
+/// last trade, so the nightly fetch found nothing after it and moved on; when the next trade came, the
+/// minutes before it were filled in at HyperLiquid, behind the point the fetch had already passed. The part
+/// before the oldest candle is filled flat only when the exchange proves it empty (see ProveEmptyBefore).
+/// </para>
 /// </summary>
 internal static class GapRecheck
 {
@@ -160,10 +169,27 @@ internal static class GapRecheck
         foreach ((long gapFrom, long gapTo) in gaps)
         {
             minutes += gapTo - gapFrom + 1;
-            if (oldest.HasValue && gapFrom < oldest.Value.Minutes)
+            //if (oldest.HasValue && gapFrom < oldest.Value.Minutes)
+            //{
+            //    beyondHistory++;
+            //    continue;
+            //}
+            // Since 05-12-2026 only the part before the oldest candle the exchange keeps is left alone; the
+            // rest of the hole is walked as usual (HyperLiquid Spot ANTUSDC: a hole from 27-11 up to 02-12-2026
+            // of which three days were still served, but the whole hole was skipped every night)
+            bool beyond = oldest.HasValue && gapFrom < oldest.Value.Minutes;
+            if (beyond)
             {
-                beyondHistory++;
-                continue;
+                // Nothing of the hole is served any more: only the candle after it can prove it empty (see
+                // ProveEmptyBefore). Otherwise the part the exchange still serves is walked first, so a trade in
+                // it is found before anything is filled flat.
+                if (gapTo < oldest!.Value.Minutes)
+                {
+                    if (!ProveEmptyBefore(connection, symbolId.Value, gapFrom, gapTo, answered, ref firstWritten))
+                        beyondHistory++;
+                    continue;
+                }
+                answeredUpTo = Math.Max(answeredUpTo, oldest.Value.Minutes);
             }
 
             while (!stopped && answeredUpTo <= gapTo)
@@ -260,6 +286,18 @@ internal static class GapRecheck
                 }
             }
 
+            // Since 05-12-2026: the part before the oldest candle the exchange keeps. The candles the walk just
+            // stored may prove it empty now; if not, it stays open like a skipped window (never filled flat).
+            if (beyond)
+            {
+                if (stopped || !ProveEmptyBefore(connection, symbolId.Value, gapFrom, gapTo, answered, ref firstWritten))
+                {
+                    beyondHistory++;
+                    skipped.Add((gapFrom, oldest!.Value.Minutes - 1));
+                    skipped.Sort();
+                }
+            }
+
             // Flat only what a page of this run really answered and stayed empty
             long fillUntil = Math.Min(gapTo, answeredUpTo - 1);
             //if (fillUntil >= gapFrom)
@@ -315,6 +353,81 @@ internal static class GapRecheck
             Requests = requests,
             FirstWritten = firstWritten,
         };
+    }
+
+
+    /// <summary>
+    /// Since 05-12-2026. Proves the start of a hole that lies before the oldest candle the exchange still
+    /// keeps empty, with the first candle on disk after <paramref name="gapFrom"/>: a candle of the exchange
+    /// itself (not filled flat by us), without volume, with one price for open, high, low and close, and that
+    /// price equal to the close of the candle before the hole. Such a candle is the exchange saying that there
+    /// was no trade in that minute and that the last trade was at that price. HyperLiquid serves one for every
+    /// minute without a trade, but only for about four days back and only up to the last trade (ANTUSDC: a
+    /// trade on 27-11 12:20 at 0.020744, the next on 03-12-2026 01:11, and every minute HyperLiquid still had
+    /// in between was 0.020744 without volume). The minutes up to that candle are then filled flat. A candle
+    /// with volume or another price proves nothing, and the hole stays open for a source that has it.
+    /// </summary>
+    private static bool ProveEmptyBefore(SqliteConnection connection, long symbolId, long gapFrom, long gapTo,
+        List<(long Before, long After)> answered, ref long? firstWritten)
+    {
+        StoredCandle? before = FirstCandle(connection, symbolId, gapFrom - 1, gapFrom - 1);
+        StoredCandle? after = FirstCandle(connection, symbolId, gapFrom, gapTo + 1);
+        if (!IsProofOfNoTrade(before, after) || after!.Value.OpenTime <= gapFrom)
+            return false;
+
+        answered.Add((gapFrom - 1, after.Value.OpenTime));
+        if (!firstWritten.HasValue || gapFrom < firstWritten.Value)
+            firstWritten = gapFrom;
+        return true;
+    }
+
+
+    /// <summary>One 1m candle as it is stored: prices as integers, their decimals in Ticks &amp; 15, IsFilled in Ticks &amp; 0x80</summary>
+    internal readonly record struct StoredCandle(long OpenTime, long Ticks, long Open, long High, long Low, long Close, double Volume);
+
+
+    /// <summary>
+    /// True when <paramref name="after"/> is a candle of the exchange without a trade (see
+    /// <see cref="ProveEmptyBefore"/>) at the close of <paramref name="before"/>.
+    /// </summary>
+    internal static bool IsProofOfNoTrade(StoredCandle? before, StoredCandle? after)
+    {
+        if (before == null || after == null)
+            return false;
+        StoredCandle b = before.Value;
+        StoredCandle a = after.Value;
+        if ((a.Ticks & 0x80) != 0 || a.Volume != 0)
+            return false;
+        if (a.Open != a.Close || a.High != a.Close || a.Low != a.Close)
+            return false;
+        return Price(a.Close, a.Ticks) == Price(b.Close, b.Ticks);
+    }
+
+
+    private static decimal Price(long value, long ticks)
+    {
+        decimal price = value;
+        for (long decimals = ticks & 15; decimals > 0; decimals--)
+            price /= 10;
+        return price;
+    }
+
+
+    /// <summary>The first 1m candle from <paramref name="fromMinute"/> up to <paramref name="untilMinute"/> (inclusive), or null</summary>
+    private static StoredCandle? FirstCandle(SqliteConnection connection, long symbolId, long fromMinute, long untilMinute)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT OpenTime, Ticks, Open, High, Low, Close, Volume FROM Candle " +
+            "WHERE SymbolId = $Id AND IntervalId = $Interval AND OpenTime BETWEEN $From AND $Until ORDER BY OpenTime LIMIT 1";
+        cmd.Parameters.AddWithValue("$Id", symbolId);
+        cmd.Parameters.AddWithValue("$Interval", GlobalData.IntervalList[0].Id);
+        cmd.Parameters.AddWithValue("$From", fromMinute);
+        cmd.Parameters.AddWithValue("$Until", untilMinute);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read())
+            return null;
+        return new StoredCandle(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3),
+            reader.GetInt64(4), reader.GetInt64(5), reader.GetDouble(6));
     }
 
 

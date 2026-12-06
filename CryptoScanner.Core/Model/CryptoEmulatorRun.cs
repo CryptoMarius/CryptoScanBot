@@ -217,6 +217,15 @@ public class CryptoEmulatorRun
     /// </para>
     /// </summary>
     public string? PositionDigestJson { get; set; }
+
+    /// <summary>
+    /// The market state (MarketState, -100..+100) at every whole hour of the run, with the band each
+    /// side was allowed to trade in, so the capital line can be read against the market it ran in.
+    /// Written by the replay at the end of the run, compressed like <see cref="PositionDigestJson"/>:
+    /// <c>{"v":1,"interval":"4h","long":[60,100],"short":null,"cols":["time","score","btc","breadth","m72"],"rows":[[8411040,42.5,...],...]}</c>.
+    /// Times are minutes since CandleTime.Epoch. Null for runs from before 05-12-2026 (database version 117).
+    /// </summary>
+    public string? MarketStateJson { get; set; }
 }
 
 

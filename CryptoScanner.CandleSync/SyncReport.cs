@@ -25,7 +25,132 @@ namespace CryptoScanner.CandleSync;
 internal static class SyncReport
 {
     /// <summary>A 1m series that ends more than this many minutes before the sync moment is behind</summary>
-    public const long LagLimitMinutes = 15;
+    //public const long LagLimitMinutes = 15;
+    // Since 05-12-2026 the same limit as a fresh hole: a tail of less than 4 hours is filled by the next run
+    public const long LagLimitMinutes = FreshMinutes;
+
+    /// <summary>
+    /// A hole that starts less than this many minutes before the sync moment is fresh: the minutes after
+    /// the last trade, which the next run asks again and fills flat when the exchange has nothing for them.
+    /// Fresh holes are no reason for attention and are not counted as missing (since 05-12-2026).
+    /// </summary>
+    public const long FreshMinutes = 4 * 60;
+
+
+    /// <summary>
+    /// The missing candles of a symbol that are not fresh (see <see cref="FreshMinutes"/>). When the gaps
+    /// of an interval are not all listed (more than <see cref="SyncCheck.MaxGaps"/>), all its missing
+    /// candles count, as nothing proves they are fresh.
+    /// </summary>
+    private static long OldMissing(ExchangeCheck check, SymbolCheck symbol) => OldMissing(check, symbol, out _);
+
+    /// <summary>
+    /// As <see cref="OldMissing(ExchangeCheck, SymbolCheck)"/>; a missing candle that touches a known gap without
+    /// a source (<see cref="KnownGaps"/>) is not counted but given back in <paramref name="known"/>.
+    /// </summary>
+    private static long OldMissing(ExchangeCheck check, SymbolCheck symbol, out long known)
+    {
+        DateTime freshFrom = check.UntilUtc.AddMinutes(-FreshMinutes);
+        List<KnownGap> knownGaps = KnownGapsOf(check.Exchange, symbol.Name);
+        long missing = 0;
+        known = 0;
+        foreach (IntervalCheck interval in symbol.Intervals)
+        {
+            if (interval.Missing == 0)
+                continue;
+            if (interval.Gaps.Count >= SyncCheck.MaxGaps || interval.Gaps.Sum(g => g.Candles) < interval.Missing)
+                missing += interval.Missing;
+            else
+            {
+                //missing += interval.Gaps.Where(g => g.From < freshFrom).Sum(g => g.Candles);
+                // A candle of a higher interval that ends inside the fresh window holds fresh minutes too
+                // (a missing 4h candle of 20:00 because of a hole at 23:45), so only candles that end
+                // before the fresh window count.
+                long length = IntervalMinutes(interval.Interval);
+                foreach (CandleGap gap in interval.Gaps)
+                {
+                    DateTime lastOld = freshFrom.AddMinutes(-length);
+                    DateTime to = gap.To < lastOld ? gap.To : lastOld;
+                    if (to < gap.From)
+                        continue;
+                    if (!knownGaps.Any(k => k.From < to.AddMinutes(length) && k.To >= gap.From))
+                    {
+                        missing += Math.Min(gap.Candles, (long)(to - gap.From).TotalMinutes / length + 1);
+                        continue;
+                    }
+                    // Candle by candle: the ones that touch a known gap hold minutes no source has
+                    for (DateTime open = gap.From; open <= to; open = open.AddMinutes(length))
+                    {
+                        DateTime close = open.AddMinutes(length);
+                        if (knownGaps.Any(k => k.From < close && k.To >= open))
+                            known++;
+                        else
+                            missing++;
+                    }
+                }
+            }
+        }
+        return missing;
+    }
+
+    /// <summary>
+    /// A stretch of 1m candles that was checked against every source and that none of them has (since
+    /// 06-12-2026). Kept by hand in &lt;candles&gt;\CandleSync\KnownGaps.json; From and To are the first and the
+    /// last missing minute (UTC). The sync still asks these minutes every night: candles that come back
+    /// close the hole, and the entry no longer matters.
+    /// </summary>
+    internal sealed class KnownGap
+    {
+        public string Exchange { get; set; } = "";
+        public string Symbol { get; set; } = "";
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public string? Reason { get; set; }
+    }
+
+    private static List<KnownGap> KnownGaps = [];
+
+    private static List<KnownGap> KnownGapsOf(string exchange, string symbol) =>
+        KnownGaps.Where(k => string.Equals(k.Exchange, exchange, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(k.Symbol, symbol, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    public static string KnownGapsPath(string candleFolder) => Path.Combine(candleFolder, "CandleSync", "KnownGaps.json");
+
+    private static void LoadKnownGaps(string candleFolder)
+    {
+        string path = KnownGapsPath(candleFolder);
+        if (!File.Exists(path))
+            return;
+        try
+        {
+            using FileStream stream = File.OpenRead(path);
+            KnownGaps = JsonSerializer.Deserialize<List<KnownGap>>(stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+            foreach (KnownGap gap in KnownGaps)
+            {
+                gap.From = DateTime.SpecifyKind(gap.From.ToUniversalTime(), DateTimeKind.Utc);
+                gap.To = DateTime.SpecifyKind(gap.To.ToUniversalTime(), DateTimeKind.Utc);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"{path} cannot be read, known gaps are counted as missing: {ex.Message}");
+            KnownGaps = [];
+        }
+    }
+
+    /// <summary>The length of an interval named like 1m, 4h, 1d or 1w, in minutes</summary>
+    private static long IntervalMinutes(string interval)
+    {
+        long count = long.Parse(interval[..^1], CultureInfo.InvariantCulture);
+        return interval[^1] switch
+        {
+            'm' => count,
+            'h' => count * 60,
+            'd' => count * 24 * 60,
+            'w' => count * 7 * 24 * 60,
+            _ => 1,
+        };
+    }
 
     private static readonly CultureInfo Nl = CultureInfo.GetCultureInfo("nl-NL");
 
@@ -66,6 +191,7 @@ internal static class SyncReport
 
         string reportFolder = ReportFolder(candleFolder);
         Directory.CreateDirectory(reportFolder);
+        LoadKnownGaps(candleFolder);
 
         // Since 30-11-2026 one page per run: a run that starts at 23:00 passes midnight, and a page per
         // day split it over two pages. --run names the run; --day still rebuilds an older day page;
@@ -122,6 +248,9 @@ internal static class SyncReport
         public long Missing;
         public int WithGaps;
         public int Behind;
+        /// <summary>Missing candles inside a known gap without a source: shown, but no reason for attention</summary>
+        public long Known;
+        public int WithKnown;
         public int Errors;
         public int WithoutFunding;
         public List<string> Reasons = [];
@@ -140,8 +269,12 @@ internal static class SyncReport
                 v.Errors++;
                 continue;
             }
-            long missing = symbol.Intervals.Sum(i => i.Missing);
+            //long missing = symbol.Intervals.Sum(i => i.Missing);
+            long missing = OldMissing(check, symbol, out long known);
             v.Missing += missing;
+            v.Known += known;
+            if (known > 0)
+                v.WithKnown++;
             if (missing > 0)
                 v.WithGaps++;
             bool behind = symbol.LagMinutes > LagLimitMinutes;
@@ -149,7 +282,10 @@ internal static class SyncReport
                 v.Behind++;
             if (check.HasFundingHistory && (symbol.FundingCount ?? 0) == 0)
                 v.WithoutFunding++;
-            if (missing == 0 && !behind)
+            // Since 06-12-2026 behind is information only: the tail after the last candle fills itself on the
+            // next run, and when it does not, it turns into a hole that counts as missing.
+            //if (missing == 0 && !behind)
+            if (missing == 0)
                 v.Complete++;
         }
 
@@ -165,8 +301,8 @@ internal static class SyncReport
             v.Reasons.Add(T("reason.errors", v.Errors));
         if (v.WithGaps > 0)
             v.Reasons.Add(T("reason.missing", v.Missing, v.WithGaps));
-        if (v.Behind > 0)
-            v.Reasons.Add(T("reason.behind", v.Behind));
+        //if (v.Behind > 0)
+        //    v.Reasons.Add(T("reason.behind", v.Behind));
         if (v.WithoutFunding > 0)
             v.Reasons.Add(T("reason.withoutFunding", v.WithoutFunding));
         if (check.RepairPostponed > 0)
@@ -308,7 +444,7 @@ internal static class SyncReport
             html.Append($"<tr><td><a href=\"#{Anchor(check.Exchange)}\">{Html(check.Exchange)}</a></td><td class=\"r\">{db}</td>" +
                 $"<td>{Local(check.FinishedUtc)}</td><td class=\"r\">{check.Done}/{check.Total}</td>" +
                 $"<td class=\"r\">{v.Complete}/{v.Checked}</td><td class=\"r{(v.Missing > 0 ? " bad" : "")}\">{N(v.Missing)}</td>" +
-                $"<td class=\"r{(v.Behind > 0 ? " bad" : "")}\">{v.Behind}</td><td class=\"r\">{check.LeftOut.Count}</td>" +
+                $"<td class=\"r\">{v.Behind}</td><td class=\"r\">{check.LeftOut.Count}</td>" +
                 $"<td class=\"r{(v.WithoutFunding > 0 ? " bad" : "")}\">{funding}</td><td>{logResult}</td><td>{Badge(!v.Attention)}</td></tr>");
         }
         html.Append("</table>");
@@ -382,6 +518,8 @@ internal static class SyncReport
     {
         html.Append($"<details class=\"ex\" id=\"{Anchor(check.Exchange)}\"{(v.Attention ? " open" : "")}><summary>{Html(check.Exchange)} {Badge(!v.Attention)}");
         html.Append(v.Attention ? " <span class=\"muted\">" + Html(string.Join("; ", v.Reasons)) + "</span>" : "");
+        if (v.Known > 0)
+            html.Append(" <span class=\"muted\">" + Html(T("note.known", v.Known, v.WithKnown)) + "</span>");
         html.Append("</summary>");
         html.Append("<p>" + T("exchange.syncLine", Local(check.StartedUtc), Local(check.FinishedUtc), check.FromUtc.ToString("dd-MM-yyyy", Nl),
             Local(check.UntilUtc), check.Done, check.Total) + (check.Cancelled ? T("exchange.stopped") : "") +
@@ -433,7 +571,9 @@ internal static class SyncReport
             AppendContent(html, check.Content);
 
         // The symbols with a problem
-        List<SymbolCheck> problems = check.Symbols.Where(s => s.Error != null || s.LagMinutes > LagLimitMinutes || s.Intervals.Any(i => i.Missing > 0))
+        //List<SymbolCheck> problems = check.Symbols.Where(s => s.Error != null || s.LagMinutes > LagLimitMinutes || s.Intervals.Any(i => i.Missing > 0))
+        //List<SymbolCheck> problems = check.Symbols.Where(s => s.Error != null || s.LagMinutes > LagLimitMinutes || OldMissing(s, check.UntilUtc) > 0)
+        List<SymbolCheck> problems = check.Symbols.Where(s => s.Error != null || OldMissing(check, s) > 0)
             .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
         html.Append($"<h3>{T("problems.title", problems.Count)}</h3>");
         if (problems.Count == 0)
@@ -485,7 +625,7 @@ internal static class SyncReport
             int complete = s.Intervals.Count(i => i.Missing == 0);
             bool behind = s.LagMinutes > LagLimitMinutes;
             html.Append($"<tr data-s=\"{Html(s.Name.ToUpperInvariant())}\"><td>{Html(s.Name)}</td><td>{Local(s.First1m)}</td><td>{Local(s.Last1m)}</td>" +
-                $"<td class=\"r{(behind ? " bad" : "")}\">{(s.Error != null ? "-" : Duration(s.LagMinutes))}</td>" +
+                $"<td class=\"r\">{(s.Error != null ? "-" : Duration(s.LagMinutes))}</td>" +
                 $"<td class=\"r{(s.Error == null && complete < s.Intervals.Count ? " bad" : "")}\">{(s.Error != null ? Html(s.Error) : $"{complete}/{s.Intervals.Count}")}</td>" +
                 $"<td class=\"r\">{(oneMinute != null ? oneMinute.Count.ToString("N0", Nl) : "-")}</td><td class=\"r\">{N(s.Filled1m)}</td>" +
                 (check.HasFundingHistory

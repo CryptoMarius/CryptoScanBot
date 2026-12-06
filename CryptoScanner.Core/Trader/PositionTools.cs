@@ -113,6 +113,7 @@ public static class PositionTools
         position.SlPercentage = signal.SlPercentage;
         // Forward any per-signal TP override to the position (single TP at this distance).
         position.TpPercentage = signal.TpPercentage;
+        position.TpSafetyNetPercentage = signal.TpSafetyNetPercentage;
         // Forward any per-signal DCA ladder to the position (placed instead of Settings.Trading.DcaList).
         position.DcaLevels = signal.DcaLevels;
         // The interval of the zone the signal was about, for the chart and TradingView only
@@ -160,7 +161,7 @@ public static class PositionTools
             position.ActiveDca = true;
 
         position.UpdateTime = part.CreateTime;
-        database.Connection.Update<CryptoPosition>(position);
+        TradeWrites.Update(database, position);
 
         // Nieuwe parts kunnen hierdoor via de cooldown worden uitgesteld
         position.Symbol.LastTradeDate = currentDate;

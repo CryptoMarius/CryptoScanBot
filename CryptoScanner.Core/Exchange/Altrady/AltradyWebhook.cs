@@ -727,7 +727,11 @@ public class AltradyWebhook
                 request.quote_amount = sendAmount;
 
             // TP body (multiple). A per-signal TP override collapses this to a single TP; see EffectiveTpList.
-            var tpList = Trader.TradeTools.EffectiveTpList(position);
+            //var tpList = Trader.TradeTools.EffectiveTpList(position);
+            // A moving take profit cannot be moved at Altrady: it gets the safety net of the strategy
+            var tpList = position.TpSafetyNetPercentage is decimal safetyNet && safetyNet > 0
+                ? [new CryptoTpEntry { Factor = 100m, Percentage = safetyNet }]
+                : Trader.TradeTools.EffectiveTpList(position);
             if (tpList.Count > 0)
             {
                 request.take_profit = BuildTakeProfitBlock(tpList, GlobalData.Settings.Trading.TakeProfitTrailPercentage);

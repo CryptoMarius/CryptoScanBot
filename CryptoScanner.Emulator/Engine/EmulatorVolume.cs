@@ -52,6 +52,33 @@ public static class EmulatorVolume
     public static void ApplyDailyVolume(CryptoSymbol symbol, CryptoCandle candle)
         => symbol.Volume = (double)candle.Volume;
 
+
+    /// <summary>The hours the rolling 24 hour volume adds up.</summary>
+    public const int RollingHours = 24;
+
+    /// <summary>
+    /// The symbol's 24 hour volume as the sum of the last <see cref="RollingHours"/> closed 1h candles,
+    /// the newest one opened at <paramref name="newestHourOpen"/>. Called for every 1h candle the replay
+    /// hands over (06-12-2026). The live scanner reads the rolling 24 hour volume of the price ticker;
+    /// the daily candle of yesterday (<see cref="ApplyDailyVolume"/>, until 06-12-2026) was up to 24 hours
+    /// behind that, so a coin whose volume dried up or exploded during the day was judged on the day
+    /// before - in the entry filter and in the coin set of the market move, the market state, the market
+    /// RSI and the barometer. The 1h candles carry the same quote volume: 24 of them add up to the daily
+    /// candle exactly (checked on BTC, XMR and RAVE, 10-06-2026). A coin with fewer than 24 hours of
+    /// candles gets the sum of the hours it has, as the ticker of a new listing would.
+    /// </summary>
+    public static void ApplyRollingVolume(CryptoSymbol symbol, CandleTime newestHourOpen)
+    {
+        CryptoCandleList candles = symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1h).CandleList;
+        decimal sum = 0;
+        for (int hour = 0; hour < RollingHours; hour++)
+        {
+            if (candles.TryGetValue(newestHourOpen - (uint)(60 * hour), out CryptoCandle candle))
+                sum += candle.Volume;
+        }
+        symbol.Volume = (double)sum;
+    }
+
     /// <summary>
     /// Seeds the volume from the last daily candle before the replay window, so the first replayed
     /// day is already judged on its own liquidity rather than on today's.
@@ -65,6 +92,15 @@ public static class EmulatorVolume
     /// </summary>
     public static void SeedFromWarmup(CryptoSymbol symbol)
     {
+        // The rolling 24 hours before the run (06-12-2026, see ApplyRollingVolume); the daily candle
+        // below only when the warmup holds no 1h candle at all.
+        CryptoSymbolInterval hourly = symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1h);
+        if (hourly.CandleList.TryGetLastCandle(out CryptoCandle newestHour))
+        {
+            ApplyRollingVolume(symbol, newestHour.OpenTime);
+            return;
+        }
+
         CryptoSymbolInterval daily = symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1d);
 
         CryptoCandle? newest = null;

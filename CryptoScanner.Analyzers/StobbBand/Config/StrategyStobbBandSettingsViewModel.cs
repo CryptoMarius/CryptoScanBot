@@ -5,6 +5,9 @@ namespace CryptoScanner.Analyzers.StobbBand.Config;
 public partial class StrategyStobbBandSettingsViewModel : ObservableObject
 {
     [ObservableProperty]
+    private bool _takeProfitMoving = false;
+
+    [ObservableProperty]
     private decimal _entryAtrFactor = 0.5m;
 
     [ObservableProperty]
@@ -42,6 +45,7 @@ public partial class StrategyStobbBandSettingsViewModel : ObservableObject
         StopLossBandWidths = settings.StopLossBandWidths;
         TakeProfitBandPercentage = settings.TakeProfitBandPercentage;
         TakeProfitMinimumPercentage = settings.TakeProfitMinimumPercentage;
+        TakeProfitMoving = settings.TakeProfitMoving;
     }
 
     public void SaveConfig(StobbBandSettings settings)
@@ -55,5 +59,6 @@ public partial class StrategyStobbBandSettingsViewModel : ObservableObject
         settings.StopLossBandWidths = StopLossBandWidths;
         settings.TakeProfitBandPercentage = TakeProfitBandPercentage;
         settings.TakeProfitMinimumPercentage = TakeProfitMinimumPercentage;
+        settings.TakeProfitMoving = TakeProfitMoving;
     }
 }

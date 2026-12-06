@@ -187,6 +187,21 @@ public static class PipelineProfiler
     public static long PosCalcProfitTicks;   // CalculateProfitAndBreakEvenPrice
     public static long PosPersistTicks;      // the transaction block (Update part/step/position)
     public static long PosCalls;             // number of CalculatePositionResultsViaOrders calls
+    // Inside the order loop (05-12-2026): which part of the per-order work costs the time
+    public static long PosLoopOrders;        // orders visited by the loop
+    public static long PosLoopChanged;       // orders that changed (status, filled quantity or forced)
+    public static long PosLoopMsgTicks;      // building the message text of a changed order
+    public static long PosLoopFeeTicks;      // CalculateOrderFeeFromTrades
+    public static long PosLoopPaperTicks;    // PaperAssets.Change/BookCommission plus the step update in the database
+
+    // Sub-breakdown of PositionMonitor.HandlePosition (05-12-2026). The entry/DCA part includes a
+    // nested HandlePosition when a market fill queues the position again (the emulator runs it at once).
+    public static long HpEntryDcaTicks;      // the entry and DCA parts (HandleEntryPart)
+    public static long HpTpComputeTicks;     // take profit targets, stop, trail and the comparison with the orders
+    public static long HpTpReplaceTicks;     // cancelling and placing the take profit orders when something moved
+    public static long HpTriggersTicks;      // the trigger prices (nearest DCA, take profit and stop)
+    public static long HpTpReplaceCount;     // how often the take profit orders were replaced
+    public static long HpCalls;              // number of HandlePosition calls
 
     // Sub-breakdown of PositionMonitor.CheckThePosition — the OTHER path inside the positionCheck
     // bucket (run via ThreadCheckFinishedPosition.ProcessPosition -> PositionOpenAsUsual, on every
@@ -360,6 +375,17 @@ public static class PipelineProfiler
         PosCalcProfitTicks = 0;
         PosPersistTicks = 0;
         PosCalls = 0;
+        PosLoopOrders = 0;
+        PosLoopChanged = 0;
+        PosLoopMsgTicks = 0;
+        PosLoopFeeTicks = 0;
+        PosLoopPaperTicks = 0;
+        HpEntryDcaTicks = 0;
+        HpTpComputeTicks = 0;
+        HpTpReplaceTicks = 0;
+        HpTriggersTicks = 0;
+        HpTpReplaceCount = 0;
+        HpCalls = 0;
 
         CheckPosCancelTicks = 0;
         CheckPosDcaTicks = 0;
@@ -666,6 +692,32 @@ public static class PipelineProfiler
         Interlocked.Add(ref PosCalcProfitTicks, calcProfit);
         Interlocked.Add(ref PosPersistTicks, persist);
         Interlocked.Increment(ref PosCalls);
+    }
+
+    /// <summary>Adds the per-order work of one CalculatePositionResultsViaOrders order loop (05-12-2026).</summary>
+    public static void RecordPositionOrderLoop(long orders, long changed, long msg, long fee, long paper)
+    {
+        if (!Enabled)
+            return;
+        Interlocked.Add(ref PosLoopOrders, orders);
+        Interlocked.Add(ref PosLoopChanged, changed);
+        Interlocked.Add(ref PosLoopMsgTicks, msg);
+        Interlocked.Add(ref PosLoopFeeTicks, fee);
+        Interlocked.Add(ref PosLoopPaperTicks, paper);
+    }
+
+    /// <summary>Adds one HandlePosition call's per-phase Stopwatch-tick deltas (05-12-2026).</summary>
+    public static void RecordHandlePosition(long entryDca, long tpCompute, long tpReplace, long triggers, bool replaced)
+    {
+        if (!Enabled)
+            return;
+        Interlocked.Add(ref HpEntryDcaTicks, entryDca);
+        Interlocked.Add(ref HpTpComputeTicks, tpCompute);
+        Interlocked.Add(ref HpTpReplaceTicks, tpReplace);
+        Interlocked.Add(ref HpTriggersTicks, triggers);
+        if (replaced)
+            Interlocked.Increment(ref HpTpReplaceCount);
+        Interlocked.Increment(ref HpCalls);
     }
 
     /// <summary>Adds one CheckThePosition call's per-phase Stopwatch-tick deltas (the sub-breakdown

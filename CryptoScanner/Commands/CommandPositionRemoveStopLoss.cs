@@ -5,6 +5,7 @@ using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Trader;
+using CryptoScanner.ViewModels;
 
 using Dapper.Contrib.Extensions;
 
@@ -22,9 +23,15 @@ public class CommandPositionRemoveStopLoss : CommandBase
     {
         if (GetObjectInformation(parameter, out ParameterObjects dto) && dto.symbol != null && dto.position != null)
         {
-            return dto.position.CloseTime == null && !dto.position.StopLossDisabled;
+            // Enabled as long as at least one selected position still has a stop loss
+            return GetSelectedPositions(dto).Any(CanRemove);
         }
         return false;
+    }
+
+    private static bool CanRemove(CryptoPosition position)
+    {
+        return position.CloseTime == null && !position.StopLossDisabled;
     }
 
     public override void Execute(object? parameter)
@@ -37,38 +44,43 @@ public class CommandPositionRemoveStopLoss : CommandBase
     {
         if (GetObjectInformation(parameter, out ParameterObjects dto) && dto.symbol != null && dto.position != null)
         {
-            try
+            // Every selected position (the clicked one alone when the selection does not contain it)
+            List<CryptoPosition> positions = GetSelectedPositions(dto).Where(CanRemove).ToList();
+            // Taken now, on the UI thread, before the first await moves the work off it
+            List<PositionViewModel> rowsToRefresh = GetSelectedPositionRows(dto);
+
+            using CryptoDatabase databaseThread = new();
+            databaseThread.Connection.Open();
+            foreach (CryptoPosition position in positions)
             {
-                var position = dto.position;
-
-                using CryptoDatabase databaseThread = new();
-                databaseThread.Connection.Open();
-
-                // Controleer de orders, en herbereken het geheel
-                PositionTools.LoadPosition(databaseThread, position);
-                await TradeTools.CalculatePositionResultsViaOrders(databaseThread, position, forceCalculation: true);
-
-                position.StopLossDisabled = true;
-                databaseThread.Connection.Update<CryptoPosition>(position);
-
-                var symbolPeriod = position.Symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m);
-                if (symbolPeriod.CandleList.Count > 0)
+                try
                 {
-                    var lastCandle1m = symbolPeriod.CandleList.Values.Last();
-                    using PositionMonitor positionMonitor = new(position.Symbol, lastCandle1m);
-                    await positionMonitor.HandlePosition(position);
+                    // Controleer de orders, en herbereken het geheel
+                    PositionTools.LoadPosition(databaseThread, position);
+                    await TradeTools.CalculatePositionResultsViaOrders(databaseThread, position, forceCalculation: true);
+
+                    position.StopLossDisabled = true;
+                    databaseThread.Connection.Update<CryptoPosition>(position);
+
+                    var symbolPeriod = position.Symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m);
+                    if (symbolPeriod.CandleList.Count > 0)
+                    {
+                        var lastCandle1m = symbolPeriod.CandleList.Values.Last();
+                        using PositionMonitor positionMonitor = new(position.Symbol, lastCandle1m);
+                        await positionMonitor.HandlePosition(position);
+                    }
+
+                    GlobalData.AddTextToLogTab($"{position.Symbol.Name} position {position.Id} manually removed the stop loss (position stays open)");
                 }
-
-                GlobalData.AddTextToLogTab($"{position.Symbol.Name} position {position.Id} manually removed the stop loss (position stays open)");
-
-                if (dto.PositionViewModel != null)
-                    await Dispatcher.UIThread.InvokeAsync(dto.PositionViewModel.Refresh);
+                catch (Exception error)
+                {
+                    ScannerLog.Logger.Error(error, "");
+                    GlobalData.AddTextToLogTab($"error removing stop loss {position.Symbol.Name} {error.Message}");
+                }
             }
-            catch (Exception error)
-            {
-                ScannerLog.Logger.Error(error, "");
-                GlobalData.AddTextToLogTab($"error removing stop loss {dto.symbol.Name} {error.Message}");
-            }
+
+            foreach (PositionViewModel row in rowsToRefresh)
+                await Dispatcher.UIThread.InvokeAsync(row.Refresh);
         }
     }
 }

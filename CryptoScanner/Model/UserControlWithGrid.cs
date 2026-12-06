@@ -390,7 +390,9 @@ public abstract partial class UserControlWithGrid<T> : UserControl where T : cla
                 flyout.Items.Add(new MenuItem { Header = "Position remove stop loss", Command = new CommandPositionRemoveStopLoss(), CommandParameter = parameter });
                 flyout.Items.Add(new MenuItem { Header = "Position close (take profit or loss)", Command = new CommandPositionClose(), CommandParameter = parameter });
             }
-            else if (_dataGrid.SelectedItem is PositionViewModel closedPosition && ManualExit.CanCloseAtAltrady(closedPosition.Object))
+            //else if (_dataGrid.SelectedItem is PositionViewModel closedPosition && ManualExit.CanCloseAtAltrady(closedPosition.Object))
+            // Shown when any position of the (multi) selection can still be closed at Altrady
+            else if (_dataGrid.SelectedItems.OfType<PositionViewModel>().Any(p => ManualExit.CanCloseAtAltrady(p.Object)))
                 flyout.Items.Add(new MenuItem { Header = "Position close at Altrady", Command = new CommandPositionClose(), CommandParameter = parameter });
         }
 

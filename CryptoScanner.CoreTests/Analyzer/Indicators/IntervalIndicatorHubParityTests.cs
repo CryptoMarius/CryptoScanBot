@@ -423,4 +423,51 @@ public class IntervalIndicatorHubParityTests
 
         Console.WriteLine($"Hub built {built.Count} indicators: {string.Join(", ", built.OrderBy(k => k.ToString()))}");
     }
+
+    /// <summary>
+    /// The emulator builds the declared indicators only for plugins with an enabled strategy: a run
+    /// trades only the strategies of its queue entry, and its hubs are built anew every run. Bbma and
+    /// MacdCross are registered but not enabled here, so what only they declare must be absent, while
+    /// VBS (enabled) and the base set are still there.
+    /// </summary>
+    [TestMethod]
+    public void Test3b_Emulator_Builds_Declared_Indicators_Of_Enabled_Plugins_Only()
+    {
+        GlobalData.IsEmulatorMode = true;
+        var built = new IntervalIndicatorHub().BuiltIndicators.ToHashSet();
+
+        var plugins = PluginManager.LoadedPlugins.Values.Distinct().ToList();
+        bool Enabled(IStrategyPlugin plugin) => plugin.Strategies.Any(st =>
+            GlobalData.Settings.Signal.Long.Strategy.Contains(st.Name) ||
+            GlobalData.Settings.Signal.Short.Strategy.Contains(st.Name));
+
+        var wanted = plugins.Where(Enabled).SelectMany(p => p.RequiredIndicators).ToHashSet();
+        foreach (IndicatorKey key in wanted)
+            Assert.IsTrue(built.Contains(key), $"an enabled plugin declares {key} but the hub did not build it");
+
+        // A key only a disabled plugin asks for, and that the live scanner would build.
+        GlobalData.IsEmulatorMode = false;
+        var live = new IntervalIndicatorHub().BuiltIndicators.ToHashSet();
+        var onlyDisabled = plugins.Where(p => !Enabled(p)).SelectMany(p => p.RequiredIndicators)
+            .Where(key => !wanted.Contains(key))
+            .ToList();
+        // The base set is built anyway; a disabled plugin declaring one of those proves nothing.
+        var g = GlobalData.Settings.General;
+        IndicatorKey[] baseSet =
+        [
+            IndicatorKey.BollingerBands(g.SettingsBb.Length, g.SettingsBb.Deviation),
+            IndicatorKey.Sma(50), IndicatorKey.Sma(200),
+            IndicatorKey.Rsi(g.SettingsRsi.Length),
+            IndicatorKey.Macd(12, 26, 9),
+            IndicatorKey.Stoch(g.SettingsStoch.Length, g.SettingsStoch.SmoothingD, g.SettingsStoch.SmoothingK),
+            IndicatorKey.ParabolicSar(0.02, 0.2),
+        ];
+        onlyDisabled.RemoveAll(key => baseSet.Contains(key));
+        Assert.IsTrue(onlyDisabled.Count > 0, "the test needs a registered plugin that is not enabled");
+        foreach (IndicatorKey key in onlyDisabled)
+        {
+            Assert.IsTrue(live.Contains(key), $"the live scanner builds {key} for a registered plugin");
+            Assert.IsFalse(built.Contains(key), $"the emulator built {key} although no enabled strategy declares it");
+        }
+    }
 }

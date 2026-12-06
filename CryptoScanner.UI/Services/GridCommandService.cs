@@ -106,6 +106,20 @@ public class GridCommandService
         await _jsRuntime.InvokeVoidAsync("navigator.clipboard.writeText", symbol.Name);
     }
 
+    /// <summary>
+    /// The names of a (multi) selection, one per line.
+    /// </summary>
+    public async Task CopySymbolNameAsync(IReadOnlyList<CryptoSymbol> symbols)
+    {
+        await _jsRuntime.InvokeVoidAsync("navigator.clipboard.writeText", string.Join(Environment.NewLine, symbols.Select(s => s.Name)));
+    }
+
+    public void CalculateLiquidityZones(IReadOnlyList<CryptoSymbol> symbols)
+    {
+        foreach (CryptoSymbol symbol in symbols)
+            CalculateLiquidityZones(symbol);
+    }
+
     public void CalculateLiquidityZones(CryptoSymbol symbol)
     {
         foreach (string intervalName in GlobalData.Settings.Signal.ZonesDlz.IntervalList)
@@ -208,22 +222,34 @@ public class GridCommandService
         Core.Exchange.Altrady.AltradyTradeSetup.Send(signal);
     }
 
-    public void PositionRecalculate(CryptoPosition position)
+    /// <summary>
+    /// A (multi) selection of signals, handed to Altrady one after the other.
+    /// </summary>
+    public void SendAltradyTradeSetup(IReadOnlyList<CryptoSignal> signals)
+    {
+        Core.Exchange.Altrady.AltradyTradeSetup.Send(signals);
+    }
+
+    public void PositionRecalculate(IReadOnlyList<CryptoPosition> positions)
     {
         Task.Run(async () =>
         {
-            try
+            // One connection for the whole (multi) selection, one position after the other
+            using CryptoDatabase db = new();
+            db.Connection.Open();
+            foreach (CryptoPosition position in positions)
             {
-                using CryptoDatabase db = new();
-                db.Connection.Open();
-                PositionTools.LoadPosition(db, position);
-                await TradeTools.CalculatePositionResultsViaOrders(db, position, forceCalculation: true);
-                GlobalData.AddTextToLogTab($"{position.Symbol.Name} manually recalculated position {position.Id}");
-            }
-            catch (Exception ex)
-            {
-                ScannerLog.Logger.Error(ex, "");
-                GlobalData.AddTextToLogTab($"Error calculating position {position.Symbol.Name}: {ex.Message}");
+                try
+                {
+                    PositionTools.LoadPosition(db, position);
+                    await TradeTools.CalculatePositionResultsViaOrders(db, position, forceCalculation: true);
+                    GlobalData.AddTextToLogTab($"{position.Symbol.Name} manually recalculated position {position.Id}");
+                }
+                catch (Exception ex)
+                {
+                    ScannerLog.Logger.Error(ex, "");
+                    GlobalData.AddTextToLogTab($"Error calculating position {position.Symbol.Name}: {ex.Message}");
+                }
             }
         });
     }
@@ -284,103 +310,111 @@ public class GridCommandService
         return PositionTools.CountAllInDatabase(db);
     }
 
-    public void PositionAddDca(CryptoPosition position)
+    public void PositionAddDca(IReadOnlyList<CryptoPosition> positions)
     {
         Task.Run(async () =>
         {
-            try
+            // One connection for the whole (multi) selection, one position after the other
+            using CryptoDatabase db = new();
+            db.Connection.Open();
+            foreach (CryptoPosition position in positions)
             {
-                using CryptoDatabase db = new();
-                db.Connection.Open();
-                PositionTools.LoadPosition(db, position);
-                await TradeTools.CalculatePositionResultsViaOrders(db, position, forceCalculation: true);
-
-                if (position.Symbol.LastPrice.HasValue)
+                try
                 {
-                    decimal price = (decimal)position.Symbol.LastPrice;
-                    if (position.Side == CryptoTradeSide.Long)
-                    {
-                        if (position.Symbol.LastPrice < price)
-                            price = (decimal)position.Symbol.LastPrice - position.Symbol.PriceTickSize;
-                    }
-                    else
-                    {
-                        if (position.Symbol.LastPrice > price)
-                            price = (decimal)position.Symbol.LastPrice + position.Symbol.PriceTickSize;
-                    }
+                    PositionTools.LoadPosition(db, position);
+                    await TradeTools.CalculatePositionResultsViaOrders(db, position, forceCalculation: true);
 
-                    PositionTools.ExtendPosition(db, position, CryptoPartPurpose.Dca, position.Interval!, position.Strategy,
-                        price, GlobalData.Clock.UtcNow, true);
-                    GlobalData.AddTextToLogTab($"{position.Symbol.Name} manually added DCA to position {position.Id}");
+                    if (position.Symbol.LastPrice.HasValue)
+                    {
+                        decimal price = (decimal)position.Symbol.LastPrice;
+                        if (position.Side == CryptoTradeSide.Long)
+                        {
+                            if (position.Symbol.LastPrice < price)
+                                price = (decimal)position.Symbol.LastPrice - position.Symbol.PriceTickSize;
+                        }
+                        else
+                        {
+                            if (position.Symbol.LastPrice > price)
+                                price = (decimal)position.Symbol.LastPrice + position.Symbol.PriceTickSize;
+                        }
+
+                        PositionTools.ExtendPosition(db, position, CryptoPartPurpose.Dca, position.Interval!, position.Strategy,
+                            price, GlobalData.Clock.UtcNow, true);
+                        GlobalData.AddTextToLogTab($"{position.Symbol.Name} manually added DCA to position {position.Id}");
+
+                        var symbolPeriod = position.Symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m);
+                        if (symbolPeriod.CandleList.Count > 0)
+                        {
+                            var lastCandle1m = symbolPeriod.CandleList.Values.Last();
+                            using PositionMonitor positionMonitor = new(position.Symbol, lastCandle1m);
+                            await positionMonitor.HandlePosition(position);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ScannerLog.Logger.Error(ex, "");
+                    GlobalData.AddTextToLogTab($"Error adding DCA for {position.Symbol.Name}: {ex.Message}");
+                }
+            }
+        });
+    }
+
+    public void PositionCancelDca(IReadOnlyList<CryptoPosition> positions)
+    {
+        Task.Run(async () =>
+        {
+            // One connection for the whole (multi) selection, one position after the other
+            using CryptoDatabase db = new();
+            db.Connection.Open();
+            foreach (CryptoPosition position in positions)
+            {
+                try
+                {
+                    PositionTools.LoadPosition(db, position);
+                    await TradeTools.CalculatePositionResultsViaOrders(db, position, forceCalculation: true);
 
                     var symbolPeriod = position.Symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m);
                     if (symbolPeriod.CandleList.Count > 0)
                     {
                         var lastCandle1m = symbolPeriod.CandleList.Values.Last();
+                        CandleTime lastCandle1mCloseTime = lastCandle1m.OpenTime + 1;
+                        DateTime lastCandle1mCloseTimeDate = lastCandle1mCloseTime.ToDateTime();
+
                         using PositionMonitor positionMonitor = new(position.Symbol, lastCandle1m);
                         await positionMonitor.HandlePosition(position);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                ScannerLog.Logger.Error(ex, "");
-                GlobalData.AddTextToLogTab($"Error adding DCA for {position.Symbol.Name}: {ex.Message}");
-            }
-        });
-    }
 
-    public void PositionCancelDca(CryptoPosition position)
-    {
-        Task.Run(async () =>
-        {
-            try
-            {
-                using CryptoDatabase db = new();
-                db.Connection.Open();
-                PositionTools.LoadPosition(db, position);
-                await TradeTools.CalculatePositionResultsViaOrders(db, position, forceCalculation: true);
-
-                var symbolPeriod = position.Symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m);
-                if (symbolPeriod.CandleList.Count > 0)
-                {
-                    var lastCandle1m = symbolPeriod.CandleList.Values.Last();
-                    CandleTime lastCandle1mCloseTime = lastCandle1m.OpenTime + 1;
-                    DateTime lastCandle1mCloseTimeDate = lastCandle1mCloseTime.ToDateTime();
-
-                    using PositionMonitor positionMonitor = new(position.Symbol, lastCandle1m);
-                    await positionMonitor.HandlePosition(position);
-
-                    var entryOrderSide = position.GetEntryOrderSide();
-                    foreach (CryptoPositionPart part in position.PartList.Values.ToList())
-                    {
-                        if (!part.CloseTime.HasValue && part.Purpose == CryptoPartPurpose.Dca)
+                        var entryOrderSide = position.GetEntryOrderSide();
+                        foreach (CryptoPositionPart part in position.PartList.Values.ToList())
                         {
-                            foreach (CryptoPositionStep step in part.StepList.Values.ToList())
+                            if (!part.CloseTime.HasValue && part.Purpose == CryptoPartPurpose.Dca)
                             {
-                                if (!step.CloseTime.HasValue && step.Side == entryOrderSide)
+                                foreach (CryptoPositionStep step in part.StepList.Values.ToList())
                                 {
-                                    string cancelReason = $"cancel due to manual DCA cancellation of position {position.Id}";
-                                    var (success, _) = await TradeTools.CancelOrder(db, position, part, step,
-                                        lastCandle1mCloseTimeDate, CryptoOrderStatus.ManuallyByUser, cancelReason);
-                                    if (success)
+                                    if (!step.CloseTime.HasValue && step.Side == entryOrderSide)
                                     {
-                                        part.CloseTime = DateTime.UtcNow;
-                                        db.Connection.Update<CryptoPositionPart>(part);
-                                        position.ActiveDca = false;
-                                        db.Connection.Update<CryptoPosition>(position);
-                                        GlobalData.AddTextToLogTab($"{position.Symbol.Name} position {position.Id} manually cancelled open DCA {part.PartNumber}");
+                                        string cancelReason = $"cancel due to manual DCA cancellation of position {position.Id}";
+                                        var (success, _) = await TradeTools.CancelOrder(db, position, part, step,
+                                            lastCandle1mCloseTimeDate, CryptoOrderStatus.ManuallyByUser, cancelReason);
+                                        if (success)
+                                        {
+                                            part.CloseTime = DateTime.UtcNow;
+                                            db.Connection.Update<CryptoPositionPart>(part);
+                                            position.ActiveDca = false;
+                                            db.Connection.Update<CryptoPosition>(position);
+                                            GlobalData.AddTextToLogTab($"{position.Symbol.Name} position {position.Id} manually cancelled open DCA {part.PartNumber}");
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-            catch (Exception ex)
-            {
-                ScannerLog.Logger.Error(ex, "");
-                GlobalData.AddTextToLogTab($"Error cancelling DCA for {position.Symbol.Name}: {ex.Message}");
+                catch (Exception ex)
+                {
+                    ScannerLog.Logger.Error(ex, "");
+                    GlobalData.AddTextToLogTab($"Error cancelling DCA for {position.Symbol.Name}: {ex.Message}");
+                }
             }
         });
     }
@@ -391,34 +425,38 @@ public class GridCommandService
     /// (stop + take profit combined on one order) is replaced by a take-profit-only order right
     /// away, instead of waiting for the next 1m candle.
     /// </summary>
-    public void PositionRemoveStopLoss(CryptoPosition position)
+    public void PositionRemoveStopLoss(IReadOnlyList<CryptoPosition> positions)
     {
         Task.Run(async () =>
         {
-            try
+            // One connection for the whole (multi) selection, one position after the other
+            using CryptoDatabase db = new();
+            db.Connection.Open();
+            foreach (CryptoPosition position in positions)
             {
-                using CryptoDatabase db = new();
-                db.Connection.Open();
-                PositionTools.LoadPosition(db, position);
-                await TradeTools.CalculatePositionResultsViaOrders(db, position, forceCalculation: true);
-
-                position.StopLossDisabled = true;
-                db.Connection.Update<CryptoPosition>(position);
-
-                var symbolPeriod = position.Symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m);
-                if (symbolPeriod.CandleList.Count > 0)
+                try
                 {
-                    var lastCandle1m = symbolPeriod.CandleList.Values.Last();
-                    using PositionMonitor positionMonitor = new(position.Symbol, lastCandle1m);
-                    await positionMonitor.HandlePosition(position);
-                }
+                    PositionTools.LoadPosition(db, position);
+                    await TradeTools.CalculatePositionResultsViaOrders(db, position, forceCalculation: true);
 
-                GlobalData.AddTextToLogTab($"{position.Symbol.Name} position {position.Id} manually removed the stop loss (position stays open)");
-            }
-            catch (Exception ex)
-            {
-                ScannerLog.Logger.Error(ex, "");
-                GlobalData.AddTextToLogTab($"Error removing stop loss for {position.Symbol.Name}: {ex.Message}");
+                    position.StopLossDisabled = true;
+                    db.Connection.Update<CryptoPosition>(position);
+
+                    var symbolPeriod = position.Symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m);
+                    if (symbolPeriod.CandleList.Count > 0)
+                    {
+                        var lastCandle1m = symbolPeriod.CandleList.Values.Last();
+                        using PositionMonitor positionMonitor = new(position.Symbol, lastCandle1m);
+                        await positionMonitor.HandlePosition(position);
+                    }
+
+                    GlobalData.AddTextToLogTab($"{position.Symbol.Name} position {position.Id} manually removed the stop loss (position stays open)");
+                }
+                catch (Exception ex)
+                {
+                    ScannerLog.Logger.Error(ex, "");
+                    GlobalData.AddTextToLogTab($"Error removing stop loss for {position.Symbol.Name}: {ex.Message}");
+                }
             }
         });
     }
@@ -427,20 +465,24 @@ public class GridCommandService
     /// "Position close": take the profit or the loss right now. The work is in ManualExit, shared with
     /// the Avalonia CommandPositionClose; the confirmation is asked by the page before it gets here.
     /// </summary>
-    public void PositionClose(CryptoPosition position)
+    public void PositionClose(IReadOnlyList<CryptoPosition> positions)
     {
         Task.Run(async () =>
         {
-            try
+            // One connection for the whole (multi) selection, one position after the other
+            using CryptoDatabase db = new();
+            db.Connection.Open();
+            foreach (CryptoPosition position in positions)
             {
-                using CryptoDatabase db = new();
-                db.Connection.Open();
-                await ManualExit.RequestExitAsync(db, position);
-            }
-            catch (Exception ex)
-            {
-                ScannerLog.Logger.Error(ex, "");
-                GlobalData.AddTextToLogTab($"Error closing position {position.Id} {position.Symbol.Name}: {ex.Message}");
+                try
+                {
+                    await ManualExit.RequestExitAsync(db, position);
+                }
+                catch (Exception ex)
+                {
+                    ScannerLog.Logger.Error(ex, "");
+                    GlobalData.AddTextToLogTab($"Error closing position {position.Id} {position.Symbol.Name}: {ex.Message}");
+                }
             }
         });
     }

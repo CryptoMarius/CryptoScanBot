@@ -1060,27 +1060,42 @@
         CloseContextMenu();
     }
 
+    /// <summary>
+    /// The symbol rows a context menu action works on: the whole selection in grid order, or the
+    /// clicked row alone when the selection does not contain it.
+    /// </summary>
+    private List<SymbolViewModel> ContextMenuSymbolRows()
+    {
+        if (_contextMenuSymbol == null)
+            return [];
+        if (_selectedSymbols.Contains(_contextMenuSymbol))
+            return _symbols.Where(_selectedSymbols.Contains).ToList();
+        return [_contextMenuSymbol];
+    }
+
     private async Task OnMenuCopySymbolName()
     {
-        if (_contextMenuSymbol != null)
-            await GridCommandService.CopySymbolNameAsync(_contextMenuSymbol.Object);
+        var symbols = ContextMenuSymbolRows().Select(vm => vm.Object).ToList();
+        if (symbols.Count > 0)
+            await GridCommandService.CopySymbolNameAsync(symbols);
         CloseContextMenu();
     }
 
     private void OnMenuCalculateZones()
     {
-        if (_contextMenuSymbol != null)
-            GridCommandService.CalculateLiquidityZones(_contextMenuSymbol.Object);
+        GridCommandService.CalculateLiquidityZones(ContextMenuSymbolRows().Select(vm => vm.Object).ToList());
         CloseContextMenu();
     }
 
     private async Task OnMenuCopyDataCells()
     {
-        if (_contextMenuSymbol != null)
+        // One line per selected row, the cells tab separated (like the Avalonia grid)
+        var rows = ContextMenuSymbolRows();
+        if (rows.Count > 0)
         {
-            var cells = string.Join("\t", _symbolColumns!.VisibleColumns
-                .Select(c => GetSymbolCellValue(c, _contextMenuSymbol)));
-            await GridCommandService.CopyDataCellsAsync(cells);
+            var lines = rows.Select(vm => string.Join("\t", _symbolColumns!.VisibleColumns
+                .Select(c => GetSymbolCellValue(c, vm))));
+            await GridCommandService.CopyDataCellsAsync(string.Join(Environment.NewLine, lines));
         }
         CloseContextMenu();
     }

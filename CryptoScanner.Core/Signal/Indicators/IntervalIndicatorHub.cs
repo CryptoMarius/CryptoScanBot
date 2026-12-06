@@ -1,4 +1,4 @@
-using CryptoScanner.Core.Contracts;
+﻿using CryptoScanner.Core.Contracts;
 using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Model;
 
@@ -164,8 +164,16 @@ public sealed class IntervalIndicatorHub
         // Registration is the build-time decision "does this strategy exist at all"; enabling is a
         // runtime setting the user flips. Tying cheap indicators to that setting is what made a
         // strategy silently stop signalling when it was not ticked in a test or a fresh profile.
+        //
+        // The emulator is the exception: a run trades exactly the strategies of its queue entry, and
+        // the hubs are built anew at the start of every run (ReplayRunner resets them), so a strategy
+        // that is not in the run can never miss its indicators there. Building them anyway cost run
+        // 2550 (stobb.band) 8 of its 15 hubs for nothing - roughly half of the indicator time.
         foreach (var plugin in plugins)
         {
+            if (GlobalData.IsEmulatorMode && !AnyStrategyEnabled(plugin))
+                continue;
+
             foreach (IndicatorKey key in plugin.RequiredIndicators)
                 _registry.GetOrAdd(key);
         }
@@ -191,10 +199,7 @@ public sealed class IntervalIndicatorHub
         // enabled strategy — running them for a disabled plugin is pure waste.
         foreach (var plugin in plugins)
         {
-            bool anyEnabled = plugin.Strategies.Any(s =>
-                GlobalData.Settings.Signal.Long.Strategy.Contains(s.Name) ||
-                GlobalData.Settings.Signal.Short.Strategy.Contains(s.Name));
-            if (!anyEnabled)
+            if (!AnyStrategyEnabled(plugin))
                 continue;
 
             var ext = plugin.CreateIndicatorExtension();
@@ -204,6 +209,14 @@ public sealed class IntervalIndicatorHub
                 _pluginExtensions.Add(ext);
             }
         }
+    }
+
+    /// <summary>Whether one of the strategies of this plugin is ticked on the long or the short side.</summary>
+    private static bool AnyStrategyEnabled(IStrategyPlugin plugin)
+    {
+        return plugin.Strategies.Any(s =>
+            GlobalData.Settings.Signal.Long.Strategy.Contains(s.Name) ||
+            GlobalData.Settings.Signal.Short.Strategy.Contains(s.Name));
     }
 
     /// <summary>The indicators actually built for this symbol+interval (diagnostics and tests).</summary>

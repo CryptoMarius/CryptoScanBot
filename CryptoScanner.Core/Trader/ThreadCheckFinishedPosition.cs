@@ -4,6 +4,7 @@ using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Exchange;
 using CryptoScanner.Core.Exchange.Altrady;
 using CryptoScanner.Core.Model;
+using CryptoScanner.Core.Signal;
 
 using System.Diagnostics;
 
@@ -254,6 +255,9 @@ public class ThreadCheckFinishedPosition
     internal static bool ClosedOnTakeProfit(CryptoPosition position, DateTime now)
     {
         if (PositionMonitor.IsPastMaxDuration(position, now) || position.ExitRequested)
+            return false;
+        // A moving take profit only exists here: Altrady holds the safety net of the open, further away
+        if (position.TakeProfitMoves || RegisterAlgorithms.GetAlgorithm(position.Side, position.Strategy)?.HasMovingTakeProfit == true)
             return false;
 
         CryptoOrderSide exitSide = position.GetTakeProfitOrderSide();

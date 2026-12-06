@@ -434,7 +434,10 @@ internal sealed class ContentResult
     public List<ContentFinding> Findings { get; set; } = [];
 
     /// <summary>Something that is wrong in the database</summary>
-    public bool Attention => Missing + FlatButTraded + Different > 0 || HourDifferent > 0 || FlatRemoved > 0;
+    //public bool Attention => Missing + FlatButTraded + Different > 0 || HourDifferent > 0 || FlatRemoved > 0;
+    // Since 06-12-2026 only what stays wrong: wrong candles are replaced by the exchange's, removed flat runs
+    // and the hours (compared before they are derived again from the corrected 1m) are repaired in the same run.
+    public bool Attention => Missing + FlatButTraded + Different > Corrected;
 }
 
 

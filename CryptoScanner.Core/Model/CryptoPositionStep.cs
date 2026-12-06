@@ -48,6 +48,26 @@ public class CryptoPositionStep
     public string? CommissionAsset { get; set; }
 
     public bool IsCalculated { get; set; }
+
+
+    /// <summary>
+    /// Every column as it was last written by <see cref="Trader.TradeTools"/> when it persists the
+    /// whole position. A field, so Dapper does not map it. Lets that persist skip the steps that did
+    /// not change since (mostly the long closed and cancelled orders of a position).
+    /// </summary>
+    private object? persistedColumns;
+
+    private object CurrentColumns()
+        => (Id, PositionId, PositionPartId, CreateTime, CloseTime, Side, Status, OrderType, CancelInProgress,
+            OrderId, Order2Id, Price, Quantity, StopPrice, StopLimitPrice, AveragePrice, QuantityFilled,
+            QuoteQuantityFilled, RemainingDust, Trailing, (Commission, CommissionBase, CommissionQuote,
+            CommissionAsset, IsCalculated));
+
+    /// <summary>True when a column differs from what was last remembered by <see cref="MarkPersisted"/>.</summary>
+    public bool ChangedSincePersisted() => persistedColumns == null || !persistedColumns.Equals(CurrentColumns());
+
+    /// <summary>Remembers the columns as they are now written to the database.</summary>
+    public void MarkPersisted() => persistedColumns = CurrentColumns();
 }
 
 

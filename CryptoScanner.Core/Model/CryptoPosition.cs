@@ -112,6 +112,11 @@ public partial class CryptoPosition : CryptoData2
     // Persisted so the level survives an app restart.
     public decimal? TpPercentage { get; set; }
 
+    // The take profit Altrady gets at the open when the strategy moves its take profit (see
+    // CryptoSignal.TpSafetyNetPercentage). Only needed for the open, so not persisted.
+    [Computed]
+    public decimal? TpSafetyNetPercentage { get; set; }
+
     // Optional per-signal DCA ladder, parallel to SlPercentage: "percentage:factor;..." (see
     // Trader.DcaLadder), populated from CryptoSignal at position creation time. When set the trader
     // and the Altrady webhook place these levels instead of Settings.Trading.DcaList - a strategy that
@@ -189,6 +194,12 @@ public partial class CryptoPosition : CryptoData2
 
     [Computed]
     public bool ForceCheckPosition { get; set; } = false;
+
+    // The strategy moves the take profit along with the market (SignalCreateBase.HasMovingTakeProfit),
+    // set by PositionMonitor.CheckStrategyTakeProfit. A take profit moved to the other side of the
+    // price fills at the open of the next candle as a taker (PaperTrading), as it would on the exchange.
+    [Computed]
+    public bool TakeProfitMoves { get; set; } = false;
 
     // The strategy that opened this position asked for it to be closed (SignalCreateBase.IsExitSignal).
     // From then on the take profit is aimed one tick through the last price instead of at the target,

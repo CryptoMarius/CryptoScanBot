@@ -402,26 +402,46 @@
         CloseContextMenu();
     }
 
+    /// <summary>
+    /// The rows a context menu action works on: the whole selection in grid order, or the clicked
+    /// row alone when the selection does not contain it.
+    /// </summary>
+    private List<LiveDataViewModel> ContextMenuRows()
+    {
+        if (_contextMenuItem == null)
+            return [];
+        if (SelectedItems.Contains(_contextMenuItem))
+            return _liveData.Where(SelectedItems.Contains).ToList();
+        return [_contextMenuItem];
+    }
+
+    private List<CryptoSymbol> ContextMenuSymbols()
+    {
+        return ContextMenuRows().Select(vm => vm.Object.Symbol).Where(s => s != null).Distinct().ToList();
+    }
+
     private async Task OnMenuCopySymbolName()
     {
-        if (_contextMenuItem != null)
-            await GridCommandService.CopySymbolNameAsync(_contextMenuItem.Object.Symbol);
+        var symbols = ContextMenuSymbols();
+        if (symbols.Count > 0)
+            await GridCommandService.CopySymbolNameAsync(symbols);
         CloseContextMenu();
     }
 
     private void OnMenuCalculateZones()
     {
-        if (_contextMenuItem != null)
-            GridCommandService.CalculateLiquidityZones(_contextMenuItem.Object.Symbol);
+        GridCommandService.CalculateLiquidityZones(ContextMenuSymbols());
         CloseContextMenu();
     }
 
     private async Task OnMenuCopyDataCells()
     {
-        if (_contextMenuItem != null)
+        // One line per selected row, the cells tab separated (like the Avalonia grid)
+        var rows = ContextMenuRows();
+        if (rows.Count > 0)
         {
-            var cells = string.Join("\t", _columnState!.VisibleColumns.Select(c => _contextMenuItem.GetCellValue(c.Column)));
-            await GridCommandService.CopyDataCellsAsync(cells);
+            var lines = rows.Select(vm => string.Join("\t", _columnState!.VisibleColumns.Select(c => vm.GetCellValue(c.Column))));
+            await GridCommandService.CopyDataCellsAsync(string.Join(Environment.NewLine, lines));
         }
         CloseContextMenu();
     }

@@ -2937,3 +2937,20 @@ code {
 .analyzer-common .settings-group { max-width: none; min-width: 0; flex: none; }
 /* A checkbox that sits in a Width="80" column instead of at the start of the row. */
 .rows .row > input[type="checkbox"].in80 { flex: none; }
+
+/* The group boxes of a strategy tab, laid out in columns by column-flow.js (the twin of the
+   Avalonia ColumnFlowPanel). A line of its own inside .settings-wrap; the script sets the height. */
+.column-flow {
+    position: relative;
+    flex-basis: 100%;
+    width: 100%;
+}
+
+/* A fixed column of group boxes inside .settings-wrap (Trader common): the boxes stay under each
+   other in their own order, with the same spacing as the row gap of .settings-wrap. */
+.settings-column {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    align-items: flex-start;
+}

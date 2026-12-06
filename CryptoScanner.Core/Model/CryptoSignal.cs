@@ -62,6 +62,12 @@ public partial class CryptoSignal : CryptoData2
     // single TP at this distance instead of the global TP grid. Populated from OverrideProfitPercentage.
     public decimal? TpPercentage { get; set; }
 
+    // Only for a strategy that moves its take profit (SignalBase.HasMovingTakeProfit): the take profit
+    // Altrady gets at the open as a safety net, while the scanner closes the position there itself
+    // (it cannot move a take profit at Altrady). Populated from OverrideSafetyNetProfitPercentage.
+    [Computed]
+    public decimal? TpSafetyNetPercentage { get; set; }
+
     // Optional per-signal DCA ladder, "percentage:factor;..." (see Trader.DcaLadder), parallel to
     // SlPercentage. Populated from OverrideDcaList and copied to the position at creation time.
     public string? DcaLevels { get; set; }

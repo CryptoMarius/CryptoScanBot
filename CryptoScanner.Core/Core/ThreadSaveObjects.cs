@@ -39,6 +39,25 @@ public class ThreadSaveObjects
 
 
     /// <summary>
+    /// Emulator only: the writes of the trader go through this queue instead of straight to the
+    /// database (see <see cref="TradeWrites"/>). Set by the emulator; the live scanner leaves it off,
+    /// its background worker would otherwise write them at an unknown moment.
+    /// </summary>
+    public bool DeferTradeWrites { get; set; }
+
+    // The objects waiting for the next Flush, by reference: an object that changes several times in a
+    // minute is written once, with the state it has at the flush.
+    private readonly ConcurrentDictionary<object, byte> deferred = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Queue this object for the next <see cref="Flush"/>, once per flush however often it is offered.</summary>
+    public void Defer(object o)
+    {
+        if (deferred.TryAdd(o, 0))
+            Queue.Add(o);
+    }
+
+
+    /// <summary>
     /// Persist one queued object inside an existing transaction. Shared by the background
     /// <see cref="Execute"/> worker and the synchronous <see cref="Flush"/> path so the
     /// insert/update/delete rules (negative Id = delete, 0 = insert, positive = update) live
@@ -112,6 +131,41 @@ public class ThreadSaveObjects
             else
                 databaseThread.Connection.Update(position, transaction);
         }
+        // The trader's rows, only queued here through TradeWrites (emulator). A part or step is
+        // always inserted directly (its Id links it), an order or trade is inserted here, and an
+        // asset decides at this moment whether it is still held (see PaperAssets.WriteDeferredAsset).
+        else if (o is CryptoPositionPart part)
+        {
+            if (part.Id == 0)
+                databaseThread.Connection.Insert(part, transaction);
+            else
+                databaseThread.Connection.Update(part, transaction);
+        }
+        else if (o is CryptoPositionStep step)
+        {
+            if (step.Id == 0)
+                databaseThread.Connection.Insert(step, transaction);
+            else
+                databaseThread.Connection.Update(step, transaction);
+        }
+        else if (o is CryptoOrder order)
+        {
+            if (order.Id == 0)
+                databaseThread.Connection.Insert(order, transaction);
+            else
+                databaseThread.Connection.Update(order, transaction);
+        }
+        else if (o is CryptoTrade trade)
+        {
+            if (trade.Id == 0)
+                databaseThread.Connection.Insert(trade, transaction);
+            else
+                databaseThread.Connection.Update(trade, transaction);
+        }
+        else if (o is CryptoAsset asset)
+        {
+            Trader.PaperAssets.WriteDeferredAsset(databaseThread, transaction, asset);
+        }
         else if (o is CryptoZone zone)
         {
             if (zone.Id < 0)
@@ -152,6 +206,8 @@ public class ThreadSaveObjects
         List<object> list = [];
         while (Queue.TryTake(out object? x))
             list.Add(x);
+        // Taken out of the queue, so a change from now on has to queue the object again.
+        deferred.Clear();
         if (list.Count == 0)
             return;
 
