@@ -49,7 +49,7 @@
 
         @* The group boxes go in columns instead of rows, like the ColumnFlowPanel of the Avalonia
            tab (column-flow.js). Only group boxes belong in here: every child is positioned. *@
-        <div class="column-flow" @ref="_columnFlow">
+        <div class="column-flow">
 
         @* One row per direction, laid out like the Avalonia ColorAndSoundView:
            caption | colour | "Sound file:" | file | browse | play.
@@ -92,8 +92,32 @@
            these fields are the same settings object, discovered by reflection. One box per
            groupbox of that Avalonia tab — most strategies have a single "Settings" box, DLZ and
            FVG spread theirs over several. *@
-        @foreach (var group in state.FieldGroups)
+        @foreach (var group in FlowOrder(state.FieldGroups))
         {
+            @* The Entry conditions box comes after the intervals and before the strategy's own boxes
+               (null marks its place, see FlowOrder), the same order as the Avalonia tabs. The column
+               flow fills the columns like a newspaper page, so the small boxes come first and the
+               strategy takes a column of its own. *@
+            if (group == null)
+            {
+            @* Every strategy tab of the Avalonia window ends with this box (StrategyEntryConditionsView):
+               a switch, a "Reset to global" button and the same editor the Trader tab uses. Off means
+               the strategy follows the global trader conditions. *@
+            <div class="settings-group" style="max-width: none;">
+                <div class="settings-group-header">Entry conditions</div>
+                <div class="settings-group-body">
+                    <div class="field">
+                        <input type="checkbox" class="input-checkbox" @bind="state.UseCustomEntryConditions" />
+                        <label>Use custom entry conditions for this strategy</label>
+                        <button class="btn btn-secondary" disabled="@(!state.UseCustomEntryConditions)"
+                                @onclick="() => ResetToGlobal(state)">Reset to global</button>
+                    </div>
+                    <EntryConditionsEditor Data="state.EntryConditions" Disabled="!state.UseCustomEntryConditions" />
+                </div>
+            </div>
+                continue;
+            }
+
             @* A group whose settings are all hidden leaves an empty frame behind. *@
             if (!group.Fields.Exists(state.IsFieldVisible))
             {
@@ -225,22 +249,6 @@
             </div>
         }
 
-        @* Every strategy tab of the Avalonia window ends with this box (StrategyEntryConditionsView):
-           a switch, a "Reset to global" button and the same editor the Trader tab uses. Off means
-           the strategy follows the global trader conditions. *@
-        <div class="settings-group" style="max-width: none;">
-            <div class="settings-group-header">Entry conditions</div>
-            <div class="settings-group-body">
-                <div class="field">
-                    <input type="checkbox" class="input-checkbox" @bind="state.UseCustomEntryConditions" />
-                    <label>Use custom entry conditions for this strategy</label>
-                    <button class="btn btn-secondary" disabled="@(!state.UseCustomEntryConditions)"
-                            @onclick="() => ResetToGlobal(state)">Reset to global</button>
-                </div>
-                <EntryConditionsEditor Data="state.EntryConditions" Disabled="!state.UseCustomEntryConditions" />
-            </div>
-        </div>
-
         </div>
 
         @* Outside the column flow: an open dialog would otherwise be positioned as a group box. *@
@@ -279,29 +287,25 @@
     private bool _browseLong;
     private bool _browseShort;
 
-    /// <summary>The container whose group boxes column-flow.js lays out in columns.</summary>
-    private ElementReference _columnFlow;
-
-    [Inject] private IJSRuntime JS { get; set; } = default!;
+    // The interval boxes, then null for the place of the Entry conditions box, then the strategy's own boxes.
+    private static IEnumerable<PluginFieldGroup?> FlowOrder(List<PluginFieldGroup> groups)
+    {
+        foreach (var group in groups)
+        {
+            if (IsIntervalGroup(group))
+                yield return group;
+        }
+        yield return null;
+        foreach (var group in groups)
+        {
+            if (!IsIntervalGroup(group))
+                yield return group;
+        }
+    }
 
     /// <summary>The interval box is a block of its own in the column flow, apart from the strategy's boxes.</summary>
     private static bool IsIntervalGroup(PluginFieldGroup group) =>
         group.Fields.Exists(f => f.Kind == PluginFieldKind.IntervalList);
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        // Idempotent: the script hooks the container once and lays it out again after every render.
-        if (_activePlugin >= 0 && _activePlugin < _plugins.Count)
-        {
-            try
-            {
-                await JS.InvokeVoidAsync("columnFlow.attach", _columnFlow);
-            }
-            catch (JSDisconnectedException)
-            {
-            }
-        }
-    }
 
     protected override void OnInitialized()
     {

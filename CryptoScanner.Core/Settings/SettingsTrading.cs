@@ -199,6 +199,11 @@ public class SettingsTrading
     // when the pullback does not come within EntryRemoveTime candles the entry is cancelled. The
     // Altrady webhook sends the resulting price as signal_price.
     public decimal EntryLimitOffsetPercentage { get; set; } = 0m;
+    // A position whose entry never filled ends as a timeout. It stays this many hours after it closed, so
+    // it can still be traced, and is then deleted (PositionTools.RemoveExpiredTimeoutPositions). Only
+    // timeouts with nothing bought; a cancelled position and every position that traded stay. 0 = keep them.
+    // Not in the emulator: a run counts its timeouts.
+    public int RemoveTimeoutPositionsAfterHours { get; set; } = 24;
     // Het afwijkend percentage bij het kopen
     //public decimal GlobalBuyVarying { get; set; } = -0.01m; // verlagen
 
@@ -270,7 +275,15 @@ public class SettingsTrading
     //***************************
     // Stop loss
     public decimal StopLossPercentage { get; set; } = 0m;
-    public decimal StopLossLimitPercentage { get; set; } = 0m;
+    //public decimal StopLossLimitPercentage { get; set; } = 0m;
+    // StopLossLimitPercentage ("Stop loss worst fill %", the limit price of a stop-limit order) was
+    // removed on 09-12-2026: paper trading, the emulator and Altrady never read it. The limit of a
+    // stop now always lies 1% beyond the stop (StopLossCalculator).
+    // The unit of StopLossPercentage. BandWidths places the stop that many Bollinger band widths of
+    // the signal candle beyond the break-even price after the last DCA (fees included), worked out
+    // when the signal is made and handed to the trader as a distance from the entry, the way a
+    // strategy hands over a stop-loss of its own (see BandLevels.StopLossPercentage).
+    public CryptoLevelUnit StopLossUnit { get; set; } = CryptoLevelUnit.Percentage;
 
     // SL protection (break-even): once an open position reaches MoveSlToBreakEvenPercentage in profit,
     // the stop-loss is pulled up to the break-even price and kept there (sticky, never loosened again).
@@ -310,9 +323,29 @@ public class SettingsTrading
     // Multi-level dca (e.g. 33% at +1%, 33% at +2%, rest at +3%)
     public List<CryptoDcaEntry> DcaList { get; set; } = [];
 
+    // The unit of the Percentage column of DcaList. BandWidths reads it as Bollinger band widths of
+    // the signal candle (1 = one band width under the break-even price for a long), converted per
+    // position in TradeTools.EffectiveDcaList. Every level stays measured from the break-even price
+    // after the entry, as the percentages are.
+    public CryptoLevelUnit DcaUnit { get; set; } = CryptoLevelUnit.Percentage;
+
     // Multi-level take profit (e.g. 33% at +1%, 33% at +2%, rest at +3%). Defaults to a single
     // level (0.75%, 100% of the position).
     public List<CryptoTpEntry> TpList { get; set; } = [new CryptoTpEntry { Percentage = 0.75m, Factor = 100m }];
+
+    // Percentage = the TpList above. BandLevel = one take profit for the whole position on a level in
+    // the Bollinger band, see BandLevels and SignalCreateBase.CopyLevelsTo.
+    public CryptoTakeProfitUnit TakeProfitUnit { get; set; } = CryptoTakeProfitUnit.Percentage;
+    // BandLevel: the level in the band, measured from the band on the side of the trade: 50 is the
+    // SMA20, 100 the opposite band.
+    public decimal TakeProfitBandPercentage { get; set; } = 50m;
+    // BandLevel: the take profit is never closer than this to the break-even price.
+    public decimal TakeProfitMinimumPercentage { get; set; } = 0.5m;
+    // BandLevel: on every close of a candle of the position's interval the take profit moves to the
+    // same level in the band of that candle (never closer than the minimum to the break-even price).
+    // Altrady cannot move a take profit, so it gets the opposite band of the signal candle as a
+    // safety net and the scanner closes the position there when its own level is reached.
+    public bool TakeProfitMoving { get; set; } = false;
 
 
 

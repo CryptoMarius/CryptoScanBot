@@ -109,6 +109,8 @@ public static class ColorHelper
             case CryptoPositionStatus.TakeOver:
             case CryptoPositionStatus.Timeout:
                 return Red;
+            // Expired (closed at market because its maximum duration ran out) stays neutral, so it
+            // stands apart from Ready
             default:
                 return Neutral;
         }

@@ -19,9 +19,9 @@
             </StackPanel>
             <controls:ColumnFlowPanel>
                 <configviews:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
-                <vm:StrategyFvgSettingsView DataContext="{Binding StrategyFvgSettingsViewModel}" />
                 <configviews:IntervalView DataContext="{Binding IntervalViewModel}" />
                 <configviews:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
+                <vm:StrategyFvgSettingsView DataContext="{Binding StrategyFvgSettingsViewModel}" />
             </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>

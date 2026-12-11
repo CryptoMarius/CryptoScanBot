@@ -654,7 +654,9 @@ public static class ChartDataService
                 // very close to the entry line, and two labels on top of each other read as noise.
                 // Since 06-11-2026 it does carry "breakeven", the caption the Avalonia chart puts on
                 // the same line (Positions.Draw); both charts show the same things.
-                if (position.CloseTime == null && position.BreakEvenPrice > 0)
+                // Since 10-12-2026 also for a closed position (up to its close), on request: where
+                // the break-even stood is part of what you open a closed position for.
+                if (position.BreakEvenPrice > 0)
                     segments.Add(Horizontal(firstEntry, xEnd, position.BreakEvenPrice, breakEvenStyle, "breakeven"));
 
                 // A trailing last take profit that has not been reached: its target, the trigger

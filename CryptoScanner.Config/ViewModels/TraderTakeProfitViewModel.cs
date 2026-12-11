@@ -51,10 +51,41 @@ public partial class TraderTakeProfitViewModel : ObservableObject
     [ObservableProperty]
     private ObservableCollection<TpItemViewModel> _tpItems = [];
 
+    // Percentage: the TP levels below; BandLevel: one take profit on a level in the Bollinger band
+    // (SettingsTrading.TakeProfitUnit, TakeProfitBandPercentage, TakeProfitMinimumPercentage, TakeProfitMoving)
+    [ObservableProperty]
+    private CryptoTakeProfitUnit _takeProfitUnit = CryptoTakeProfitUnit.Percentage;
+
+    [ObservableProperty]
+    private decimal _takeProfitBandPercentage = 50m;
+
+    [ObservableProperty]
+    private decimal _takeProfitMinimumPercentage = 0.5m;
+
+    [ObservableProperty]
+    private bool _takeProfitMoving = false;
+
+    public Dictionary<string, CryptoTakeProfitUnit> TakeProfitUnitList { get; } = new()
+    {
+        { "Percentage levels", CryptoTakeProfitUnit.Percentage },
+        { "Level in the band", CryptoTakeProfitUnit.BandLevel },
+    };
+
+    public bool IsTakeProfitInBand => TakeProfitUnit == CryptoTakeProfitUnit.BandLevel;
+
+    partial void OnTakeProfitUnitChanged(CryptoTakeProfitUnit value)
+    {
+        OnPropertyChanged(nameof(IsTakeProfitInBand));
+    }
+
     public void LoadConfig(SettingsTrading settings)
     {
         AddDustToTp = settings.AddDustToTp;
         TakeProfitTrailPercentage = settings.TakeProfitTrailPercentage;
+        TakeProfitUnit = settings.TakeProfitUnit;
+        TakeProfitBandPercentage = settings.TakeProfitBandPercentage;
+        TakeProfitMinimumPercentage = settings.TakeProfitMinimumPercentage;
+        TakeProfitMoving = settings.TakeProfitMoving;
 
         TpItems.Clear();
         int index = 1;
@@ -70,6 +101,10 @@ public partial class TraderTakeProfitViewModel : ObservableObject
     {
         settings.AddDustToTp = AddDustToTp;
         settings.TakeProfitTrailPercentage = TakeProfitTrailPercentage;
+        settings.TakeProfitUnit = TakeProfitUnit;
+        settings.TakeProfitBandPercentage = TakeProfitBandPercentage;
+        settings.TakeProfitMinimumPercentage = TakeProfitMinimumPercentage;
+        settings.TakeProfitMoving = TakeProfitMoving;
 
         settings.TpList.Clear();
         foreach (var item in TpItems)

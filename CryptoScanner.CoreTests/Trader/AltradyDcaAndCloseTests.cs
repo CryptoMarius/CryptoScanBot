@@ -90,7 +90,7 @@ public class AltradyDcaAndCloseTests
     {
         _savedDays = GlobalData.Settings.Trading.MaxPositionDurationDays;
         _savedStop = GlobalData.Settings.Trading.StopLossPercentage;
-        _savedStopLimit = GlobalData.Settings.Trading.StopLossLimitPercentage;
+        //_savedStopLimit = GlobalData.Settings.Trading.StopLossLimitPercentage;
     }
 
     [TestCleanup]
@@ -98,7 +98,7 @@ public class AltradyDcaAndCloseTests
     {
         GlobalData.Settings.Trading.MaxPositionDurationDays = _savedDays;
         GlobalData.Settings.Trading.StopLossPercentage = _savedStop;
-        GlobalData.Settings.Trading.StopLossLimitPercentage = _savedStopLimit;
+        //GlobalData.Settings.Trading.StopLossLimitPercentage = _savedStopLimit;
     }
 
 
@@ -110,7 +110,7 @@ public class AltradyDcaAndCloseTests
     public void Stop_IsTheScannersOwnStopForInj()
     {
         GlobalData.Settings.Trading.StopLossPercentage = 20m;
-        GlobalData.Settings.Trading.StopLossLimitPercentage = 21m;
+        //GlobalData.Settings.Trading.StopLossLimitPercentage = 21m;
         var position = MakePosition();
 
         // Deepest DCA 10% + stop 20% from the entry 8.222: the stop of position 1372 was 5.756

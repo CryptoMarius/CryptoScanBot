@@ -33,7 +33,7 @@ public class SmallEntryAmountTests : TestBase
     private List<CryptoDcaEntry> _savedDcaList = [];
     private List<CryptoTpEntry> _savedTpList = [];
     private decimal _savedStopLossPercentage;
-    private decimal _savedStopLossLimitPercentage;
+    //private decimal _savedStopLossLimitPercentage;
     private bool _savedUseAssetManagement;
 
     [TestInitialize]
@@ -45,7 +45,7 @@ public class SmallEntryAmountTests : TestBase
         _savedDcaList = GlobalData.Settings.Trading.DcaList;
         _savedTpList = GlobalData.Settings.Trading.TpList;
         _savedStopLossPercentage = GlobalData.Settings.Trading.StopLossPercentage;
-        _savedStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage;
+        //_savedStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage;
         _savedUseAssetManagement = GlobalData.Settings.Trading.UseAssetManagement;
 
         // The live mac plan of 11-10-2026: no DCA, four take profits of a quarter each. The stop is
@@ -60,7 +60,7 @@ public class SmallEntryAmountTests : TestBase
             new CryptoTpEntry { Percentage = 40m, Factor = 25m },
         ];
         GlobalData.Settings.Trading.StopLossPercentage = 0m;
-        GlobalData.Settings.Trading.StopLossLimitPercentage = 0m;
+        //GlobalData.Settings.Trading.StopLossLimitPercentage = 0m;
         GlobalData.Settings.Trading.UseAssetManagement = true;
     }
 
@@ -71,7 +71,7 @@ public class SmallEntryAmountTests : TestBase
         GlobalData.Settings.Trading.DcaList = _savedDcaList;
         GlobalData.Settings.Trading.TpList = _savedTpList;
         GlobalData.Settings.Trading.StopLossPercentage = _savedStopLossPercentage;
-        GlobalData.Settings.Trading.StopLossLimitPercentage = _savedStopLossLimitPercentage;
+        //GlobalData.Settings.Trading.StopLossLimitPercentage = _savedStopLossLimitPercentage;
         GlobalData.Settings.Trading.UseAssetManagement = _savedUseAssetManagement;
     }
 

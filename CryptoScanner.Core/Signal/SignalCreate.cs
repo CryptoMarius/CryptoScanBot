@@ -248,22 +248,25 @@ public class SignalCreate
         // stored value: zone signals expired after minutes there and only after hours in Avalonia.
         signal.ExpirationDate = signal.GetExpirationDate(signal.Interval);
 
-        // Algorithms that detect events on an earlier candle (e.g. BOS/CHoCH swing break)
-        // can report the actual event price here so SignalPrice reflects the break, not
-        // the close of the candle on which the check happened to run.
-        if (algorithm.OverrideSignalPrice is decimal overridePrice)
-        {
-            signal.SignalPrice = overridePrice;
-            signal.EntryPriceOverridden = true;
-        }
-
-        // Strategies that anchor SL on structural levels (swing high/low, BB band, RRR target)
-        // report their proposed price here. PositionTools.AddSignalProperties copies it onto
-        // the resulting position, where PositionMonitor.CalculateSlPrices picks it up.
-        signal.SlPercentage = algorithm.OverrideSlPercentage;
-        signal.TpPercentage = algorithm.OverrideProfitPercentage;
-        signal.TpSafetyNetPercentage = algorithm.HasMovingTakeProfit ? algorithm.OverrideSafetyNetProfitPercentage : null;
-        signal.DcaLevels = algorithm.WithoutDca ? DcaLadder.None : DcaLadder.Format(algorithm.OverrideDcaList);
+        //// Algorithms that detect events on an earlier candle (e.g. BOS/CHoCH swing break)
+        //// can report the actual event price here so SignalPrice reflects the break, not
+        //// the close of the candle on which the check happened to run.
+        //if (algorithm.OverrideSignalPrice is decimal overridePrice)
+        //{
+        //    signal.SignalPrice = overridePrice;
+        //    signal.EntryPriceOverridden = true;
+        //}
+        //
+        //// Strategies that anchor SL on structural levels (swing high/low, BB band, RRR target)
+        //// report their proposed price here. PositionTools.AddSignalProperties copies it onto
+        //// the resulting position, where PositionMonitor.CalculateSlPrices picks it up.
+        //signal.SlPercentage = algorithm.OverrideSlPercentage;
+        //signal.TpPercentage = algorithm.OverrideProfitPercentage;
+        //signal.TpSafetyNetPercentage = algorithm.HasMovingTakeProfit ? algorithm.OverrideSafetyNetProfitPercentage : null;
+        //signal.DcaLevels = algorithm.WithoutDca ? DcaLadder.None : DcaLadder.Format(algorithm.OverrideDcaList);
+        //signal.ZoneIntervalId = algorithm.ZoneInterval?.Id;
+        // The same writes in one place since 07-12-2026, also used by SignalCreateBase.RecalculateEntry
+        algorithm.CopyLevelsTo(signal);
         signal.ZoneIntervalId = algorithm.ZoneInterval?.Id;
 
         List<string> eventText = [];

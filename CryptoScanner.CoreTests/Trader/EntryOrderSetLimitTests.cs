@@ -28,7 +28,7 @@ public class EntryOrderSetLimitTests : TestBase
     private List<CryptoDcaEntry> _savedDcaList = [];
     private List<CryptoTpEntry> _savedTpList = [];
     private decimal _savedStopLossPercentage;
-    private decimal _savedStopLossLimitPercentage;
+    //private decimal _savedStopLossLimitPercentage;
 
     [TestInitialize]
     public void SaveSettings()
@@ -39,7 +39,7 @@ public class EntryOrderSetLimitTests : TestBase
         _savedDcaList = GlobalData.Settings.Trading.DcaList;
         _savedTpList = GlobalData.Settings.Trading.TpList;
         _savedStopLossPercentage = GlobalData.Settings.Trading.StopLossPercentage;
-        _savedStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage;
+        //_savedStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage;
 
         // The HyperLiquid Perpetual settings of 31-08-2026, which is what the ZEC case ran on
         GlobalData.Settings.Trading.TradeVia = CryptoTradeVia.PaperTrade;
@@ -50,7 +50,7 @@ public class EntryOrderSetLimitTests : TestBase
         ];
         GlobalData.Settings.Trading.TpList = [new CryptoTpEntry { Percentage = 7.5m, Factor = 100m }];
         GlobalData.Settings.Trading.StopLossPercentage = 4m;
-        GlobalData.Settings.Trading.StopLossLimitPercentage = 5m;
+        //GlobalData.Settings.Trading.StopLossLimitPercentage = 5m;
     }
 
     [TestCleanup]
@@ -60,7 +60,7 @@ public class EntryOrderSetLimitTests : TestBase
         GlobalData.Settings.Trading.DcaList = _savedDcaList;
         GlobalData.Settings.Trading.TpList = _savedTpList;
         GlobalData.Settings.Trading.StopLossPercentage = _savedStopLossPercentage;
-        GlobalData.Settings.Trading.StopLossLimitPercentage = _savedStopLossLimitPercentage;
+        //GlobalData.Settings.Trading.StopLossLimitPercentage = _savedStopLossLimitPercentage;
     }
 
 
@@ -238,7 +238,7 @@ public class EntryOrderSetLimitTests : TestBase
     public void WithoutAStopLossTheSameEntryPasses()
     {
         GlobalData.Settings.Trading.StopLossPercentage = 0m;
-        GlobalData.Settings.Trading.StopLossLimitPercentage = 0m;
+        //GlobalData.Settings.Trading.StopLossLimitPercentage = 0m;
 
         bool fits = TradeTools.CheckOrderSetAgainstSymbolLimits(ZecSymbol(), CryptoTradeSide.Long,
             entryPrice: 100m, entryQuantity: 0.10m, signalSlPercentage: null, out string reason);
@@ -273,7 +273,7 @@ public class EntryOrderSetLimitTests : TestBase
     public void AShortIsWeighedOnItsProfitTargetInstead()
     {
         GlobalData.Settings.Trading.StopLossPercentage = 0m;
-        GlobalData.Settings.Trading.StopLossLimitPercentage = 0m;
+        //GlobalData.Settings.Trading.StopLossLimitPercentage = 0m;
 
         bool fits = TradeTools.CheckOrderSetAgainstSymbolLimits(ZecSymbol(), CryptoTradeSide.Short,
             entryPrice: 100m, entryQuantity: 0.10m, signalSlPercentage: null, out string reason);

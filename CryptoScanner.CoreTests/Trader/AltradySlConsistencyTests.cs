@@ -188,7 +188,7 @@ public class AltradySlConsistencyTests
             EntryPrice = entry,
             ExtremeDcaPrice = LongPrice(entry, 1.5m),  // DCA within range
             GlobalStopLossPercentage = 5m,
-            GlobalStopLossLimitPercentage = 6m,
+            //GlobalStopLossLimitPercentage = 6m,
         });
 
         // Altrady: signal SL percentage from entry
@@ -211,7 +211,7 @@ public class AltradySlConsistencyTests
             EntryPrice = entry,
             ExtremeDcaPrice = ShortPrice(entry, 1.5m),
             GlobalStopLossPercentage = 5m,
-            GlobalStopLossLimitPercentage = 6m,
+            //GlobalStopLossLimitPercentage = 6m,
         });
 
         decimal altradySlPrice = ShortPrice(entry, signalSlPct);
@@ -233,7 +233,7 @@ public class AltradySlConsistencyTests
             EntryPrice = entry,
             ExtremeDcaPrice = null,
             GlobalStopLossPercentage = 5m,
-            GlobalStopLossLimitPercentage = 6m,
+            //GlobalStopLossLimitPercentage = 6m,
         });
 
         decimal altradySlPrice = LongPrice(entry, signalSlPct);

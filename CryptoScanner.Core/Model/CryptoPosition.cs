@@ -269,7 +269,7 @@ public static class CryptoPositionHelper
     /// </summary>
     public static decimal CurrentProfit(this CryptoPosition position)
     {
-        if (position.Status == CryptoPositionStatus.Ready)
+        if (position.Status.IsReady())
             return position.Profit;
 
         if (!position.Symbol.LastPrice.HasValue)
@@ -297,7 +297,7 @@ public static class CryptoPositionHelper
     /// </summary>
     public static decimal CurrentValue(this CryptoPosition position)
     {
-        if (position.Status == CryptoPositionStatus.Ready)
+        if (position.Status.IsReady())
             return 0; // position.Profit; die hebben we niet meer..
 
         return position.Invested - position.Returned + position.CurrentProfit();
@@ -309,7 +309,7 @@ public static class CryptoPositionHelper
     public static decimal CurrentProfitPercentage(this CryptoPosition position)
     {
         // The stored percentage is 100 based (104 = 4% profit), the grids show the profit itself
-        if (position.Status == CryptoPositionStatus.Ready)
+        if (position.Status.IsReady())
             return position.Percentage - 100m;
 
         decimal total = position.Invested - position.Returned;
@@ -332,7 +332,7 @@ public static class CryptoPositionHelper
     /// </summary>
     public static decimal CurrentBreakEvenPercentage(this CryptoPosition position)
     {
-        if (position.Status == CryptoPositionStatus.Ready)
+        if (position.Status.IsReady())
             return position.Percentage - 100m;
 
         if (!position.Symbol.LastPrice.HasValue)

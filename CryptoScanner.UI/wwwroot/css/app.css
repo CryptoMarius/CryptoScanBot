@@ -2938,11 +2938,14 @@ code {
 /* A checkbox that sits in a Width="80" column instead of at the start of the row. */
 .rows .row > input[type="checkbox"].in80 { flex: none; }
 
-/* The group boxes of a strategy tab, laid out in columns by column-flow.js (the twin of the
-   Avalonia ColumnFlowPanel). A line of its own inside .settings-wrap; the script sets the height. */
+/* The group boxes of a settings screen, laid out in columns by column-flow.js (the twin of the
+   Avalonia ColumnFlowPanel). A line of its own inside .settings-wrap; the script sets the height.
+   flex-basis auto with width 100%: a line of its own in a wrapping row, and its content height
+   (not 100% of it) in a settings-wrap that runs as a column. */
 .column-flow {
     position: relative;
-    flex-basis: 100%;
+    flex: 0 0 auto;
+    align-self: stretch;
     width: 100%;
 }
 

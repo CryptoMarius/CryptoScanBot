@@ -22,6 +22,9 @@ public partial class TraderEntryViewModel : ObservableObject
     [ObservableProperty]
     private decimal _entryLimitOffsetPercentage = 0m;
 
+    [ObservableProperty]
+    private int _removeTimeoutPositionsAfterHours = 24;
+
     public Dictionary<string, CryptoOrderType> OrderTypeList => _orderTypeList;
 
     public void LoadConfig(SettingsTrading settings)
@@ -31,6 +34,7 @@ public partial class TraderEntryViewModel : ObservableObject
         EntryOrderType = _orderTypeList.ContainsValue(settings.EntryOrderType) ? settings.EntryOrderType : CryptoOrderType.Market;
         EntryRemoveTime = settings.EntryRemoveTime;
         EntryLimitOffsetPercentage = settings.EntryLimitOffsetPercentage;
+        RemoveTimeoutPositionsAfterHours = settings.RemoveTimeoutPositionsAfterHours;
     }
 
     public void SaveConfig(SettingsTrading settings)
@@ -38,5 +42,6 @@ public partial class TraderEntryViewModel : ObservableObject
         settings.EntryOrderType = EntryOrderType;
         settings.EntryRemoveTime = EntryRemoveTime;
         settings.EntryLimitOffsetPercentage = EntryLimitOffsetPercentage;
+        settings.RemoveTimeoutPositionsAfterHours = Math.Max(0, RemoveTimeoutPositionsAfterHours);
     }
 }

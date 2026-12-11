@@ -1,10 +1,14 @@
-﻿@using CryptoScanner.UI.Models
+@using CryptoScanner.UI.Models
 
 @* Editor for one long/short SettingsTextual block. Layout mirrors the Avalonia sub-views. *@
 
 @* align-items: flex-start, otherwise every groupbox on a row is stretched to the height of the
    tallest one — that is what made "Symbol trend filter primary" so much taller than its content. *@
-<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start;">
+@* In their logical order, the same as the Avalonia Analyzer and Trader tabs: what and when, the
+   trend of the coin, the market filters, the entry filters and the market exit. column-flow.js
+   fills the columns like a newspaper page, so with less width only the number of columns
+   changes, never the order. *@
+<div class="column-flow" data-max-columns="3">
 
     @* Strategies with the intervals underneath, like the Avalonia Analyzer and Trader tabs: both
        are chip boxes now, so they fit in one column and leave room for the barometer. *@
@@ -79,48 +83,6 @@
         </div>
     </div>
 
-    @* Barometer filter column *@
-    <div class="settings-group" style="min-width: 200px;">
-        <div class="settings-group-header">Barometer filter (@SideLabel)</div>
-        <div class="settings-group-body">
-            @foreach (var baro in Side.BarometerRanges)
-            {
-                <div class="field">
-                    <input type="checkbox" class="input-checkbox" @bind="baro.IsActive" />
-                    <label style="margin-left: 4px; width: 30px;">@baro.Name</label>
-                    <input type="number" class="input-number" step="0.01" @bind="baro.Min" style="width: 70px;" />
-                    <span style="margin: 0 4px;">..</span>
-                    <input type="number" class="input-number" step="0.01" @bind="baro.Max" style="width: 70px;" />
-                </div>
-            }
-            @* One row, as in BarometerFilterView: the checkbox IS the caption and the value next to
-               it follows its enabled state (a NumericUpDown with Minimum=1 Maximum=5 over there). *@
-            <div class="field" style="margin-top: 4px;">
-                <input type="checkbox" class="input-checkbox" @bind="Side.BarometerConsensusActive" />
-                <label style="margin-left: 4px; width: 100px;">Min consensus</label>
-                <input type="number" class="input-number" min="1" max="5" step="1"
-                       disabled="@(!Side.BarometerConsensusActive)"
-                       @bind="Side.BarometerMinConsensus" style="width: 70px;" />
-            </div>
-            @* Market breadth, one row as in BarometerFilterView *@
-            <div class="field" title="Percentage of the coins of the quote that rose over the last hour must lie between these two">
-                <input type="checkbox" class="input-checkbox" @bind="Side.BarometerBreadthActive" />
-                <label style="margin-left: 4px; width: 100px;">Breadth 1h %</label>
-                <input type="number" class="input-number" min="0" max="100" step="5"
-                       disabled="@(!Side.BarometerBreadthActive)"
-                       @bind="Side.BarometerBreadthMinimum" style="width: 70px;" />
-                <span style="margin: 0 4px;">..</span>
-                <input type="number" class="input-number" min="0" max="100" step="5"
-                       disabled="@(!Side.BarometerBreadthActive)"
-                       @bind="Side.BarometerBreadthMaximum" style="width: 70px;" />
-            </div>
-            <div class="field">
-                <input type="checkbox" class="input-checkbox" @bind="Side.BarometerLog" />
-                <label style="margin-left: 4px;">Log if outside boundaries</label>
-            </div>
-        </div>
-    </div>
-
     @* Trend interval filter column — 2-column grid matching Avalonia *@
     <div class="settings-group" style="min-width: 300px;">
         <div class="settings-group-header">Trend interval filter (@SideLabel)</div>
@@ -184,6 +146,48 @@
         </div>
     </div>
 
+    @* Barometer filter column *@
+    <div class="settings-group" style="min-width: 200px;">
+        <div class="settings-group-header">Barometer filter (@SideLabel)</div>
+        <div class="settings-group-body">
+            @foreach (var baro in Side.BarometerRanges)
+            {
+                <div class="field">
+                    <input type="checkbox" class="input-checkbox" @bind="baro.IsActive" />
+                    <label style="margin-left: 4px; width: 30px;">@baro.Name</label>
+                    <input type="number" class="input-number" step="0.01" @bind="baro.Min" style="width: 70px;" />
+                    <span style="margin: 0 4px;">..</span>
+                    <input type="number" class="input-number" step="0.01" @bind="baro.Max" style="width: 70px;" />
+                </div>
+            }
+            @* One row, as in BarometerFilterView: the checkbox IS the caption and the value next to
+               it follows its enabled state (a NumericUpDown with Minimum=1 Maximum=5 over there). *@
+            <div class="field" style="margin-top: 4px;">
+                <input type="checkbox" class="input-checkbox" @bind="Side.BarometerConsensusActive" />
+                <label style="margin-left: 4px; width: 100px;">Min consensus</label>
+                <input type="number" class="input-number" min="1" max="5" step="1"
+                       disabled="@(!Side.BarometerConsensusActive)"
+                       @bind="Side.BarometerMinConsensus" style="width: 70px;" />
+            </div>
+            @* Market breadth, one row as in BarometerFilterView *@
+            <div class="field" title="Percentage of the coins of the quote that rose over the last hour must lie between these two">
+                <input type="checkbox" class="input-checkbox" @bind="Side.BarometerBreadthActive" />
+                <label style="margin-left: 4px; width: 100px;">Breadth 1h %</label>
+                <input type="number" class="input-number" min="0" max="100" step="5"
+                       disabled="@(!Side.BarometerBreadthActive)"
+                       @bind="Side.BarometerBreadthMinimum" style="width: 70px;" />
+                <span style="margin: 0 4px;">..</span>
+                <input type="number" class="input-number" min="0" max="100" step="5"
+                       disabled="@(!Side.BarometerBreadthActive)"
+                       @bind="Side.BarometerBreadthMaximum" style="width: 70px;" />
+            </div>
+            <div class="field">
+                <input type="checkbox" class="input-checkbox" @bind="Side.BarometerLog" />
+                <label style="margin-left: 4px;">Log if outside boundaries</label>
+            </div>
+        </div>
+    </div>
+
     @* Market RSI filter: skip while the averaged 1h RSI of all coins lies in the band *@
     <div class="settings-group" style="min-width: 200px;"
          title="The RSI 14 of every coin of the quote on its own 1h candles, averaged. A signal is skipped while that average lies between the two values.">
@@ -232,33 +236,6 @@
         </div>
     </div>
 
-    @* Market exit (trader only): close a position once the whole market turned against it *@
-    @if (ShowMarketExit)
-    {
-        <div class="settings-group" style="min-width: 200px;"
-             title="Lower closes sooner. Closes an open position once the whole market (all coins of the quote, averaged) moved this many percent against it since the entry: down for a long, up for a short. Checked once per hour; the position leaves at the market price.">
-            <div class="settings-group-header">Market exit (@SideLabel)</div>
-            <div class="settings-group-body">
-                <div class="field" style="margin: 4px 0;">
-                    <input type="checkbox" class="input-checkbox" @bind="Side.MarketExitActive" />
-                    <label style="margin-left: 4px;">Close when the market moved</label>
-                    <input type="number" class="input-number" step="0.5" min="0" @bind="Side.MarketExitPercentage" style="width: 70px; margin: 0 4px;" disabled="@(!Side.MarketExitActive)" />
-                    <label>% against</label>
-                </div>
-                <div class="field" style="margin: 4px 0;" title="The exit then looks at the move of BTC since the entry instead of the average of all coins">
-                    <input type="checkbox" class="input-checkbox" @bind="Side.MarketExitUseBtc" disabled="@(!Side.MarketExitActive)" />
-                    <label style="margin-left: 4px;">Watch BTC instead of all coins</label>
-                </div>
-                <div class="field" style="margin: 4px 0;" title="Lower is calmer. At most this many new positions on this side within an hour: entries that come together are the market moving, not the coin.">
-                    <input type="checkbox" class="input-checkbox" @bind="Side.EntryLimitActive" />
-                    <label style="margin-left: 4px;">At most</label>
-                    <input type="number" class="input-number" step="1" min="1" @bind="Side.EntryLimitMaxPerHour" style="width: 60px; margin: 0 4px;" disabled="@(!Side.EntryLimitActive)" />
-                    <label>new positions per hour</label>
-                </div>
-            </div>
-        </div>
-    }
-
     @* Entry filters from the market-regime study *@
     <div class="settings-group" style="min-width: 200px;" title="Extra conditions for stepping in, all off by default. A signal of this side only leads to a trade when every condition that is switched on is met; otherwise the signal is skipped.">
         <div class="settings-group-header">Entry filters (@SideLabel)</div>
@@ -271,6 +248,26 @@
                 <input type="number" class="input-number" step="0.5" @bind="Side.BtcMoveMin" style="width: 65px;" disabled="@(!Side.BtcMoveActive)" title="Lowest allowed BTC change in %, e.g. -3. Use -100 for no lower limit." />
                 <span style="margin: 0 4px;">% and</span>
                 <input type="number" class="input-number" step="0.5" @bind="Side.BtcMoveMax" style="width: 65px;" disabled="@(!Side.BtcMoveActive)" title="Highest allowed BTC change in %, e.g. -1. Use 100 for no upper limit." />
+                <span style="margin: 0 4px;">%</span>
+            </div>
+            @* BTC EMA slope (07-12-2026) *@
+            <div class="field" style="margin: 4px 0;" title="Only step in while the EMA of Bitcoin points the way you choose: the % change of the EMA over the last closed candles of the interval must lie between the lowest and highest value.&#10;&#10;As a long/short switch, e.g. EMA 10 on 8h over 1 candle:&#10;long: -0.2 to 100 = long while the EMA rises or falls only a little.&#10;short: -100 to -0.2 = short while the EMA clearly falls.&#10;&#10;When the BTC candles are not known yet, the signal is not blocked.">
+                <input type="checkbox" class="input-checkbox" @bind="Side.BtcEmaActive" />
+                <label style="margin: 0 6px 0 4px;">BTC EMA</label>
+                <input type="number" class="input-number" step="1" min="2" @bind="Side.BtcEmaPeriod" style="width: 50px;" disabled="@(!Side.BtcEmaActive)" title="The length of the EMA, e.g. 10, 20 or 50." />
+                <label style="margin: 0 4px;">on</label>
+                <select class="input-select" @bind="Side.BtcEmaInterval" disabled="@(!Side.BtcEmaActive)" title="The interval of the BTC candles the EMA is calculated on.">
+                    @foreach (string interval in BtcEmaIntervals)
+                    {
+                        <option value="@interval">@interval</option>
+                    }
+                </select>
+                <label style="margin: 0 4px;">over</label>
+                <input type="number" class="input-number" step="1" min="1" @bind="Side.BtcEmaCandles" style="width: 45px;" disabled="@(!Side.BtcEmaActive)" title="Over how many closed candles the change of the EMA is measured, e.g. 1." />
+                <label style="margin: 0 4px;">candles, slope between</label>
+                <input type="number" class="input-number" step="0.1" @bind="Side.BtcEmaMin" style="width: 65px;" disabled="@(!Side.BtcEmaActive)" title="Lowest allowed slope in %, e.g. -0.2 for a long. Use -100 for no lower limit." />
+                <span style="margin: 0 4px;">% and</span>
+                <input type="number" class="input-number" step="0.1" @bind="Side.BtcEmaMax" style="width: 65px;" disabled="@(!Side.BtcEmaActive)" title="Highest allowed slope in %, e.g. -0.2 for a short. Use 100 for no upper limit." />
                 <span style="margin: 0 4px;">%</span>
             </div>
             <div class="field" style="margin: 4px 0;" title="Only step in on the ticked days of the week, in UTC.">
@@ -314,11 +311,39 @@
         </div>
     </div>
 
+    @* Market exit (trader only): close a position once the whole market turned against it *@
+    @if (ShowMarketExit)
+    {
+        <div class="settings-group" style="min-width: 200px;"
+             title="Lower closes sooner. Closes an open position once the whole market (all coins of the quote, averaged) moved this many percent against it since the entry: down for a long, up for a short. Checked once per hour; the position leaves at the market price.">
+            <div class="settings-group-header">Market exit (@SideLabel)</div>
+            <div class="settings-group-body">
+                <div class="field" style="margin: 4px 0;">
+                    <input type="checkbox" class="input-checkbox" @bind="Side.MarketExitActive" />
+                    <label style="margin-left: 4px;">Close when the market moved</label>
+                    <input type="number" class="input-number" step="0.5" min="0" @bind="Side.MarketExitPercentage" style="width: 70px; margin: 0 4px;" disabled="@(!Side.MarketExitActive)" />
+                    <label>% against</label>
+                </div>
+                <div class="field" style="margin: 4px 0;" title="The exit then looks at the move of BTC since the entry instead of the average of all coins">
+                    <input type="checkbox" class="input-checkbox" @bind="Side.MarketExitUseBtc" disabled="@(!Side.MarketExitActive)" />
+                    <label style="margin-left: 4px;">Watch BTC instead of all coins</label>
+                </div>
+                <div class="field" style="margin: 4px 0;" title="Lower is calmer. At most this many new positions on this side within an hour: entries that come together are the market moving, not the coin.">
+                    <input type="checkbox" class="input-checkbox" @bind="Side.EntryLimitActive" />
+                    <label style="margin-left: 4px;">At most</label>
+                    <input type="number" class="input-number" step="1" min="1" @bind="Side.EntryLimitMaxPerHour" style="width: 60px; margin: 0 4px;" disabled="@(!Side.EntryLimitActive)" />
+                    <label>new positions per hour</label>
+                </div>
+            </div>
+        </div>
+    }
+
 </div>
 
 @code {
     private static readonly string[] MarketStateIntervals = ["1h", "2h", "3h", "4h"];
     private static readonly string[] HigherIntervals = ["30m", "1h", "2h", "4h", "1d"];
+    private static readonly string[] BtcEmaIntervals = ["4h", "6h", "8h", "12h", "1d"];
     private static readonly (int Index, string Name)[] WeekdayOrder =
         [(1, "Mo"), (2, "Tu"), (3, "We"), (4, "Th"), (5, "Fr"), (6, "Sa"), (0, "Su")];
 

@@ -39,6 +39,10 @@ public partial class DashboardPositionsViewModel : ObservableObject
         public decimal Commission { get; set; }
         public decimal TotalProfit { get; set; }
 
+        // The closed positions with status Expired (their maximum duration ran out), part of Positions and TotalProfit
+        public int Expired { get; set; }
+        public decimal ExpiredProfit { get; set; }
+
         public decimal MinMin { get; set; }
         public decimal AvgMin { get; set; }
         public decimal MaxMin { get; set; }
@@ -70,6 +74,9 @@ public partial class DashboardPositionsViewModel : ObservableObject
         public string TotalProfitFraction => SplitNumber(TotalProfit, "N2").Fraction;
         public string AverageProfitWhole => SplitNumber(AverageProfit, "N2").Whole;
         public string AverageProfitFraction => SplitNumber(AverageProfit, "N2").Fraction;
+        public string ExpiredWhole => Expired.ToString("N0");
+        public string ExpiredProfitWhole => SplitNumber(ExpiredProfit, "N2").Whole;
+        public string ExpiredProfitFraction => SplitNumber(ExpiredProfit, "N2").Fraction;
 
         //private double offset = 0.4; // unused, kept as a note of the intended bar offset
 
@@ -162,6 +169,70 @@ public partial class DashboardPositionsViewModel : ObservableObject
 
     [ObservableProperty]
     private string _totalProfitPercentageFraction = "";
+
+    // The sign behind the green/red color of the PnL values (the same groups as in the Photino dashboard):
+    // positive gives green, negative red, zero the neutral text color (BarometerColorConverter).
+    [ObservableProperty]
+    private decimal _nettoPnlSign;
+
+    [ObservableProperty]
+    private decimal _virtualProfitSign;
+
+    [ObservableProperty]
+    private decimal _closedProfitSign;
+
+    [ObservableProperty]
+    private decimal _totalProfitSign;
+
+    // Account level (AccountReturn): the PnL measured against the start capital, the usual "return".
+    // ClosedProfitPercentage and TotalProfitPercentage above are the average per trade.
+    [ObservableProperty]
+    private string _startCapitalWhole = "-";
+
+    [ObservableProperty]
+    private string _startCapitalFraction = "";
+
+    [ObservableProperty]
+    private string _equityWhole = "-";
+
+    [ObservableProperty]
+    private string _equityFraction = "";
+
+    [ObservableProperty]
+    private string _closedReturnOnCapitalWhole = "-";
+
+    [ObservableProperty]
+    private string _closedReturnOnCapitalFraction = "";
+
+    [ObservableProperty]
+    private string _totalReturnOnCapitalWhole = "-";
+
+    [ObservableProperty]
+    private string _totalReturnOnCapitalFraction = "";
+
+    [ObservableProperty]
+    private string _maxDrawdownWhole = "-";
+
+    [ObservableProperty]
+    private string _maxDrawdownFraction = "";
+
+    [ObservableProperty]
+    private string _maxDrawdownPercentageWhole = "-";
+
+    [ObservableProperty]
+    private string _maxDrawdownPercentageFraction = "";
+
+    [ObservableProperty]
+    private string _ulcerIndexWhole = "-";
+
+    [ObservableProperty]
+    private string _ulcerIndexFraction = "";
+
+    [ObservableProperty]
+    private string _recoveryFactorWhole = "-";
+
+    [ObservableProperty]
+    private string _recoveryFactorFraction = "";
 
     [ObservableProperty]
     private PlotModel? _chartCapitalPerDay;
@@ -271,6 +342,26 @@ public partial class DashboardPositionsViewModel : ObservableObject
         ClosedProfitPercentageFraction = "";
         TotalProfitPercentageWhole = "";
         TotalProfitPercentageFraction = "";
+        NettoPnlSign = 0;
+        VirtualProfitSign = 0;
+        ClosedProfitSign = 0;
+        TotalProfitSign = 0;
+        StartCapitalWhole = "-";
+        StartCapitalFraction = "";
+        EquityWhole = "-";
+        EquityFraction = "";
+        ClosedReturnOnCapitalWhole = "-";
+        ClosedReturnOnCapitalFraction = "";
+        TotalReturnOnCapitalWhole = "-";
+        TotalReturnOnCapitalFraction = "";
+        MaxDrawdownWhole = "-";
+        MaxDrawdownFraction = "";
+        MaxDrawdownPercentageWhole = "-";
+        MaxDrawdownPercentageFraction = "";
+        UlcerIndexWhole = "-";
+        UlcerIndexFraction = "";
+        RecoveryFactorWhole = "-";
+        RecoveryFactorFraction = "";
 
         // Clear charts
         AssetSnapshotDayList.Clear();
@@ -356,7 +447,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
         builder.AppendLine("inner join symbol on Position.symbolid = symbol.id");
         builder.AppendLine("where PositionStep.status in (1, 2)");
         builder.AppendLine("and CAST(position.Invested as REAL) > 0");
-        builder.AppendLine("and position.Status in (0,1,2,3)");
+        builder.AppendLine("and position.Status in (0,1,2,3,7)");
         builder.AppendLine("group by symbol.quote");
         builder.AppendLine("order by count(symbol.quote) desc");
 
@@ -385,6 +476,13 @@ public partial class DashboardPositionsViewModel : ObservableObject
         builder.AppendLine("sum(position.Returned) as Returned,");
         builder.AppendLine("sum(position.Commission) as Commission,");
         builder.AppendLine("sum(position.Profit) as TotalProfit,");
+        // Closed because the maximum duration ran out (status 7 Expired): counted apart as well
+        builder.AppendLine("sum(case when position.Status = 7 then 1 else 0 end) as Expired,");
+        //builder.AppendLine("sum(case when position.Status = 7 then CAST(position.Profit as REAL) else 0 end) as ExpiredProfit,");
+        // "else 0.0" and not "else 0": on a day without an expired position "else 0" makes the sum an INTEGER,
+        // on other days it is a REAL. Dapper builds its reader from the type of the first row, so a later row
+        // of the other type throws an InvalidCastException and the whole dashboard stayed at zero (11-12-2026).
+        builder.AppendLine("sum(case when position.Status = 7 then CAST(position.Profit as REAL) else 0.0 end) as ExpiredProfit,");
         builder.AppendLine("min(position.Percentage) as MinPerc,");
         builder.AppendLine("avg(position.Percentage) as AvgPerc,");
         builder.AppendLine("max(position.Percentage) as MaxPerc");
@@ -393,7 +491,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
         // The decimals are stored as TEXT, so a plain "Invested > 0" compares strings and '0.0' > '0'
         // holds: a timeout whose entry never filled was counted as a closed position.
         builder.AppendLine("where CAST(position.Invested as REAL) > 0");
-        builder.AppendLine("and position.Status in (0,1,2,3)");
+        builder.AppendLine("and position.Status in (0,1,2,3,7)");
         builder.AppendLine($"and symbol.quote = '{QuoteData!.Name}'");
         builder.AppendLine("group by date(position.CloseTime,'localtime'), symbol.quote");
         builder.AppendLine("order by date(position.CloseTime,'localtime'), position.Status, symbol.quote");
@@ -419,6 +517,8 @@ public partial class DashboardPositionsViewModel : ObservableObject
                 closedData.Returned += data.Returned;
                 closedData.Commission += data.Commission;
                 closedData.TotalProfit += data.TotalProfit;
+                closedData.Expired += data.Expired;
+                closedData.ExpiredProfit += data.ExpiredProfit;
                 // etc..
             }
             else
@@ -594,7 +694,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
             builder.AppendLine("from Position");
             builder.AppendLine("inner join symbol on Position.symbolid = symbol.id");
             builder.AppendLine("where CAST(position.Invested as REAL) > 0");
-            builder.AppendLine("and position.Status in (0,1,2,3)");
+            builder.AppendLine("and position.Status in (0,1,2,3,7)");
             builder.AppendLine("and position.CloseTime is not null");
             builder.AppendLine("and position.CloseTime >= @start");
             builder.AppendLine("and symbol.quote = @quote");
@@ -953,7 +1053,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
         builder.AppendLine("inner join symbol on Position.symbolid = symbol.id");
         builder.AppendLine("where PositionStep.status in (1, 2) and PositionStep.Side = 0");
         builder.AppendLine("and CAST(position.Invested as REAL) > 0");
-        builder.AppendLine("and position.Status in (1,2)");
+        builder.AppendLine("and position.Status in (1,2,7)");
         builder.AppendLine($"and symbol.quote = '{QuoteData!.Name}'");
         builder.AppendLine("group by date(PositionStep.CloseTime,'localtime'), PositionStep.Status, symbol.quote");
         builder.AppendLine("order by date(PositionStep.CloseTime,'localtime') desc, PositionStep.Status, symbol.quote");
@@ -980,7 +1080,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
         builder.AppendLine("inner join symbol on Position.symbolid = symbol.id");
         builder.AppendLine("where PositionStep.status in (1, 2) and PositionStep.Side = 1");
         builder.AppendLine("and CAST(position.Invested as REAL) > 0");
-        builder.AppendLine("and position.Status in (1,2)");
+        builder.AppendLine("and position.Status in (1,2,7)");
         builder.AppendLine($"and symbol.quote = '{QuoteData!.Name}'");
         builder.AppendLine("group by date(PositionStep.CloseTime,'localtime'), PositionStep.Status, symbol.quote");
         builder.AppendLine("order by date(PositionStep.CloseTime,'localtime') desc, PositionStep.Status, symbol.quote");
@@ -1004,6 +1104,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
         // Berekeningen voor open posities
         decimal investedInTrades = OpenData.Invested - OpenData.Returned;
         (NettoPnlWhole, NettoPnlFraction) = QueryPositionData.SplitNumber(investedInTrades, quoteDataDisplayString);
+        NettoPnlSign = investedInTrades;
 
         // Huidige waarde van open posities
         decimal currentValue = 0;
@@ -1018,6 +1119,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
 
         (CurrentValueWhole, CurrentValueFraction) = QueryPositionData.SplitNumber(currentValue, quoteDataDisplayString);
         (VirtualProfitWhole, VirtualProfitFraction) = QueryPositionData.SplitNumber(currentValue - investedInTrades, quoteDataDisplayString);
+        VirtualProfitSign = currentValue - investedInTrades;
 
         if (investedInTrades > 0)
             (VirtualProfitPercentageWhole, VirtualProfitPercentageFraction) = QueryPositionData.SplitNumber((100 * (currentValue / investedInTrades)) - 100, "N2");
@@ -1033,11 +1135,13 @@ public partial class DashboardPositionsViewModel : ObservableObject
             var (whole, fraction) = QueryPositionData.SplitNumber(100 * (ClosedData.TotalProfit / ClosedData.Invested), "N2");
             ClosedProfitPercentageWhole = whole;
             ClosedProfitPercentageFraction = fraction;
+            ClosedProfitSign = ClosedData.TotalProfit;
         }
         else
         {
             ClosedProfitPercentageWhole = "";
             ClosedProfitPercentageFraction = "";
+            ClosedProfitSign = 0;
         }
 
         // Totaal (openstaand + gesloten samengeteld).
@@ -1062,11 +1166,55 @@ public partial class DashboardPositionsViewModel : ObservableObject
             var (whole, fraction) = QueryPositionData.SplitNumber(100 * (totalData.TotalProfit / totalData.Invested), "N2");
             TotalProfitPercentageWhole = whole;
             TotalProfitPercentageFraction = fraction;
+            TotalProfitSign = totalData.TotalProfit;
         }
         else
         {
             TotalProfitPercentageWhole = "";
             TotalProfitPercentageFraction = "";
+            TotalProfitSign = 0;
+        }
+
+        // Against the start capital of the account, the usual way to show a return
+        decimal? startCapital = QuoteData == null ? null : AccountReturn.LoadStartCapital(GlobalData.ActiveExchange, QuoteData.Name);
+        if (startCapital > 0)
+        {
+            decimal capital = startCapital.Value;
+            (StartCapitalWhole, StartCapitalFraction) = QueryPositionData.SplitNumber(capital, quoteDataDisplayString);
+            (EquityWhole, EquityFraction) = QueryPositionData.SplitNumber(capital + totalData.TotalProfit, quoteDataDisplayString);
+            (ClosedReturnOnCapitalWhole, ClosedReturnOnCapitalFraction) = QueryPositionData.SplitNumber(100 * ClosedData.TotalProfit / capital, "N2");
+            (TotalReturnOnCapitalWhole, TotalReturnOnCapitalFraction) = QueryPositionData.SplitNumber(100 * totalData.TotalProfit / capital, "N2");
+            var (drawdown, drawdownPercentage, ulcerIndex) = AccountReturn.LoadMaxDrawdown(capital, QuoteData!.Name, openVirtualProfit);
+            (MaxDrawdownWhole, MaxDrawdownFraction) = QueryPositionData.SplitNumber(drawdown, quoteDataDisplayString);
+            (MaxDrawdownPercentageWhole, MaxDrawdownPercentageFraction) = QueryPositionData.SplitNumber(drawdownPercentage, "N2");
+            (UlcerIndexWhole, UlcerIndexFraction) = QueryPositionData.SplitNumber(ulcerIndex, "N2");
+            decimal? recoveryFactor = AccountReturn.RecoveryFactor(totalData.TotalProfit, drawdown);
+            if (recoveryFactor.HasValue)
+                (RecoveryFactorWhole, RecoveryFactorFraction) = QueryPositionData.SplitNumber(recoveryFactor.Value, "N2");
+            else
+            {
+                RecoveryFactorWhole = "-";
+                RecoveryFactorFraction = "";
+            }
+        }
+        else
+        {
+            StartCapitalWhole = "-";
+            StartCapitalFraction = "";
+            EquityWhole = "-";
+            EquityFraction = "";
+            ClosedReturnOnCapitalWhole = "-";
+            ClosedReturnOnCapitalFraction = "";
+            TotalReturnOnCapitalWhole = "-";
+            TotalReturnOnCapitalFraction = "";
+            MaxDrawdownWhole = "-";
+            MaxDrawdownFraction = "";
+            MaxDrawdownPercentageWhole = "-";
+            MaxDrawdownPercentageFraction = "";
+            UlcerIndexWhole = "-";
+            UlcerIndexFraction = "";
+            RecoveryFactorWhole = "-";
+            RecoveryFactorFraction = "";
         }
 
         // Trigger property changed voor formatted values

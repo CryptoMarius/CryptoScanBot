@@ -323,7 +323,14 @@
                         BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
                         ToolTip.Tip="{Binding WindowBannerTooltip}">
                     <StackPanel Orientation="Horizontal" Spacing="8">
+                        <!-- Opened from the emulator's position grid: step through its positions -->
+                        <Button Content="◀" Padding="6,0" Command="{Binding PreviousPositionCommand}"
+                                IsVisible="{Binding HasPositionNavigation}"
+                                ToolTip.Tip="Previous position of the list"/>
                         <TextBlock Text="{Binding WindowBannerText}" VerticalAlignment="Center"/>
+                        <Button Content="▶" Padding="6,0" Command="{Binding NextPositionCommand}"
+                                IsVisible="{Binding HasPositionNavigation}"
+                                ToolTip.Tip="Next position of the list"/>
                         <Button Content="×" Padding="6,0" Command="{Binding LeaveWindowCommand}"
                                 ToolTip.Tip="Back to the live chart"/>
                     </StackPanel>

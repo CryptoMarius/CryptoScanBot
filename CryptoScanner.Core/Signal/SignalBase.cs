@@ -170,11 +170,137 @@ public class SignalCreateBase
     public virtual bool WithdrawEntry(CryptoPosition position) => false;
 
     /// <summary>
+    /// Asked by the trader right after <see cref="AllowStepIn"/> let a signal through, with CandleLast
+    /// the candle that did so. A strategy that wants its entry worked out on that candle instead of on
+    /// the signal candle (stobb.band after waiting for the stochastic to recover) works its levels out
+    /// again and writes them onto the signal with <see cref="CopyLevelsTo"/>. True when it did; explain
+    /// the new levels in ExtraText, it goes into the log. The default keeps the signal as it is.
+    /// </summary>
+    //public virtual bool RecalculateEntry(CryptoSignal signal) => false;
+    // By default (08-12-2026): the take profit of the trading settings in band terms again on the candle
+    // that let the signal in, see RecalculateTradingTakeProfit.
+    public virtual bool RecalculateEntry(CryptoSignal signal) => RecalculateTradingTakeProfit(signal);
+
+    /// <summary>
+    /// The take profit of Trading.TakeProfitUnit BandLevel worked out again when the step-in waited
+    /// for a later candle than the signal candle (an entry condition such as the stochastic curve):
+    /// on the band of that candle and from its close, the price the entry is placed on now. Worked out
+    /// on the signal candle the percentage would land on the later entry price and no longer on the
+    /// band level (MORPHO 2m, 08-12-2026: 1.10% from 1.3169 put the take profit on 1.3380, while the
+    /// SMA20 was at 1.3285 when it stepped in at 1.3208). The stop-loss stays the one of the signal.
+    /// False, and the signal untouched, for a strategy with a take profit of its own, another unit, or
+    /// a step-in on the signal candle itself.
+    /// </summary>
+    protected bool RecalculateTradingTakeProfit(CryptoSignal signal)
+    {
+        SettingsTrading trading = GlobalData.Settings.Trading;
+        if (trading.TakeProfitUnit != CryptoTakeProfitUnit.BandLevel || ProvidesOwnTakeProfit)
+            return false;
+        if (CandleLast?.CandleData == null || CandleLast.Candle.OpenTime.ToDateTime() <= signal.OpenDate)
+            return false;
+
+        decimal price = CandleLast.Candle.Close;
+        decimal? takeProfit = BandLevels.TakeProfitPercentage(trading, signal.Side, price, CandleLast.CandleData,
+            trading.TakeProfitBandPercentage);
+        if (takeProfit == null)
+            return false;
+
+        signal.TpPercentage = takeProfit;
+        // Altrady cannot move a take profit: with a moving one it gets the opposite band as a safety net
+        if (trading.TakeProfitMoving)
+            signal.TpSafetyNetPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, price, CandleLast.CandleData, 100m);
+        ExtraText = $" (take profit {takeProfit:N4}% from {price} on the band of {CandleLast.Candle.OpenTime.ToDateTime():HH:mm})";
+        return true;
+    }
+
+    /// <summary>
+    /// The strategy's own levels onto the signal: the entry price, stop-loss, take profit and DCA
+    /// ladder (OverrideSignalPrice and the other overrides). Used when the signal is created
+    /// (SignalCreate) and again by <see cref="RecalculateEntry"/>, so both write exactly the same.
+    /// </summary>
+    public void CopyLevelsTo(CryptoSignal signal)
+    {
+        // Algorithms that detect events on an earlier candle (e.g. BOS/CHoCH swing break)
+        // can report the actual event price here so SignalPrice reflects the break, not
+        // the close of the candle on which the check happened to run.
+        if (OverrideSignalPrice is decimal overridePrice)
+        {
+            signal.SignalPrice = overridePrice;
+            signal.EntryPriceOverridden = true;
+        }
+
+        // Strategies that anchor SL on structural levels (swing high/low, BB band, RRR target)
+        // report their proposed price here. PositionTools.AddSignalProperties copies it onto
+        // the resulting position, where PositionMonitor.CalculateSlPrices picks it up.
+        signal.SlPercentage = OverrideSlPercentage;
+        signal.TpPercentage = OverrideProfitPercentage;
+        signal.TpSafetyNetPercentage = HasMovingTakeProfit ? OverrideSafetyNetProfitPercentage : null;
+        signal.DcaLevels = WithoutDca ? DcaLadder.None : DcaLadder.Format(OverrideDcaList);
+        // ZoneIntervalId stays with SignalCreate: display only, and the zone a later candle touched is not the signal's
+
+        CopyTradingBandLevelsTo(signal);
+    }
+
+
+    /// <summary>
+    /// The stop-loss and take profit of the trading settings when they are entered in band terms
+    /// (Trading.StopLossUnit BandWidths, Trading.TakeProfitUnit BandLevel), worked out on the band of
+    /// CandleLast and written onto the signal the way a strategy hands over levels of its own. A
+    /// strategy that supplied its own stop-loss or take profit keeps it. The DCA ladder in band widths
+    /// is not written here: it stays the global ladder, measured from the break-even price, and is
+    /// converted per position (TradeTools.EffectiveDcaList).
+    /// </summary>
+    private void CopyTradingBandLevelsTo(CryptoSignal signal)
+    {
+        SettingsTrading trading = GlobalData.Settings.Trading;
+        CryptoData? data = CandleLast?.CandleData;
+        if (data == null)
+            return;
+
+        if (signal.SlPercentage == null && trading.StopLossUnit == CryptoLevelUnit.BandWidths && trading.StopLossPercentage > 0
+            && data.BollingerBandsPercentage > 0 && !RegisterAlgorithms.HasNoStopLoss(signal.Strategy))
+        {
+            // The ladder the stop has to lie beyond: the strategy's own (from the entry), none, or the
+            // global one converted on this band width (from the break-even price)
+            List<CryptoDcaEntry>? ownLadder = DcaLadder.Parse(signal.DcaLevels);
+            List<CryptoDcaEntry> dcaList = ownLadder ?? BandLevels.TradingDcaList(trading, data.BollingerBandsPercentage);
+            decimal feeRate = Symbol.Exchange?.TakerFeeRate ?? 0m;
+            signal.SlPercentage = BandLevels.StopLossPercentage(signal.Side, (decimal)data.BollingerBandsPercentage.Value,
+                trading.StopLossPercentage, dcaList, ownLadder == null, feeRate);
+        }
+
+        if (signal.TpPercentage == null && trading.TakeProfitUnit == CryptoTakeProfitUnit.BandLevel && !ProvidesOwnTakeProfit)
+        {
+            signal.TpPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, signal.SignalPrice, data,
+                trading.TakeProfitBandPercentage);
+            // Altrady cannot move a take profit: with a moving one it gets the opposite band as a safety net
+            if (signal.TpPercentage != null && trading.TakeProfitMoving)
+                signal.TpSafetyNetPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, signal.SignalPrice, data, 100m);
+        }
+    }
+
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, bool> OwnTakeProfitTypes = new();
+
+    /// <summary>
+    /// True for a strategy that places a take profit of its own (it overrides
+    /// <see cref="OverrideProfitPercentage"/>). The take profit of the trading settings in band terms,
+    /// fixed or moving, is only for the other strategies. Decided on the type and not on the value of
+    /// one signal, because the moving take profit is asked on a fresh algorithm that has seen no signal.
+    /// </summary>
+    protected bool ProvidesOwnTakeProfit => OwnTakeProfitTypes.GetOrAdd(GetType(),
+        type => type.GetProperty(nameof(OverrideProfitPercentage))?.DeclaringType != typeof(SignalCreateBase));
+
+    /// <summary>
     /// Whether this strategy moves the take profit of its open positions along with the market.
     /// PositionMonitor.CheckStrategyTakeProfit asks <see cref="MovingTakeProfitPercentage"/> on every
     /// close of the position's own interval, but only for strategies that say yes here.
     /// </summary>
-    public virtual bool HasMovingTakeProfit => false;
+    //public virtual bool HasMovingTakeProfit => false;
+    // By default: the take profit of the trading settings in the band, when it moves
+    // (Trading.TakeProfitUnit BandLevel with TakeProfitMoving) and the strategy has none of its own.
+    public virtual bool HasMovingTakeProfit => GlobalData.Settings.Trading.TakeProfitUnit == CryptoTakeProfitUnit.BandLevel
+        && GlobalData.Settings.Trading.TakeProfitMoving && !ProvidesOwnTakeProfit;
 
     /// <summary>
     /// The take profit as a percentage from <paramref name="breakEvenPrice"/> (the price the trader
@@ -182,7 +308,17 @@ public class SignalCreateBase
     /// interval: SignalSide is the side of the POSITION and CandleLast that candle. Null keeps the
     /// take profit where it is.
     /// </summary>
-    public virtual decimal? MovingTakeProfitPercentage(decimal breakEvenPrice) => null;
+    //public virtual decimal? MovingTakeProfitPercentage(decimal breakEvenPrice) => null;
+    // By default the take profit of the trading settings on the band of that candle, never closer
+    // than Trading.TakeProfitMinimumPercentage to the break-even price.
+    public virtual decimal? MovingTakeProfitPercentage(decimal breakEvenPrice)
+    {
+        if (!HasMovingTakeProfit || breakEvenPrice <= 0)
+            return null;
+        SettingsTrading trading = GlobalData.Settings.Trading;
+        return BandLevels.TakeProfitPercentage(trading, SignalSide, breakEvenPrice, CandleLast?.CandleData,
+            trading.TakeProfitBandPercentage);
+    }
 
     /// <summary>
     /// With a moving take profit: the take profit Altrady gets at the open, as a percentage from the
@@ -575,7 +711,8 @@ public class SignalCreateBase
                 {
                     case CryptoTradeSide.Long:
                         // %K should recover
-                        if (CandleLast?.CandleData?.StochOscillator <= candlePrev?.CandleData?.StochOscillator)
+                        if (!settings.IncreasingStochAboveOnly
+                            && CandleLast?.CandleData?.StochOscillator <= candlePrev?.CandleData?.StochOscillator)
                         {
                             ExtraText = $"Stoch.K {candlePrev.CandleData.StochOscillator:N8} not recovering < {CandleLast.CandleData.StochOscillator:N8}";
                             return false;
@@ -587,10 +724,18 @@ public class SignalCreateBase
                             ExtraText = $"Stoch.%D {candlePrev?.CandleData?.StochSignal:N8} not above %K {candlePrev?.CandleData?.StochOscillator:N8}";
                             return false;
                         }
+
+                        if (!settings.IncreasingStochAboveOnly
+                            && !IsStochCurve(settings.IncreasingStochCandles, settings.IncreasingStochAccelerating))
+                            return false;
+
+                        if (!IsStochAboveMinimum(settings.IncreasingStochMinimumK))
+                            return false;
                         break;
                     case CryptoTradeSide.Short:
                         // %K should recover (= fall) for a short — refuse while it is still rising.
-                        if (CandleLast?.CandleData!.StochOscillator >= candlePrev?.CandleData?.StochOscillator)
+                        if (!settings.IncreasingStochAboveOnly
+                            && CandleLast?.CandleData!.StochOscillator >= candlePrev?.CandleData?.StochOscillator)
                         {
                             ExtraText = $"Stoch.K {candlePrev.CandleData.StochOscillator:N8} not recovering > {CandleLast.CandleData?.StochOscillator:N8}";
                             return false;
@@ -606,6 +751,13 @@ public class SignalCreateBase
                             ExtraText = $"Stoch.%K {CandleLast?.CandleData?.StochOscillator:N8} not below %D {CandleLast?.CandleData?.StochSignal:N8}";
                             return false;
                         }
+
+                        if (!settings.IncreasingStochAboveOnly
+                            && !IsStochCurve(settings.IncreasingStochCandles, settings.IncreasingStochAccelerating))
+                            return false;
+
+                        if (!IsStochAboveMinimum(settings.IncreasingStochMinimumK))
+                            return false;
                         break;
                 }
             }
@@ -624,6 +776,83 @@ public class SignalCreateBase
         //    return false;
 
         return true;
+    }
+
+
+    /// <summary>
+    /// The longer form of CheckIncreasingStoch: %K rose (fell, for a short) on each of the last
+    /// <paramref name="candles"/> candles and, with <paramref name="accelerating"/>, every step was
+    /// bigger than the step before it. One candle without acceleration is the original rule, which
+    /// the caller has checked already. Sets ExtraText on a no.
+    /// </summary>
+    public bool IsStochCurve(int candles, bool accelerating)
+    {
+        if (candles <= 1 && !accelerating)
+            return true;
+        int count = Math.Max(1, candles);
+
+        // +1 for a long (%K has to rise), -1 for a short
+        double direction = SignalSide == CryptoTradeSide.Long ? 1 : -1;
+        double? previousStep = null;
+        MyData? walk = CandleLast;
+        for (int i = 0; i < count; i++)
+        {
+            if (!GetPrevCandle(walk, out MyData? prev) || prev == null)
+            {
+                ExtraText = $"Stoch curve: not enough candles ({i} of {count})";
+                return false;
+            }
+
+            double? k = walk!.CandleData?.StochOscillator;
+            double? kPrev = prev.CandleData?.StochOscillator;
+            if (k == null || kPrev == null)
+            {
+                ExtraText = "Stoch curve: no stochastic values";
+                return false;
+            }
+
+            // Walking back in time: this step has to be positive and smaller than the one after it
+            double step = direction * (k.Value - kPrev.Value);
+            if (step <= 0)
+            {
+                ExtraText = $"Stoch curve: %K did not move our way {i + 1} candle(s) back (step {direction * step:N2})";
+                return false;
+            }
+            if (accelerating && previousStep.HasValue && step >= previousStep.Value)
+            {
+                ExtraText = $"Stoch curve: step {direction * step:N2} not smaller than the later step {direction * previousStep.Value:N2}";
+                return false;
+            }
+
+            previousStep = step;
+            walk = prev;
+        }
+        return true;
+    }
+
+
+    /// <summary>
+    /// SettingsEntryConditions.IncreasingStochMinimumK: %K on CandleLast is at least
+    /// <paramref name="minimumK"/> for a long, at most 100 minus it for a short. Zero or less is off.
+    /// Sets ExtraText on a no.
+    /// </summary>
+    public bool IsStochAboveMinimum(decimal minimumK)
+    {
+        if (minimumK <= 0)
+            return true;
+
+        double? k = CandleLast?.CandleData?.StochOscillator;
+        if (k == null)
+        {
+            ExtraText = "Stoch minimum: no stochastic value";
+            return false;
+        }
+
+        double level = SignalSide == CryptoTradeSide.Long ? (double)minimumK : 100 - (double)minimumK;
+        bool ok = SignalSide == CryptoTradeSide.Long ? k.Value >= level : k.Value <= level;
+        if (!ok)
+            ExtraText = $"Stoch minimum: %K {k.Value:N2} not yet {(SignalSide == CryptoTradeSide.Long ? "above" : "below")} {level:N2}";
+        return ok;
     }
 
 
@@ -782,9 +1011,20 @@ public class SignalCreateBase
             bool isOverSold = candle is not null && candle.IsBelowBollingerBands(useHighLow) && candle.StochOversold();
             bool isOverBought = candle is not null && candle.IsAboveBollingerBands(useHighLow) && candle.StochOverbought();
 
+            // The swing is also over once the Stoch reached the other extreme, or the price reached the
+            // opposite band (either one is enough). Stoch and price rarely reach the opposite band on the same
+            // candle, so the full counter signal alone let a complete swing through (a dip of the
+            // previous move was taken as the previous signal).
+            // (StochOverbought/StochOversold answer true when the values are missing, hence the null checks.)
+            CryptoData? data = candle?.CandleData;
+
             if (side == CryptoTradeSide.Long)
             {
                 if (isOverBought) // Een short melding! Nee ongeldig!
+                    return null;
+                if (data?.StochOscillator is not null && data.StochSignal is not null && candle!.StochOverbought())
+                    return null;
+                if (candle is not null && candle.IsAboveBollingerBands(useHighLow))
                     return null;
                 if (skipCandleCount < 0 && isOverSold)
                     return candle;
@@ -792,6 +1032,10 @@ public class SignalCreateBase
             else
             {
                 if (isOverSold) // Een long melding! Nee ongeldig!
+                    return null;
+                if (data?.StochOscillator is not null && data.StochSignal is not null && candle!.StochOversold())
+                    return null;
+                if (candle is not null && candle.IsBelowBollingerBands(useHighLow))
                     return null;
                 if (skipCandleCount < 0 && isOverBought)
                     return candle;

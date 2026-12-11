@@ -104,6 +104,56 @@ public class MarketMoveTests : TestBase
     }
 
     [TestMethod]
+    public void Since_RemembersTheEntryHourAfterTheCandlesAreGone()
+    {
+        Build(hourlyPercent: -1);
+        CandleTime entry = Moment - 2400u;
+
+        // Asked an hour after the entry, while the entry hour is still in every candle list
+        double? early = MarketMove.Since(quote, entry, entry + 120u);
+        Assert.IsNotNull(early);
+
+        // The candle lists drop the entry hour, as the pruning of the emulator and the live scanner does
+        CandleTime fromHour = MarketMove.LastHourOpen(entry);
+        foreach (CryptoSymbol symbol in quote.SymbolList)
+            symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1h).CandleList.RemoveBefore(fromHour + 60u);
+
+        // An open position asks every whole hour
+        double? later = null;
+        for (CandleTime now = entry + 180u; now <= Moment; now += 60u)
+            later = MarketMove.Since(quote, entry, now);
+
+        Assert.IsNotNull(later, "the remembered entry hour keeps the market exit alive");
+        Assert.AreEqual((Math.Pow(0.99, 40) - 1) * 100, later.Value, 1e-3);
+    }
+
+    [TestMethod]
+    public void Since_WithoutAnEarlierAskTheMissingEntryHourIsNull()
+    {
+        Build(hourlyPercent: -1);
+        CandleTime entry = Moment - 2400u;
+        CandleTime fromHour = MarketMove.LastHourOpen(entry);
+        foreach (CryptoSymbol symbol in quote.SymbolList)
+            symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1h).CandleList.RemoveBefore(fromHour + 60u);
+
+        Assert.IsNull(MarketMove.Since(quote, entry, Moment));
+    }
+
+    [TestMethod]
+    public void Since_AnEntryHourNobodyAsksForIsForgotten()
+    {
+        Build(hourlyPercent: -1);
+        CandleTime entry = Moment - 2400u;
+        Assert.IsNotNull(MarketMove.Since(quote, entry, entry + 120u));
+        CandleTime fromHour = MarketMove.LastHourOpen(entry);
+        foreach (CryptoSymbol symbol in quote.SymbolList)
+            symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1h).CandleList.RemoveBefore(fromHour + 60u);
+
+        // More than a day without a position asking: the positions of that hour are gone
+        Assert.IsNull(MarketMove.Since(quote, entry, Moment));
+    }
+
+    [TestMethod]
     public void MarketExitDue_LongOnAFallShortOnARise()
     {
         Assert.IsTrue(CryptoScanner.Core.Trader.PositionMonitor.MarketExitDue(CryptoTradeSide.Long, -3.0, 3m));

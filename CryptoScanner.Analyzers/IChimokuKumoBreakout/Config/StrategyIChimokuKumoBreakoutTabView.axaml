@@ -19,9 +19,9 @@
             </StackPanel>
             <controls:ColumnFlowPanel>
                 <settings:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
-                <vm:StrategyIChimokuKumoBreakoutSettingsView DataContext="{Binding StrategyIChimokuKumoBreakoutSettingsViewModel}" />
                 <settings:IntervalView DataContext="{Binding IntervalViewModel}" />
                 <settings:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
+                <vm:StrategyIChimokuKumoBreakoutSettingsView DataContext="{Binding StrategyIChimokuKumoBreakoutSettingsViewModel}" />
             </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>

@@ -112,6 +112,36 @@ public class EntryFiltersTests : TestBase
     }
 
     [TestMethod]
+    public void BtcEmaSlope_FollowsTheEmaOfTheClosedCandles()
+    {
+        // BTC 8h closes rise by 10 per candle up to 4000: the EMA rises by about 10 per candle, 0.25%
+        Coin("BTC", 972, CryptoIntervalPeriod.interval8h, 10m);
+
+        double? slope = EntryFilters.BtcEmaSlope(quote, Moment, CryptoIntervalPeriod.interval8h, 20, 1);
+
+        Assert.IsNotNull(slope);
+        Assert.IsTrue(slope.Value > 0.2 && slope.Value < 0.3, $"slope {slope}");
+        // Over three candles about three times as much
+        double? three = EntryFilters.BtcEmaSlope(quote, Moment, CryptoIntervalPeriod.interval8h, 20, 3);
+        Assert.IsTrue(three!.Value > 2.5 * slope.Value && three.Value < 3.5 * slope.Value, $"three {three}");
+        // Too few candles for the period: no value, so nothing is blocked
+        Assert.IsNull(EntryFilters.BtcEmaSlope(quote, Moment, CryptoIntervalPeriod.interval8h, 400, 1));
+    }
+
+    [TestMethod]
+    public void BtcEma_SwitchesBetweenLongAndShort()
+    {
+        // BTC 8h closes fall by 1 per candle down to 700: slope about -0.14%
+        CryptoSymbol btc = Coin("BTC", 973, CryptoIntervalPeriod.interval8h, -1m);
+        SettingsCompiled longSide = new() { BtcEmaActive = true, BtcEmaInterval = CryptoIntervalPeriod.interval8h, BtcEmaPeriod = 10, BtcEmaCandles = 1, BtcEmaMinimum = -0.1m, BtcEmaMaximum = 100m };
+        SettingsCompiled shortSide = new() { BtcEmaActive = true, BtcEmaInterval = CryptoIntervalPeriod.interval8h, BtcEmaPeriod = 10, BtcEmaCandles = 1, BtcEmaMinimum = -100m, BtcEmaMaximum = -0.1m };
+
+        Assert.IsFalse(EntryFilters.Valid(btc, CryptoTradeSide.Long, Moment, longSide, out string reaction));
+        StringAssert.Contains(reaction, "BTC EMA10 slope");
+        Assert.IsTrue(EntryFilters.Valid(btc, CryptoTradeSide.Short, Moment, shortSide, out _));
+    }
+
+    [TestMethod]
     public void HigherInterval_RsiAndEma200()
     {
         CryptoSymbol rising = Coin("UP", 971, CryptoIntervalPeriod.interval1h, 1m);

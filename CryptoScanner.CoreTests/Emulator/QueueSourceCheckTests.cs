@@ -192,7 +192,9 @@ public class QueueSourceCheckTests : TestBase
         var changed = QueueSourceCheck.Compare(Snapshot(variant), source, "dbr");
 
         Assert.AreEqual(0, same.Differences.Count, string.Join("; ", same.Differences));
-        CollectionAssert.AreEquivalent(new List<string> { "Trading.StopLossLimitPercentage", "Trading.StopLossPercentage" }, Paths(changed));
+        //CollectionAssert.AreEquivalent(new List<string> { "Trading.StopLossLimitPercentage", "Trading.StopLossPercentage" }, Paths(changed));
+        // StopLossLimitPercentage was removed on 09-12-2026; only the stop itself differs now.
+        CollectionAssert.AreEquivalent(new List<string> { "Trading.StopLossPercentage" }, Paths(changed));
     }
 
 

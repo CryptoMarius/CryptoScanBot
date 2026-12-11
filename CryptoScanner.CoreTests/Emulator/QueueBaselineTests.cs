@@ -56,7 +56,7 @@ public class QueueBaselineTests : TestBase
             Assert.IsTrue(GlobalData.Settings.Signal.Short.MarketRsi.Active);
             Assert.AreEqual(new SettingsTextualMarketRsiCross().Active, GlobalData.Settings.Signal.Short.MarketRsiCross.Active);
             Assert.AreEqual(20m, GlobalData.Settings.Trading.StopLossPercentage);
-            Assert.AreEqual(21m, GlobalData.Settings.Trading.StopLossLimitPercentage);
+            //Assert.AreEqual(21m, GlobalData.Settings.Trading.StopLossLimitPercentage);
             Assert.IsTrue(GlobalData.Settings.Trading.Active);
             Assert.AreEqual(defaultSizeRatio, DbrPlugin.Settings.MaxCandleSizeRatio);
             Assert.AreEqual(new CryptoQuoteData { Name = "" }.EntryAmount, quote.EntryAmount);

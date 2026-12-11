@@ -1435,6 +1435,27 @@ public partial class CandleDatabase : IDisposable
     public static List<CryptoCandle> LoadCandlesInRange(SqliteConnection connection,
         CryptoSymbol symbol, CryptoInterval interval, uint fromMinutes, uint toMinutes)
     {
+        return LoadCandlesInRange(connection, symbol, interval, fromMinutes, toMinutes, 0, true);
+    }
+
+
+    /// <summary>
+    /// The stored candles in a range for a look at a run afterwards (the capital chart of the
+    /// emulator), so it does not stop at the clock of a replay that happens to be running: the stored
+    /// series of another run is no future of the run being replayed. With <paramref name="everyMinutes"/>
+    /// above 1 only the candle of the last minute of every block of that length, e.g. 60 for the value a
+    /// reader saw at each whole hour of a series stored per minute (the barometer candles).
+    /// </summary>
+    public static List<CryptoCandle> LoadStoredCandlesInRange(SqliteConnection connection,
+        CryptoSymbol symbol, CryptoInterval interval, uint fromMinutes, uint toMinutes, uint everyMinutes = 0)
+    {
+        return LoadCandlesInRange(connection, symbol, interval, fromMinutes, toMinutes, everyMinutes, false);
+    }
+
+
+    private static List<CryptoCandle> LoadCandlesInRange(SqliteConnection connection,
+        CryptoSymbol symbol, CryptoInterval interval, uint fromMinutes, uint toMinutes, uint everyMinutes, bool replayClock)
+    {
         // Unknown to this candle database = no candles were ever stored for it. Nothing to read.
         if (!TryGetLocalSymbolId(connection, symbol, out int localSymbolId))
             return [];
@@ -1450,8 +1471,13 @@ public partial class CandleDatabase : IDisposable
         // the last replayed minute. Without this guard, opening a position's chart after the run ended
         // (or for an older run, with the clock parked at a different run's end time) would silently clip
         // or empty the requested range against a stale "now" that has nothing to do with the query.
-        if (GlobalData.IsEmulatorMode && GlobalData.CurrentEmulatorRunId.HasValue)
+        bool clipToClock = replayClock && GlobalData.IsEmulatorMode && GlobalData.CurrentEmulatorRunId.HasValue;
+        //if (GlobalData.IsEmulatorMode && GlobalData.CurrentEmulatorRunId.HasValue)
+        if (clipToClock)
             cmd.CommandText += " and OpenTime <= $OpenTime ";
+        // The last minute of each block of everyMinutes (59, 119, ... for whole hours)
+        if (everyMinutes > 1)
+            cmd.CommandText += $" and OpenTime % {everyMinutes} = {everyMinutes - 1} ";
         cmd.CommandText += " ORDER BY OpenTime";
 
         var pSymbol = cmd.CreateParameter();
@@ -1474,7 +1500,8 @@ public partial class CandleDatabase : IDisposable
         pTo.Value = (long)toMinutes;
         cmd.Parameters.Add(pTo);
 
-        if (GlobalData.IsEmulatorMode && GlobalData.CurrentEmulatorRunId.HasValue)
+        //if (GlobalData.IsEmulatorMode && GlobalData.CurrentEmulatorRunId.HasValue)
+        if (clipToClock)
         {
             var pOpenTime = cmd.CreateParameter();
             pOpenTime.ParameterName = "$OpenTime";

@@ -26,12 +26,39 @@ namespace CryptoScanner.Emulator.Engine;
 internal sealed class MarketStateRecorder
 {
     private readonly CryptoQuoteData quoteData;
+    // Spelled out: CryptoExchange is also a namespace
+    private readonly Core.Model.CryptoExchange exchange;
     private readonly CryptoIntervalPeriod btcInterval;
     private readonly List<object?[]> rows = [];
 
+    // The barometer figures per whole hour (07-12-2026): every figure the strip under the capital
+    // line can show, on every interval the emulator measures, as the trader saw them. Before, that
+    // strip read the barometer candles of the candle store, which a later run over other coins or
+    // another volume threshold measures again and overwrites.
+    private static readonly (CryptoIntervalPeriod Period, string Name)[] BarometerIntervals =
+    [
+        (CryptoIntervalPeriod.interval15m, "15m"),
+        (CryptoIntervalPeriod.interval30m, "30m"),
+        (CryptoIntervalPeriod.interval1h, "1h"),
+        (CryptoIntervalPeriod.interval4h, "4h"),
+        (CryptoIntervalPeriod.interval1d, "1d"),
+    ];
+    private static readonly BarometerGraphValue[] BarometerFigures =
+    [
+        BarometerGraphValue.Average,
+        BarometerGraphValue.Median,
+        BarometerGraphValue.Rising,
+        BarometerGraphValue.Spread,
+        BarometerGraphValue.Movement,
+        BarometerGraphValue.BitcoinVersusMarket,
+    ];
+    private readonly List<object?[]> barometerRows = [];
+    private bool barometerSeen;
 
-    private MarketStateRecorder(CryptoQuoteData quoteData, CryptoIntervalPeriod btcInterval)
+
+    private MarketStateRecorder(Core.Model.CryptoExchange exchange, CryptoQuoteData quoteData, CryptoIntervalPeriod btcInterval)
     {
+        this.exchange = exchange;
         this.quoteData = quoteData;
         this.btcInterval = btcInterval;
     }
@@ -47,6 +74,9 @@ internal sealed class MarketStateRecorder
         CryptoQuoteData? quoteData = symbols.Select(symbol => symbol.QuoteData).FirstOrDefault(quote => quote != null);
         if (quoteData == null)
             return null;
+        Core.Model.CryptoExchange? exchange = symbols.Select(symbol => symbol.Exchange).FirstOrDefault(found => found != null) ?? GlobalData.ActiveExchange;
+        if (exchange == null)
+            return null;
 
         CryptoIntervalPeriod interval = CryptoIntervalPeriod.interval4h;
         SettingsCompiled? chosen = ActiveSettings().FirstOrDefault();
@@ -54,7 +84,7 @@ internal sealed class MarketStateRecorder
             interval = chosen.MarketStateInterval;
         else if (TradingConfig.Trading.TryGetValue(CryptoTradeSide.Long, out SettingsCompiled? longTrading))
             interval = longTrading.MarketStateInterval;
-        return new MarketStateRecorder(quoteData, interval);
+        return new MarketStateRecorder(exchange, quoteData, interval);
     }
 
 
@@ -78,12 +108,61 @@ internal sealed class MarketStateRecorder
         if (closeTime.Minutes % 60 != 0)
             return;
 
+        RecordBarometer(closeTime);
+
         MarketStateValue? value = MarketState.Calculate(quoteData, closeTime, btcInterval);
         if (value == null)
             return;
         rows.Add([closeTime.Minutes, Math.Round(value.Score, 1), Math.Round(value.BtcPart, 1),
             Math.Round(value.Breadth, 1), Math.Round(value.Market72h, 2)]);
     }
+
+
+    /// <summary>
+    /// The barometer figures of this hour from the measurement in memory, which BarometerReplay filled
+    /// for the minute that just closed (measured, or read back from a stored series). A figure that was
+    /// not measured stays null.
+    /// </summary>
+    private void RecordBarometer(CandleTime closeTime)
+    {
+        object?[] row = new object?[1 + BarometerIntervals.Length * BarometerFigures.Length];
+        row[0] = closeTime.Minutes;
+        int index = 1;
+        bool any = false;
+        foreach ((CryptoIntervalPeriod period, _) in BarometerIntervals)
+        {
+            CryptoBarometerData data = exchange.Data.GetBarometer(quoteData.Name, period);
+            // Only a measurement of the minute before this hour, not one left over from earlier
+            bool current = data.PriceDateTime.HasValue && data.PriceDateTime.Value.Minutes + 1 >= closeTime.Minutes;
+            foreach (BarometerGraphValue figure in BarometerFigures)
+            {
+                decimal? value = !current ? null : figure switch
+                {
+                    BarometerGraphValue.Average => data.PriceBarometer,
+                    BarometerGraphValue.Median => data.PriceMedian,
+                    BarometerGraphValue.Rising => data.PricePercentageRising,
+                    BarometerGraphValue.Spread => data.PriceSpread,
+                    BarometerGraphValue.Movement => data.PriceMovement,
+                    BarometerGraphValue.BitcoinVersusMarket => data.PriceBitcoinVersusMarket,
+                    _ => null,
+                };
+                if (value.HasValue)
+                {
+                    row[index] = Math.Round(value.Value, 3);
+                    any = true;
+                }
+                index++;
+            }
+        }
+        if (!any)
+            return;
+        barometerSeen = true;
+        barometerRows.Add(row);
+    }
+
+
+    /// <summary>The column name of a stored barometer figure: interval and figure, "4h.Average".</summary>
+    public static string BarometerColumn(string intervalName, BarometerGraphValue figure) => $"{intervalName}.{figure}";
 
 
     /// <summary>The band a side may trade in, or null when the market state does not limit that side.</summary>
@@ -101,18 +180,26 @@ internal sealed class MarketStateRecorder
     /// <summary>The recorded series as stored on the run row (compressed), or null when nothing was recorded.</summary>
     public string? ToJson()
     {
-        if (rows.Count == 0)
+        //if (rows.Count == 0)
+        //    return null;
+        if (rows.Count == 0 && !barometerSeen)
             return null;
 
         string interval = GlobalData.IntervalListPeriod.TryGetValue(btcInterval, out CryptoInterval? found) ? found.Name : btcInterval.ToString();
         string json = JsonSerializer.Serialize(new
         {
-            v = 1,
+            // v 2: the barometer figures per hour as well (07-12-2026)
+            v = 2,
             interval,
             @long = Band(CryptoTradeSide.Long),
             @short = Band(CryptoTradeSide.Short),
             cols = new[] { "time", "score", "btc", "breadth", "m72" },
             rows,
+            barometer = barometerSeen ? new
+            {
+                cols = new[] { "time" }.Concat(BarometerIntervals.SelectMany(i => BarometerFigures.Select(f => BarometerColumn(i.Name, f)))),
+                rows = barometerRows,
+            } : null,
         });
         return PositionDigest.Pack(json);
     }

@@ -39,7 +39,7 @@ public class WickFillsDcaAndStopLossTests : TestBase
     private List<CryptoTpEntry> _savedTpList = [];
     private List<CryptoDcaEntry> _savedDcaList = [];
     private decimal _savedStopLoss;
-    private decimal _savedStopLossLimit;
+    //private decimal _savedStopLossLimit;
     private bool _savedMoveSlToBreakEven;
     private bool _savedAddDustToTp;
     private decimal _savedMaxPositionDurationDays;
@@ -55,7 +55,7 @@ public class WickFillsDcaAndStopLossTests : TestBase
         _savedTpList = t.TpList;
         _savedDcaList = t.DcaList;
         _savedStopLoss = t.StopLossPercentage;
-        _savedStopLossLimit = t.StopLossLimitPercentage;
+        //_savedStopLossLimit = t.StopLossLimitPercentage;
         _savedMoveSlToBreakEven = t.MoveSlToBreakEven;
         _savedAddDustToTp = t.AddDustToTp;
         _savedMaxPositionDurationDays = t.MaxPositionDurationDays;
@@ -70,7 +70,7 @@ public class WickFillsDcaAndStopLossTests : TestBase
         t.TpList = _savedTpList;
         t.DcaList = _savedDcaList;
         t.StopLossPercentage = _savedStopLoss;
-        t.StopLossLimitPercentage = _savedStopLossLimit;
+        //t.StopLossLimitPercentage = _savedStopLossLimit;
         t.MoveSlToBreakEven = _savedMoveSlToBreakEven;
         t.AddDustToTp = _savedAddDustToTp;
         t.MaxPositionDurationDays = _savedMaxPositionDurationDays;
@@ -93,7 +93,7 @@ public class WickFillsDcaAndStopLossTests : TestBase
         for (int level = 1; level <= dcaLevels; level++)
             t.DcaList.Add(new CryptoDcaEntry { Factor = 200m * level, Percentage = 2m * level });
         t.StopLossPercentage = 4m;
-        t.StopLossLimitPercentage = 5m;
+        //t.StopLossLimitPercentage = 5m;
         t.MoveSlToBreakEven = false;
         t.AddDustToTp = false;
         t.MaxPositionDurationDays = 0;

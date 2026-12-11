@@ -10,19 +10,40 @@
     <HeaderedContentControl Classes="groupbox" Header="Stop loss">
         <StackPanel Margin="8" Spacing="12">
             
+            <!-- The unit of the stop loss (SettingsTrading.StopLossUnit) -->
+            <Grid ColumnDefinitions="Auto,*,190,Auto" RowDefinitions="Auto"
+                  ToolTip.Tip="Percentage: the stop loss below is a percentage beyond the deepest DCA, from the entry. Band widths: it is a number of Bollinger band widths of the signal candle beyond the break-even price (fees included) after the last DCA; it goes to the trader and to Altrady as a percentage from the entry.">
+                <TextBlock Grid.Column="0" Text="Stop loss in:" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12"/>
+                <ComboBox Grid.Column="2"
+                          ItemsSource="{Binding StopLossUnitList}"
+                          SelectedValue="{Binding StopLossUnit, Mode=TwoWay}"
+                          DisplayMemberBinding="{Binding Key}"
+                          SelectedValueBinding="{Binding Value}"
+                          FontSize="12"/>
+            </Grid>
+
             <!-- Stop Loss Percentage -->
             <Grid ColumnDefinitions="Auto,*,100,Auto" RowDefinitions="Auto">
                 <TextBlock Grid.Column="0" Text="Stop loss trigger %:"
+                           IsVisible="{Binding IsStopLossInPercentage}"
                            VerticalAlignment="Center"
                            Margin="0,0,12,0" FontSize="12"
                            ToolTip.Tip="Distance from the entry/DCA anchor at which the stop-limit order triggers."/>
+                <TextBlock Grid.Column="0" Text="Stop loss in band widths:"
+                           IsVisible="{Binding IsStopLossInBandWidths}"
+                           VerticalAlignment="Center"
+                           Margin="0,0,12,0" FontSize="12"
+                           ToolTip.Tip="The stop loss lies this many Bollinger band widths of the signal candle beyond the break-even price (fees included) after the last DCA. 0 = no stop loss of the trading settings."/>
                 <TextBox Grid.Column="2" 
                          Text="{Binding StopLossPercentage, Mode=TwoWay, StringFormat=N2}" 
                          Height="26" FontSize="12" Padding="6,2" CornerRadius="4" Margin="0,0,8,0"/>
-                <TextBlock Grid.Column="3" Text="%" VerticalAlignment="Center" FontSize="12"/>
+                <TextBlock Grid.Column="3" Text="%" IsVisible="{Binding IsStopLossInPercentage}" VerticalAlignment="Center" FontSize="12"/>
+                <TextBlock Grid.Column="3" Text="x" IsVisible="{Binding IsStopLossInBandWidths}" VerticalAlignment="Center" FontSize="12"/>
             </Grid>
 
             <!-- Stop Loss Limit Percentage -->
+            <!-- Stop loss worst fill % (StopLossLimitPercentage) was removed on 09-12-2026: nothing but a
+                 direct exchange order read it, the limit now always lies 1% beyond the stop.
             <Grid ColumnDefinitions="Auto,*,100,Auto" RowDefinitions="Auto">
                 <TextBlock Grid.Column="0" Text="Stop loss worst fill %:"
                            VerticalAlignment="Center"
@@ -33,6 +54,7 @@
                          Height="26" FontSize="12" Padding="6,2" CornerRadius="4" Margin="0,0,8,0"/>
                 <TextBlock Grid.Column="3" Text="%" VerticalAlignment="Center" FontSize="12" />
             </Grid>
+            -->
 
             <!-- Profit lock: move the SL to protect profit once the position is far enough in the green -->
             <CheckBox IsChecked="{Binding MoveSlToBreakEven, Mode=TwoWay}"

@@ -48,6 +48,18 @@
                 <TextBlock Grid.Column="3" Text="%" VerticalAlignment="Center" FontSize="12"/>
             </Grid>
 
+            <!-- Timeouts without a fill are deleted after this many hours -->
+            <Grid ColumnDefinitions="Auto,*,100,Auto" RowDefinitions="Auto"
+                  ToolTip.Tip="A position whose entry never filled ends as a timeout. It stays this many hours after it closed, so it can still be traced, and is then deleted. Only timeouts with nothing bought; a cancelled position and every position that traded stay. 0 keeps them.">
+                <TextBlock Grid.Column="0" Text="Remove timeouts after:"
+                           VerticalAlignment="Center"
+                           Margin="0,0,12,0" FontSize="12"/>
+                <TextBox Grid.Column="2"
+                         Text="{Binding RemoveTimeoutPositionsAfterHours, Mode=TwoWay}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4" Margin="0,0,8,0"/>
+                <TextBlock Grid.Column="3" Text="hours" VerticalAlignment="Center" FontSize="12"/>
+            </Grid>
+
         </StackPanel>
     </HeaderedContentControl>
 

@@ -24,6 +24,22 @@ public static class ChartEmptyReason
         if (candleCount > 0)
             return (null, null);
 
+        // Emulator with a run replaying: candles.db is only read up to the replay clock
+        // (CandleDatabase.LoadCandlesInRange), so the running run never sees ahead. A position after
+        // that moment then draws nothing, although its candles are in the file (07-12-2026).
+        if (positionWindow != null && GlobalData.IsEmulatorMode && GlobalData.CurrentEmulatorRunId.HasValue
+            && GlobalData.Clock.UtcNow < positionWindow.Value.DrawTo.ToDateTime())
+        {
+            return (
+                $"Run {GlobalData.CurrentEmulatorRunId.Value} is replaying right now and has only reached "
+                + $"{GlobalData.Clock.UtcNow.ToLocalTime():dd-MM-yyyy HH:mm}. While a run replays, the chart reads no "
+                + "candles after that moment, so the running run cannot see ahead. Open this position again "
+                + "once the replay has passed it or the run has finished.",
+                $"Looked for {interval.Name} candles between "
+                + $"{positionWindow.Value.DrawFrom.ToDateTime().ToLocalTime():dd-MM-yyyy HH:mm} and "
+                + $"{positionWindow.Value.DrawTo.ToDateTime().ToLocalTime():dd-MM-yyyy HH:mm}.");
+        }
+
         if (positionWindow != null)
         {
             // In a position window the candles come from candles.db, not from memory, so none of

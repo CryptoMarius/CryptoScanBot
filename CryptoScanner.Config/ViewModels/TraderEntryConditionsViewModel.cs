@@ -18,7 +18,28 @@ public partial class TraderEntryConditionsViewModel : ObservableObject
     private int _increasingMacdCandles = 0;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StochRiseEnabled))]
     private bool _checkIncreasingStoch = false;
+
+    // 0 or 1 = one candle, the original rule
+    [ObservableProperty]
+    private int _increasingStochCandles = 0;
+
+    // Every step of %K bigger than the one before it (a curve)
+    [ObservableProperty]
+    private bool _increasingStochAccelerating = false;
+
+    // %K at least this high on the step-in candle (short: at most 100 minus it), 0 = off
+    [ObservableProperty]
+    private decimal _increasingStochMinimumK = 0m;
+
+    // Only %K above %D (short: below) is required, %K does not have to rise (fall)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StochRiseEnabled))]
+    private bool _increasingStochAboveOnly = false;
+
+    // The candle count and the curve only matter while %K has to rise
+    public bool StochRiseEnabled => CheckIncreasingStoch && !IncreasingStochAboveOnly;
 
     [ObservableProperty]
     private bool _checkFurtherPriceMove = false;
@@ -87,6 +108,10 @@ public partial class TraderEntryConditionsViewModel : ObservableObject
         CheckIncreasingMacd = ec.CheckIncreasingMacd;
         IncreasingMacdCandles = ec.IncreasingMacdCandles;
         CheckIncreasingStoch = ec.CheckIncreasingStoch;
+        IncreasingStochCandles = ec.IncreasingStochCandles;
+        IncreasingStochAccelerating = ec.IncreasingStochAccelerating;
+        IncreasingStochMinimumK = ec.IncreasingStochMinimumK;
+        IncreasingStochAboveOnly = ec.IncreasingStochAboveOnly;
         CheckFurtherPriceMove = ec.CheckFurtherPriceMove;
         CheckTrendPrimaryDirection = ec.CheckTrendPrimaryDirection;
         TrendPrimaryDirectionCount = ec.TrendPrimaryDirectionCount;
@@ -119,6 +144,10 @@ public partial class TraderEntryConditionsViewModel : ObservableObject
         ec.CheckIncreasingMacd = CheckIncreasingMacd;
         ec.IncreasingMacdCandles = Math.Max(0, IncreasingMacdCandles);
         ec.CheckIncreasingStoch = CheckIncreasingStoch;
+        ec.IncreasingStochCandles = Math.Max(0, IncreasingStochCandles);
+        ec.IncreasingStochAccelerating = IncreasingStochAccelerating;
+        ec.IncreasingStochMinimumK = Math.Clamp(IncreasingStochMinimumK, 0m, 100m);
+        ec.IncreasingStochAboveOnly = IncreasingStochAboveOnly;
         ec.CheckFurtherPriceMove = CheckFurtherPriceMove;
         ec.CheckTrendPrimaryDirection = CheckTrendPrimaryDirection;
         ec.TrendPrimaryDirectionCount = TrendPrimaryDirectionCount;

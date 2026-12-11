@@ -19,14 +19,14 @@
             </StackPanel>
             <controls:ColumnFlowPanel>
                 <settings:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
+                <settings:IntervalView DataContext="{Binding IntervalViewModel}" />
+                <settings:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
                 <!-- The strategy's own group boxes stay together, in this order, in one column -->
                 <StackPanel>
                     <vm:StrategyVbsSettingsView DataContext="{Binding StrategyVbsSettingsViewModel}" />
                     <vm:StrategyVbsSettingsStopLossView DataContext="{Binding StrategyVbsSettingsViewModel}" />
                     <vm:StrategyVbsSettingsTakeProfitView DataContext="{Binding StrategyVbsSettingsViewModel}" />
                 </StackPanel>
-                <settings:IntervalView DataContext="{Binding IntervalViewModel}" />
-                <settings:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
             </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>

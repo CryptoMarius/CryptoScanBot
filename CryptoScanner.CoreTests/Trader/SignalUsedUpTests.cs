@@ -33,7 +33,8 @@ public class SignalUsedUpTests : TestBase
         IntervalId = interval.Id,
         Candle = null,
         Side = CryptoTradeSide.Long,
-        Strategy = "stobb.band",
+        //Strategy = "stobb.band",
+        Strategy = "stobb",
         SignalPrice = price,
     };
 

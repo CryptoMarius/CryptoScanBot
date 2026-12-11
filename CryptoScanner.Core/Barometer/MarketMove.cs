@@ -21,17 +21,91 @@ namespace CryptoScanner.Core.Barometer;
 /// barometer. The results are cached per quote for the current hour, so every open position that
 /// asks within that hour shares the work.
 /// </para>
+/// <para>
+/// The 1h closes of an entry hour are remembered from the first time a position asks for it
+/// (07-12-2026), so the move can still be measured after the candle lists have dropped that hour.
+/// While the candles are there the outcome is the same as reading them directly.
+/// </para>
 /// </summary>
 public static class MarketMove
 {
     /// <summary>Fewer coins than this and there is no market move, the same floor the barometer uses.</summary>
     public const int MinimumSymbols = 5;
 
+    /// <summary>
+    /// How long a remembered entry hour is kept after the last position asked for it. Every open
+    /// position asks once per whole hour, so an entry hour nobody asked for during this long belongs
+    /// to positions that are gone.
+    /// </summary>
+    private const uint RememberedHourGraceMinutes = 24 * 60;
+
+    /// <summary>
+    /// The 1h closes of one entry hour, kept from the first time a position asked for it. The candle
+    /// lists only keep a limited depth (the emulator about 270 hours, pruned per chunk; the live
+    /// scanner 500): without this, a position open longer than that lost its market exit, because
+    /// fewer than <see cref="MinimumSymbols"/> coins still had the entry hour (run 2592, RAVEUSDT,
+    /// open from 02-03 to 09-04-2026, did not leave on the -3.3% of 02-04 04:00).
+    /// </summary>
+    private sealed class RememberedHour
+    {
+        public readonly Dictionary<string, double> Closes = [];
+        public CandleTime LastUsed;
+    }
+
     private sealed class QuoteCache
     {
         public readonly object Gate = new();
         public CandleTime NowHourOpen = CandleTime.MinValue;
         public Dictionary<CandleTime, double?> SinceHour = [];
+        public Dictionary<CandleTime, RememberedHour> EntryHours = [];
+        public Dictionary<CandleTime, RememberedHour> BtcEntryHours = [];
+    }
+
+
+    /// <summary>
+    /// The 1h close of <paramref name="symbol"/> at <paramref name="hour"/>: from the candle list while
+    /// it is there (and then remembered), otherwise the remembered close.
+    /// </summary>
+    private static bool TryGetEntryClose(CryptoCandleList candles, CryptoSymbol symbol, CandleTime hour,
+        RememberedHour remembered, out double close)
+    {
+        if (candles.TryGetValue(hour, out CryptoCandle candle) && candle.Close > 0)
+        {
+            close = (double)candle.Close;
+            remembered.Closes[symbol.Name] = close;
+            return true;
+        }
+        return remembered.Closes.TryGetValue(symbol.Name, out close);
+    }
+
+
+    /// <summary>The remembered entry hour, created on first use, marked as used at <paramref name="nowHour"/>.</summary>
+    private static RememberedHour Remember(Dictionary<CandleTime, RememberedHour> hours, CandleTime fromHour, CandleTime nowHour)
+    {
+        if (!hours.TryGetValue(fromHour, out RememberedHour? remembered))
+        {
+            remembered = new RememberedHour();
+            hours[fromHour] = remembered;
+        }
+        remembered.LastUsed = nowHour;
+        return remembered;
+    }
+
+
+    /// <summary>Forget the entry hours no position asked for during <see cref="RememberedHourGraceMinutes"/>.</summary>
+    private static void ForgetUnused(Dictionary<CandleTime, RememberedHour> hours, CandleTime nowHour)
+    {
+        if (nowHour.Minutes <= RememberedHourGraceMinutes)
+            return;
+        CandleTime limit = new(nowHour.Minutes - RememberedHourGraceMinutes);
+        List<CandleTime> stale = [];
+        foreach (var pair in hours)
+        {
+            if (pair.Value.LastUsed < limit)
+                stale.Add(pair.Key);
+        }
+        foreach (CandleTime key in stale)
+            hours.Remove(key);
     }
 
     private static readonly ConcurrentDictionary<string, QuoteCache> Caches = new();
@@ -67,7 +141,10 @@ public static class MarketMove
             {
                 cache.NowHourOpen = nowHour;
                 cache.SinceHour.Clear();
+                ForgetUnused(cache.EntryHours, nowHour);
+                ForgetUnused(cache.BtcEntryHours, nowHour);
             }
+            RememberedHour remembered = Remember(cache.EntryHours, fromHour, nowHour);
             if (cache.SinceHour.TryGetValue(fromHour, out double? cached))
                 return cached;
 
@@ -81,10 +158,16 @@ public static class MarketMove
                     continue;
 
                 CryptoCandleList candles = symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1h).CandleList;
-                if (candles.TryGetValue(fromHour, out CryptoCandle from) && from.Close > 0
+                //if (candles.TryGetValue(fromHour, out CryptoCandle from) && from.Close > 0
+                //    && candles.TryGetValue(nowHour, out CryptoCandle now))
+                //{
+                //    sum += ((double)now.Close / (double)from.Close - 1.0) * 100.0;
+                //    count++;
+                //}
+                if (TryGetEntryClose(candles, symbol, fromHour, remembered, out double fromClose)
                     && candles.TryGetValue(nowHour, out CryptoCandle now))
                 {
-                    sum += ((double)now.Close / (double)from.Close - 1.0) * 100.0;
+                    sum += ((double)now.Close / fromClose - 1.0) * 100.0;
                     count++;
                 }
             }
@@ -110,9 +193,25 @@ public static class MarketMove
         if (exchange == null || !exchange.TryGetSymbolByPair("BTC" + quoteData.Name, out CryptoSymbol? btc))
             return null;
         CryptoCandleList candles = btc.GetSymbolInterval(CryptoIntervalPeriod.interval1h).CandleList;
-        if (candles.TryGetValue(fromHour, out CryptoCandle from) && from.Close > 0 && candles.TryGetValue(nowHour, out CryptoCandle now))
-            return ((double)now.Close / (double)from.Close - 1.0) * 100.0;
-        return null;
+        //if (candles.TryGetValue(fromHour, out CryptoCandle from) && from.Close > 0 && candles.TryGetValue(nowHour, out CryptoCandle now))
+        //    return ((double)now.Close / (double)from.Close - 1.0) * 100.0;
+        //return null;
+        QuoteCache cache = Caches.GetOrAdd(quoteData.Name, _ => new QuoteCache());
+        lock (cache.Gate)
+        {
+            // The same hour change as in Since: with the BTC exit Since is never asked
+            if (cache.NowHourOpen != nowHour)
+            {
+                cache.NowHourOpen = nowHour;
+                cache.SinceHour.Clear();
+                ForgetUnused(cache.EntryHours, nowHour);
+                ForgetUnused(cache.BtcEntryHours, nowHour);
+            }
+            RememberedHour remembered = Remember(cache.BtcEntryHours, fromHour, nowHour);
+            if (TryGetEntryClose(candles, btc, fromHour, remembered, out double fromClose) && candles.TryGetValue(nowHour, out CryptoCandle now))
+                return ((double)now.Close / fromClose - 1.0) * 100.0;
+            return null;
+        }
     }
 
 

@@ -164,7 +164,9 @@ public static class AltradyTradeSetup
 
         // DCA levels, without the ones beyond a stop the strategy set itself (the webhook skips those
         // as well: the stop triggers before they could fill)
-        List<CryptoDcaEntry> dcaList = trading.DcaList
+        //List<CryptoDcaEntry> dcaList = trading.DcaList
+        // The global ladder in band widths (Trading.DcaUnit) on the band width of the signal candle
+        List<CryptoDcaEntry> dcaList = Trader.BandLevels.TradingDcaList(trading, signal.BollingerBandsPercentage)
             .Where(dca => !(signal.SlPercentage.HasValue && dca.Percentage >= signal.SlPercentage.Value))
             .ToList();
 
@@ -192,7 +194,7 @@ public static class AltradyTradeSetup
         if (signal.SlPercentage is decimal slPercentage)
             stopPercentage = slPercentage;
         // 02-11-2026: not for a strategy without a stop loss (fvgladder), the same as the webhook
-        else if (!RegisterAlgorithms.HasNoStopLoss(signal.Strategy) && trading.StopLossPercentage > 0)
+        else if (!RegisterAlgorithms.HasNoStopLoss(signal.Strategy) && trading.StopLossPercentage > 0 && trading.StopLossUnit == CryptoLevelUnit.Percentage)
             stopPercentage = (dcaList.Count > 0 ? dcaList.Max(dca => dca.Percentage) : 0m) + trading.StopLossPercentage;
         if (stopPercentage.HasValue)
         {

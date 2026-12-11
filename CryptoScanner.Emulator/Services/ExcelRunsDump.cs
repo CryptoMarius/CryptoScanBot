@@ -49,9 +49,9 @@ public class ExcelRunsDump : ExcelBase
         string[] headers =
         [
             "Id", "Label", "From", "To", "Days", "Started", "Finished", "Duration", "Build", "Result",
-            "Signals", "Positions", "Open", "Won", "Lost", "Timeout", "Cancelled", "Win %",
+            "Signals", "Positions", "Open", "Won", "Lost", "Timeout", "Cancelled", "Expired", "Win %",
             "Profit", "Unrealized PnL", "Total PnL", "Total PnL Long", "Total PnL Short", "Profit %",
-            "Invested", "Peak cap.", "Peak pos", "Peak %", "Drawdown %", "Drawdown USDT",
+            "Invested", "Peak cap.", "Peak pos", "Peak %", "Drawdown %", "Drawdown USDT", "Ulcer index",
             "Start cap.", "End cap.", "Return %", "Recovery factor", "Counts", "Without best 10",
             "Exposure %", "RAR %", "Capital use estimated",
             "Long", "Profit long", "Short", "Profit short", "Average win", "Average loss", "Best case", "Worst case",
@@ -85,6 +85,7 @@ public class ExcelRunsDump : ExcelBase
             WriteCell(sheet, column++, row, r.PositionsTimeout);
             // Part of Positions next to Open, Won, Lost and Timeout (31-10-2026)
             WriteCell(sheet, column++, row, r.PositionsCancelled);
+            WriteCell(sheet, column++, row, r.PositionsExpired);
             WriteCell(sheet, column++, row, r.WinPercentage, CellStyleAmount);
 
             WriteCell(sheet, column++, row, r.Profit, CellStyleAmount);
@@ -100,6 +101,7 @@ public class ExcelRunsDump : ExcelBase
             WriteCell(sheet, column++, row, r.PeakProfitPercentage, CellStyleAmount);
             WriteCell(sheet, column++, row, r.MaxDrawdownPercentage, CellStyleAmount);
             WriteCell(sheet, column++, row, r.OpenDrawdown, CellStyleAmount);
+            WriteCell(sheet, column++, row, r.UlcerIndex, CellStyleAmount);
 
             // Same rule as the grid: start/end capital and return only mean something with asset management on
             WriteCell(sheet, column++, row, r.TotalStartCapital, CellStyleAmount);

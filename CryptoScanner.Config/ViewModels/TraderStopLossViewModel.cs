@@ -20,8 +20,29 @@ public partial class TraderStopLossViewModel : ObservableObject
     [ObservableProperty]
     private decimal _stopLossPercentage = 0m; // decimal (EXACT match)
 
+    // Percentage: the stop-loss is a percentage; BandWidths: a number of Bollinger band widths beyond
+    // the break-even price after the last DCA (SettingsTrading.StopLossUnit)
     [ObservableProperty]
-    private decimal _stopLossLimitPercentage = 0m; // decimal (EXACT match)
+    private CryptoLevelUnit _stopLossUnit = CryptoLevelUnit.Percentage;
+
+    public Dictionary<string, CryptoLevelUnit> StopLossUnitList { get; } = new()
+    {
+        { "Percentage", CryptoLevelUnit.Percentage },
+        { "Band widths", CryptoLevelUnit.BandWidths },
+    };
+
+    public bool IsStopLossInPercentage => StopLossUnit == CryptoLevelUnit.Percentage;
+    public bool IsStopLossInBandWidths => StopLossUnit == CryptoLevelUnit.BandWidths;
+
+    partial void OnStopLossUnitChanged(CryptoLevelUnit value)
+    {
+        OnPropertyChanged(nameof(IsStopLossInPercentage));
+        OnPropertyChanged(nameof(IsStopLossInBandWidths));
+    }
+
+    //[ObservableProperty]
+    //private decimal _stopLossLimitPercentage = 0m; // decimal (EXACT match)
+    // StopLossLimitPercentage (Stop loss worst fill %) was removed on 09-12-2026.
 
     [ObservableProperty]
     private bool _moveSlToBreakEven = false;
@@ -100,7 +121,8 @@ public partial class TraderStopLossViewModel : ObservableObject
     public void LoadConfig(SettingsTrading settings)
     {
         StopLossPercentage = settings.StopLossPercentage;
-        StopLossLimitPercentage = settings.StopLossLimitPercentage;
+        StopLossUnit = settings.StopLossUnit;
+        //StopLossLimitPercentage = settings.StopLossLimitPercentage;
         MoveSlToBreakEven = settings.MoveSlToBreakEven;
         MoveSlToBreakEvenPercentage = settings.MoveSlToBreakEvenPercentage;
         MoveSlToBreakEvenSlPercentage = settings.MoveSlToBreakEvenSlPercentage;
@@ -111,7 +133,8 @@ public partial class TraderStopLossViewModel : ObservableObject
     public void SaveConfig(SettingsTrading settings)
     {
         settings.StopLossPercentage = StopLossPercentage;
-        settings.StopLossLimitPercentage = StopLossLimitPercentage;
+        settings.StopLossUnit = StopLossUnit;
+        //settings.StopLossLimitPercentage = StopLossLimitPercentage;
         settings.MoveSlToBreakEven = MoveSlToBreakEven;
         settings.MoveSlToBreakEvenPercentage = MoveSlToBreakEvenPercentage;
         settings.MoveSlToBreakEvenSlPercentage = MoveSlToBreakEvenSlPercentage;

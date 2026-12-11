@@ -88,6 +88,30 @@ public partial class RunResultsView : UserControl
 
         // The Capital tab shows the curve of the selected run
         RunsGrid.SelectionChanged += OnRunsGridSelectionChanged;
+
+        // The * key asks for a run Id and selects that run (09-12-2026)
+        HookGoToRunKey(this, () => DataContext is RunResultsViewModel viewModel ? viewModel.SelectRunById : null);
+
+        // The Previous / Next buttons of the Capital tab move the selection of this grid
+        DataContextChanged += (_, _) =>
+        {
+            if (_selectRowViewModel != null)
+                _selectRowViewModel.SelectRowRequested -= OnSelectRowRequested;
+            _selectRowViewModel = DataContext as RunResultsViewModel;
+            if (_selectRowViewModel != null)
+                _selectRowViewModel.SelectRowRequested += OnSelectRowRequested;
+        };
+    }
+
+    // The view model whose SelectRowRequested this view listens to (kept to unsubscribe it again).
+    private RunResultsViewModel? _selectRowViewModel;
+
+
+    private void OnSelectRowRequested(RunRow row)
+    {
+        RunsGrid.SelectedItem = row;
+        if (this.IsAttachedToVisualTree())
+            RunsGrid.ScrollIntoView(row, null);
     }
 
 
@@ -618,8 +642,8 @@ public partial class RunResultsView : UserControl
         // Header row — same order and names as the grid columns.
         // Since 31-10-2026 also Cancelled (after Timeout) and Capital use estimated (after RAR %): the
         // "ca." mark of the grid no longer goes along inside the cells.
-        sb.AppendLine("Id\tLabel\tPeriod\tStarted\tBuild\tFinished\tDuration\tResult\tSignals\tPositions\tOpen\tWon\tLost\tTimeout\tCancelled\tWin%\tProfit\tUnrealized PnL\tTotal PnL\tTotal PnL Long\tTotal PnL Short\tProfit%\tInvested\t" +
-            "Peak cap.\tPeak pos\tPeak %\tDrawdown %\tStart cap.\tEnd cap.\tReturn %\tRecovery factor\tCounts\tWithout best 10\tExposure %\tRAR %\tCapital use estimated\tLong\tProfit long\tShort\tProfit short\tBest case\tWorst case\tAvg dur.\tMin dur.\tMax dur.");
+        sb.AppendLine("Id\tLabel\tPeriod\tStarted\tBuild\tFinished\tDuration\tResult\tSignals\tPositions\tOpen\tWon\tLost\tTimeout\tCancelled\tExpired\tWin%\tProfit\tUnrealized PnL\tTotal PnL\tTotal PnL Long\tTotal PnL Short\tProfit%\tInvested\t" +
+            "Peak cap.\tPeak pos\tPeak %\tDrawdown %\tUlcer index\tStart cap.\tEnd cap.\tReturn %\tRecovery factor\tCounts\tWithout best 10\tExposure %\tRAR %\tCapital use estimated\tLong\tProfit long\tShort\tProfit short\tBest case\tWorst case\tAvg dur.\tMin dur.\tMax dur.");
 
         // The cells the way the Excel export writes them (31-10-2026): figures as plain numbers on
         // 0..100 with two decimals, no "%" or "ca." in the cell, empty instead of a dash, durations in
@@ -642,6 +666,7 @@ public partial class RunResultsView : UserControl
             sb.Append(r.PositionsLost).Append('\t');
             sb.Append(r.PositionsTimeout).Append('\t');
             sb.Append(r.PositionsCancelled).Append('\t');
+            sb.Append(r.PositionsExpired).Append('\t');
             sb.Append(CopyNumber(r.WinPercentage)).Append('\t');
             sb.Append(CopyNumber(r.Profit)).Append('\t');
             sb.Append(CopyNumber(r.UnrealizedPnl)).Append('\t');
@@ -654,6 +679,7 @@ public partial class RunResultsView : UserControl
             sb.Append(r.PeakPositions).Append('\t');
             sb.Append(CopyNumber(r.PeakProfitPercentage)).Append('\t');
             sb.Append(CopyNumber(r.MaxDrawdownPercentage)).Append('\t');
+            sb.Append(CopyNumber(r.UlcerIndex)).Append('\t');
             // Same rule as the grid and the Excel export: end capital and return only with asset management on
             sb.Append(CopyNumber(r.TotalStartCapital)).Append('\t');
             sb.Append(CopyNumber(r.HasCapitalReturn ? r.EndCapital : null)).Append('\t');
@@ -810,6 +836,46 @@ public partial class RunResultsView : UserControl
         if (GlobalData.CurrentEmulatorRunId != null)
             return true;
         return TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel { IsRunning: true };
+    }
+
+
+    /// <summary>
+    /// Hooks the * key on <paramref name="view"/> (09-12-2026): a dialog asks for the Id of a run and
+    /// <paramref name="goTo"/> goes there. A * typed into a text box (the filter) stays a *.
+    /// </summary>
+    internal static void HookGoToRunKey(Control view, Func<Func<int, string?>?> goTo)
+    {
+        view.AddHandler(TextInputEvent, async (_, e) =>
+        {
+            if (e.Text != "*" || e.Source is TextBox || goTo() is not { } go || TopLevel.GetTopLevel(view) is not Window owner)
+                return;
+            e.Handled = true;
+            await AskAndGoToRunAsync(owner, go);
+        }, RoutingStrategies.Tunnel);
+    }
+
+
+    /// <summary>Asks for a run Id until it is found or the dialog is cancelled.</summary>
+    private static async Task AskAndGoToRunAsync(Window owner, Func<int, string?> goTo)
+    {
+        string prompt = "Id of the run:";
+        while (true)
+        {
+            string? text = await PromptTextAsync(owner, "Go to run", prompt, "");
+            if (text == null)
+                return;
+            text = text.Trim().TrimStart('#');
+            if (!int.TryParse(text, out int runId) || runId <= 0)
+            {
+                prompt = $"'{text}' is not a run Id. Id of the run:";
+                continue;
+            }
+            string? problem = goTo(runId);
+            // Hidden by the filter still went to the Capital tab: nothing more to ask
+            if (problem == null || problem.Contains("filter"))
+                return;
+            prompt = $"{problem} Id of the run:";
+        }
     }
 
 

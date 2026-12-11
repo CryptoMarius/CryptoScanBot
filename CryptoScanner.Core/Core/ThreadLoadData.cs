@@ -409,6 +409,9 @@ public class ThreadLoadData
                 PositionTools.LoadOpenPositionsFromDatabase(databaseThread);
                 await TradeTools.CheckOpenPositions();
 
+                // Timeouts without a fill that are older than Trading.RemoveTimeoutPositionsAfterHours
+                PositionTools.RemoveExpiredTimeoutPositions(databaseThread, force: true);
+
 
 
                 if (GlobalData.TradingApi.Key != "")

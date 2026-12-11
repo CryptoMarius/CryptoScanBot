@@ -95,10 +95,10 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTemplateColumn Header="Pos" Width="55" SortMemberPath="PositionCount">
+                <DataGridTemplateColumn Header="Pos" Width="55" SortMemberPath="FilledPositionCount">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding PositionCount}"/>
+                            <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding FilledPositionCount}"/>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
@@ -136,6 +136,15 @@
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding PositionsCancelled}"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <!-- Closed at market because the maximum duration ran out (status Expired, 10-12-2026).
+                     They traded, so they are part of Won and Lost as well, not an extra share of Pos. -->
+                <DataGridTemplateColumn Header="Expired" Width="65" SortMemberPath="PositionsExpired">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding PositionsExpired}"/>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
@@ -232,6 +241,15 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
+                <!-- The Ulcer Index of the daily account values: unlike Drawdown %, which only sees the
+                     worst day, it also grows with how long the account stayed under water. -->
+                <DataGridTemplateColumn Header="Ulcer index" Width="85" SortMemberPath="UlcerIndex">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding UlcerIndexText}"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <!-- The run against the money it started with. Only filled when asset management was
                      on: with it off the start capital never bounded what was traded, and a percentage
                      of it would say nothing. Not per day - compared runs cover the same period. -->
@@ -266,6 +284,13 @@
                         <DataTemplate>
                             <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding RecoveryFactorText}"
                                        Opacity="{Binding RecoveryFactorOpacity}" ToolTip.Tip="{Binding RecoveryFactorReason}"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Score" Width="60" SortMemberPath="Score">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding ScoreText}"/>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

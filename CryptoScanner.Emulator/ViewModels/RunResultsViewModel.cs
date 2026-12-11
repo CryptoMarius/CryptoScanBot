@@ -86,6 +86,13 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     // Positions replaced by a newer signal before their entry filled (status Cancelled). Counted in
     // PositionCount but in none of Open, Won, Lost and Timeout, so without this column Pos did not add up.
     public int PositionsCancelled { get; set; }
+    // Closed at market because the maximum duration ran out; part of Won and Lost (database version 119)
+    public int PositionsExpired { get; set; }
+
+    // The positions that really entered: Open + Won + Lost. PositionCount also holds the entries that
+    // never filled (Timeout, Cancelled), a third of it on a stobb run with a 3 candle limit, so the
+    // Pos column, its sort and the "pos" filter word show this count instead (10-12-2026).
+    public int FilledPositionCount => PositionsOpen + PositionsWon + PositionsLost;
     public decimal Profit { get; set; }
 
     // Summed invested capital of the run's closed positions. Nullable in the DB for legacy runs
@@ -111,6 +118,10 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     // The same fall in USDT, open positions valued at the price of the day (database version 103).
     // Null for older runs, whose daily values are gone.
     public decimal? OpenDrawdown { get; set; }
+
+    // The Ulcer Index of the daily account values (database version 118): how deep AND how long the
+    // account was under water. Null for runs without an equity curve.
+    public decimal? UlcerIndex { get; set; }
 
     // The closed profit without the ten best trades (database version 104, RunRiskMetrics): how many
     // trades the result rests on. Null when the run had no closed trades or no position digest.
@@ -248,6 +259,28 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     /// <summary>Greys out the recovery factor of a run that does not count.</summary>
     public double RecoveryFactorOpacity => RecoveryFactorCounts ? 1.0 : 0.4;
 
+    // The score of the run among the runs the grid shows now (RunResultsViewModel.ComputeScores).
+    // A method sets it, not a setter: CopyFrom copies every property with a setter from a freshly
+    // read row, which has no score.
+    private decimal? _score;
+
+    /// <summary>
+    /// 0..100: the average of where the run stands, among the runs that pass the filter, on the total
+    /// result (higher is better), the recovery factor (higher) and the Ulcer index (lower). Null for
+    /// a run whose recovery factor does not count, or that is filtered out.
+    /// </summary>
+    public decimal? Score => _score;
+    public string ScoreText => _score.HasValue ? _score.Value.ToString("N0") : "—";
+
+    internal void SetScore(decimal? score)
+    {
+        if (_score == score)
+            return;
+        _score = score;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Score)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(ScoreText)));
+    }
+
     /// <summary>
     /// Return over the capital that was actually tied up: 100 * Profit / PeakInvested. This is the
     /// percentage that means something — <see cref="ProfitPercentage"/> divides by the summed stake,
@@ -327,6 +360,7 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     public string EndCapitalText => HasCapitalReturn ? EndCapital.ToString("N2") : "—";
     public string CapitalReturnPercentageText => HasCapitalReturn ? CapitalReturnPercentage.ToString("N2") + "%" : "—";
     public string RecoveryFactorText => RecoveryFactor.HasValue ? RecoveryFactor.Value.ToString("N2") : "—";
+    public string UlcerIndexText => UlcerIndex.HasValue ? UlcerIndex.Value.ToString("N2") : "—";
     public string ProfitWithoutBestTenText => ProfitWithoutBestTen.HasValue ? ProfitWithoutBestTen.Value.ToString("N2") : "—";
     public string ExposurePercentageText => CapitalUseText(ExposurePercentage);
     public string RiskAdjustedReturnText => CapitalUseText(RiskAdjustedReturn);
@@ -455,7 +489,70 @@ public partial class RunResultsViewModel : ObservableObject
     public event Action<int>? RunSelected;
 
     /// <summary>Called by the grid when its selected row changes.</summary>
-    public void OnRunSelected(int runId) => RunSelected?.Invoke(runId);
+    public void OnRunSelected(int runId)
+    {
+        _lastSelectedRunId = runId;
+        RunSelected?.Invoke(runId);
+    }
+
+    // The run last passed on through OnRunSelected; tells SelectAdjacentRun whether the grid
+    // already passed on the row it was asked to select.
+    private int? _lastSelectedRunId;
+
+    /// <summary>Asks the grid to select (and scroll to) a row; handled by the view.</summary>
+    public event Action<RunRow>? SelectRowRequested;
+
+
+    /// <summary>
+    /// The Previous / Next buttons of the Capital tab: selects the row above (step -1) or below
+    /// (step +1) the given run, in the order the grid shows now, with its sort and filter. At the
+    /// top or bottom nothing changes. A run that is not in the grid (filtered out) starts at the
+    /// first row.
+    /// </summary>
+    public void SelectAdjacentRun(int currentRunId, int step)
+    {
+        // In the order of the grid again (09-12-2026): walking down a grid sorted on profit is the point.
+        // The buttons are called Up / Down now; "Previous" read as the lower run Id.
+        //List<RunRow> rows = RunsView.Cast<RunRow>().OrderBy(r => r.Id).ToList();
+        List<RunRow> rows = RunsView.Cast<RunRow>().ToList();
+        if (rows.Count == 0)
+            return;
+
+        int index = rows.FindIndex(r => r.Id == currentRunId);
+        int target = index < 0 ? 0 : index + step;
+        if (target < 0 || target >= rows.Count)
+            return;
+
+        RunRow row = rows[target];
+        SelectRowRequested?.Invoke(row);
+        // The grid passes the new row on through OnRunSelected; when it did not (no view attached,
+        // or the row was already selected) the Capital tab is told directly.
+        if (_lastSelectedRunId != row.Id)
+            OnRunSelected(row.Id);
+    }
+
+    /// <summary>
+    /// The * key in the grid or on the Capital tab (09-12-2026): selects the run with this Id and
+    /// scrolls to it. A run hidden by the filter is not in the grid, but the Capital tab shows it all
+    /// the same. Returns null when done, or why not.
+    /// </summary>
+    public string? SelectRunById(int runId)
+    {
+        RunRow? row = RunsView.Cast<RunRow>().FirstOrDefault(r => r.Id == runId);
+        if (row != null)
+        {
+            SelectRowRequested?.Invoke(row);
+            if (_lastSelectedRunId != row.Id)
+                OnRunSelected(row.Id);
+            return null;
+        }
+        if (Runs.Any(r => r.Id == runId))
+        {
+            OnRunSelected(runId);
+            return $"Run #{runId} is hidden by the filter of the grid; the Capital tab shows it.";
+        }
+        return $"There is no run #{runId}.";
+    }
 
     // Ticks while the Results tab is alive; each tick refreshes only the active run's row (no-op when no
     // run is running). 15s is plenty — the user wants "a bit more than the progress bar", not a live feed.
@@ -539,6 +636,7 @@ public partial class RunResultsViewModel : ObservableObject
                 // collection took the selection away from the running row every 20 seconds, so a
                 // context-menu action on it did nothing or hit another row.
                 existing.CopyFrom(fresh);
+                UpdateScores();
                 if (!MatchesFilter(existing))
                     RunsView.Refresh();
             }
@@ -551,11 +649,15 @@ public partial class RunResultsViewModel : ObservableObject
                 // the filtered grid was empty. The view never sees this swap; it only needs to know
                 // when the fresh row would now pass the filter.
                 Runs.ReplaceWithoutNotify(Runs.IndexOf(existing), fresh);
+                UpdateScores();
                 if (MatchesFilter(fresh))
                     RunsView.Refresh();
             }
             else
+            {
                 Runs.Insert(0, fresh);                 // run started after the grid loaded (newest first)
+                UpdateScores();
+            }
         }
         catch
         {
@@ -576,9 +678,9 @@ public partial class RunResultsViewModel : ObservableObject
     /// </summary>
     private const string RunSelect =
         "SELECT r.Id, r.StartedAt, r.FinishedAt, r.BuildStamp, r.Label, r.FromDate, r.ToDate, r.Result, " +
-        "       r.SignalCount, r.PositionCount, r.PositionsOpen, r.PositionsWon, r.PositionsLost, r.PositionsTimeout, r.PositionsCancelled, r.Profit, r.Invested, " +
+        "       r.SignalCount, r.PositionCount, r.PositionsOpen, r.PositionsWon, r.PositionsLost, r.PositionsTimeout, r.PositionsCancelled, r.PositionsExpired, r.Profit, r.Invested, " +
         "       r.PeakInvested, r.PeakPositions, r.MaxDrawdownPercentage, r.PositionsLong, r.PositionsShort, r.ProfitLong, r.ProfitShort, " +
-        "       r.UnrealizedPnlLong, r.UnrealizedPnlShort, r.OpenDrawdown, r.ProfitWithoutBestTen, " +
+        "       r.UnrealizedPnlLong, r.UnrealizedPnlShort, r.OpenDrawdown, r.UlcerIndex, r.ProfitWithoutBestTen, " +
         "       r.AvgInvested, r.ExposurePercentage, r.CapitalUseEstimated, " +
         "       r.AverageWin, r.AverageLoss, r.AvgDurationSec, r.MinDurationSec, r.MaxDurationSec, " +
         // First and last value of the equity curve, for the unrealised and total PnL columns. CAST
@@ -639,12 +741,13 @@ public partial class RunResultsViewModel : ObservableObject
         {
             ["id"] = r => r.Id,
             ["signals"] = r => r.SignalCount,
-            ["pos"] = r => r.PositionCount,
+            ["pos"] = r => r.FilledPositionCount,
             ["open"] = r => r.PositionsOpen,
             ["won"] = r => r.PositionsWon,
             ["lost"] = r => r.PositionsLost,
             ["timeout"] = r => r.PositionsTimeout,
             ["cancelled"] = r => r.PositionsCancelled,
+            ["expired"] = r => r.PositionsExpired,
             ["win%"] = r => r.WinPercentage,
             ["profit"] = r => r.Profit,
             ["unrealizedpnl"] = r => r.UnrealizedPnl,
@@ -657,10 +760,12 @@ public partial class RunResultsViewModel : ObservableObject
             ["peakpos"] = r => r.PeakPositions,
             ["peak%"] = r => r.PeakProfitPercentage,
             ["drawdown%"] = r => r.MaxDrawdownPercentage,
+            ["ulcerindex"] = r => r.UlcerIndex,
             ["startcap"] = r => r.TotalStartCapital,
             ["endcap"] = r => r.HasCapitalReturn ? r.EndCapital : null,
             ["return%"] = r => r.HasCapitalReturn ? r.CapitalReturnPercentage : null,
             ["recoveryfactor"] = r => r.RecoveryFactor,
+            ["score"] = r => r.Score,
             // 1 for a run whose recovery factor counts in the ranking, 0 otherwise: "counts=1 recoveryfactor>2".
             ["counts"] = r => r.RecoveryFactorCounts ? 1 : 0,
             ["withoutbest10"] = r => r.ProfitWithoutBestTen,
@@ -683,7 +788,7 @@ public partial class RunResultsViewModel : ObservableObject
 
 
     /// <summary>One "field operator number" word of the filter, e.g. dd&lt;20.</summary>
-    internal sealed record FilterCondition(Func<RunRow, decimal?> Field, string Operator, decimal Value)
+    internal sealed record FilterCondition(Func<RunRow, decimal?> Field, string Operator, decimal Value, bool OnScore = false)
     {
         public bool Test(RunRow row)
         {
@@ -752,7 +857,7 @@ public partial class RunResultsViewModel : ObservableObject
                 continue;
             }
             if (decimal.TryParse(number, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal value))
-                conditions.Add(new FilterCondition(field, op, value));
+                conditions.Add(new FilterCondition(field, op, value, FilterName(name) == "score"));
         }
         return (words, conditions);
     }
@@ -783,9 +888,77 @@ public partial class RunResultsViewModel : ObservableObject
     private bool MatchesFilter(object item) => item is RunRow row && Passes(row, _filterWords, _filterConditions);
 
 
+    /// <summary>
+    /// Gives every run its <see cref="RunRow.Score"/> among the runs that pass the filter. A score
+    /// condition of the filter itself ("score&gt;80") is left out of that set, or the scores would
+    /// depend on the condition that tests them. Call before RunsView.Refresh, so a grid sorted on the
+    /// score sorts on the new values.
+    /// </summary>
+    private void UpdateScores()
+    {
+        List<FilterCondition> withoutScore = _filterConditions.Where(c => !c.OnScore).ToList();
+        ComputeScores(Runs, row => Passes(row, _filterWords, withoutScore));
+    }
+
+
+    /// <summary>
+    /// The score of each run in <paramref name="rows"/> that passes <paramref name="inSet"/> and whose
+    /// recovery factor counts: per measure the best of that set gets 100 and the worst 0 (equal values
+    /// share the average place), and the score is the average of the three measures - the total
+    /// result (TotalPnl, or the closed profit without an equity curve), the recovery factor, and the
+    /// Ulcer index (lower is better). Every other run gets no score. A set of one run scores 100.
+    /// </summary>
+    internal static void ComputeScores(IEnumerable<RunRow> rows, Func<RunRow, bool> inSet)
+    {
+        List<RunRow> all = rows.ToList();
+        List<RunRow> scored = all.Where(r => inSet(r) && r.RecoveryFactorCounts && r.UlcerIndex.HasValue).ToList();
+        HashSet<RunRow> scoredSet = [.. scored];
+        foreach (RunRow row in all)
+        {
+            if (!scoredSet.Contains(row))
+                row.SetScore(null);
+        }
+        if (scored.Count == 0)
+            return;
+        if (scored.Count == 1)
+        {
+            scored[0].SetScore(100m);
+            return;
+        }
+
+        Dictionary<RunRow, decimal> result = Places(scored, r => r.TotalPnl ?? r.Profit);
+        Dictionary<RunRow, decimal> recovery = Places(scored, r => r.RecoveryFactor!.Value);
+        Dictionary<RunRow, decimal> ulcer = Places(scored, r => -r.UlcerIndex!.Value);
+        foreach (RunRow row in scored)
+            row.SetScore((result[row] + recovery[row] + ulcer[row]) / 3m);
+    }
+
+
+    // 0 for the lowest value, 100 for the highest; equal values get the average of their places.
+    private static Dictionary<RunRow, decimal> Places(List<RunRow> rows, Func<RunRow, decimal> value)
+    {
+        List<RunRow> ordered = rows.OrderBy(value).ToList();
+        Dictionary<RunRow, decimal> places = [];
+        int last = ordered.Count - 1;
+        int i = 0;
+        while (i < ordered.Count)
+        {
+            int j = i;
+            while (j + 1 < ordered.Count && value(ordered[j + 1]) == value(ordered[i]))
+                j++;
+            decimal place = 100m * (i + j) / 2m / last;
+            for (int k = i; k <= j; k++)
+                places[ordered[k]] = place;
+            i = j + 1;
+        }
+        return places;
+    }
+
+
     partial void OnLabelFilterChanged(string value)
     {
         (_filterWords, _filterConditions) = ParseFilter(value, out _filterUnknown);
+        UpdateScores();
         RunsView.Refresh();
         UpdateStatus();
     }
@@ -827,6 +1000,7 @@ public partial class RunResultsViewModel : ObservableObject
             {
                 Runs.Add(row);
             }
+            UpdateScores();
 
             sw.Stop();
             GlobalData.AddTextToLogTab($"RunResults.Refresh: loaded {Runs.Count} run(s) in {sw.Elapsed.TotalMilliseconds:N0} ms");
@@ -968,11 +1142,13 @@ public partial class RunResultsViewModel : ObservableObject
             "BuildStampText" => r => r.BuildStamp,
             "SignalCount" => r => r.SignalCount,
             "PositionCount" => r => r.PositionCount,
+            "FilledPositionCount" => r => r.FilledPositionCount,
             "PositionsOpen" => r => r.PositionsOpen,
             "PositionsWon" => r => r.PositionsWon,
             "PositionsLost" => r => r.PositionsLost,
             "PositionsTimeout" => r => r.PositionsTimeout,
             "PositionsCancelled" => r => r.PositionsCancelled,
+            "PositionsExpired" => r => r.PositionsExpired,
             "WinPercentage" => r => r.WinPercentage,
             "Profit" => r => r.Profit,
             "ProfitPercentage" => r => r.ProfitPercentage,
@@ -985,11 +1161,13 @@ public partial class RunResultsViewModel : ObservableObject
             "PeakPositions" => r => r.PeakPositions,
             "PeakProfitPercentage" => r => r.PeakProfitPercentage,
             "MaxDrawdownPercentage" => r => r.MaxDrawdownPercentage,
+            "UlcerIndex" => r => r.UlcerIndex,
             "StartCapital" => r => r.TotalStartCapital,
             "TotalStartCapital" => r => r.TotalStartCapital,
             "EndCapital" => r => r.HasCapitalReturn ? r.EndCapital : null,
             "CapitalReturnPercentage" => r => r.HasCapitalReturn ? r.CapitalReturnPercentage : null,
             "RecoveryFactor" => r => r.RecoveryFactor,
+            "Score" => r => r.Score,
             "ProfitWithoutBestTen" => r => r.ProfitWithoutBestTen,
             "ExposurePercentage" => r => r.ExposurePercentage,
             "RiskAdjustedReturn" => r => r.RiskAdjustedReturn,

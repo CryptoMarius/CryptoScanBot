@@ -10,10 +10,37 @@
 
     <!-- The capital per day of the last finished run (open point 53) -->
     <Grid RowDefinitions="Auto,*" RowSpacing="4">
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock Grid.Column="0" Text="{Binding Caption}" FontSize="14" VerticalAlignment="Center"/>
+        <!--<Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">-->
+        <!--<Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">-->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+            <TextBlock Grid.Column="0" Text="{Binding Caption}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            <!-- The figure in the strip under the capital, and the barometer interval it is measured on (07-12-2026) -->
+            <TextBlock Grid.Column="1" Text="Under the capital:" VerticalAlignment="Center"/>
+            <ComboBox Grid.Column="2" ItemsSource="{Binding Figures}" SelectedItem="{Binding SelectedFigure}" MinWidth="220"
+                      ToolTip.Tip="The figure drawn per hour under the capital line, with the band the run traded in where it had a condition on it"/>
+            <ComboBox Grid.Column="3" ItemsSource="{Binding Intervals}" SelectedItem="{Binding SelectedInterval}" MinWidth="70"
+                      IsEnabled="{Binding IntervalEnabled}" ToolTip.Tip="The interval of the barometer figure"/>
+            <!-- The run above / below in the Results grid (also the left and right arrow keys) -->
+            <!-- Which lines of the strip under the capital are drawn (07-12-2026) -->
+            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <CheckBox Content="Line" IsChecked="{Binding ShowStripLine}" ToolTip.Tip="The figure itself, one point per hour"/>
+                <CheckBox Content="EMA 24" IsChecked="{Binding ShowStripEma24}" ToolTip.Tip="The EMA over 24 hours (one day)"/>
+                <CheckBox Content="EMA 72" IsChecked="{Binding ShowStripEma72}" ToolTip.Tip="The EMA over 72 hours (three days)"/>
+                <!-- The BTC price over the capital line, on its own axis on the right (07-12-2026) -->
+                <CheckBox Content="BTC price" IsChecked="{Binding ShowBtcPrice}" ToolTip.Tip="The close of BTC per hour over the capital line, scale on the right"/>
+            </StackPanel>
+            <!--<Button Grid.Column="4" Content="◀ Previous" Command="{Binding PreviousRunCommand}"/>
+            <Button Grid.Column="5" Content="Next ▶" Command="{Binding NextRunCommand}"/>-->
+            <!--<Button Grid.Column="5" Content="◀ Previous" Command="{Binding PreviousRunCommand}"/>
+            <Button Grid.Column="6" Content="Next ▶" Command="{Binding NextRunCommand}"/>-->
+            <!-- Up / Down since 09-12-2026: the row above / below in the Results grid, in its sort and filter -->
+            <Button Grid.Column="5" Content="▲ Up" Command="{Binding PreviousRunCommand}"
+                    ToolTip.Tip="The run in the row above in the Results grid (arrow up or left)"/>
+            <Button Grid.Column="6" Content="Down ▼" Command="{Binding NextRunCommand}"
+                    ToolTip.Tip="The run in the row below in the Results grid (arrow down or right)"/>
             <!-- Refreshes the selected run since 31-10-2026; ShowLatestCommand jumped to the latest run -->
-            <Button Grid.Column="1" Content="Refresh" Command="{Binding RefreshCommand}"/>
+            <!--<Button Grid.Column="6" Content="Refresh" Command="{Binding RefreshCommand}"/>-->
+            <Button Grid.Column="7" Content="Refresh" Command="{Binding RefreshCommand}"/>
         </Grid>
         <oxy:PlotView Grid.Row="1" Model="{Binding Model}" Background="Transparent"/>
     </Grid>

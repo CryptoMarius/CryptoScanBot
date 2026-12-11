@@ -1857,6 +1857,7 @@ public partial class ChartWindowViewModel : ObservableObject
         {
             _windowStart = value;
             OnPropertyChanged(nameof(HasWindow));
+            OnPropertyChanged(nameof(HasPositionNavigation));
             OnPropertyChanged(nameof(WindowBannerText));
         }
     }
@@ -1906,9 +1907,35 @@ public partial class ChartWindowViewModel : ObservableObject
     /// The "back to now" button next to the window banner. In the emulator the run stays selected,
     /// so its signals and positions remain on the chart.
     /// </summary>
+    /// <summary>
+    /// Steps to the previous (-1) or next (+1) position of the list the chart was opened from (the
+    /// emulator's position grid), which then opens that position in this chart. Null when the chart
+    /// was not opened from such a list.
+    /// </summary>
+    public Action<int>? PositionNavigator
+    {
+        get => _positionNavigator;
+        set
+        {
+            _positionNavigator = value;
+            OnPropertyChanged(nameof(HasPositionNavigation));
+        }
+    }
+    private Action<int>? _positionNavigator;
+
+    /// <summary>Whether the window banner shows the previous/next position buttons.</summary>
+    public bool HasPositionNavigation => HasWindow && _positionNavigator != null;
+
+    [RelayCommand]
+    private void PreviousPosition() => PositionNavigator?.Invoke(-1);
+
+    [RelayCommand]
+    private void NextPosition() => PositionNavigator?.Invoke(1);
+
     [RelayCommand]
     private void LeaveWindow()
     {
+        PositionNavigator = null;
         WindowStart = null;
         WindowEnd = null;
         if (!GlobalData.IsEmulatorMode)

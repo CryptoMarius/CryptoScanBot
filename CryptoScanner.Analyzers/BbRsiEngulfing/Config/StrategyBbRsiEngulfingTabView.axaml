@@ -19,9 +19,9 @@
             </StackPanel>
             <controls:ColumnFlowPanel>
                 <settings:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
-                <vm:StrategyBbRsiEngulfingSettingsView DataContext="{Binding StrategyBbRsiEngulfingSettingsViewModel}" />
                 <settings:IntervalView DataContext="{Binding IntervalViewModel}" />
                 <settings:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
+                <vm:StrategyBbRsiEngulfingSettingsView DataContext="{Binding StrategyBbRsiEngulfingSettingsViewModel}" />
             </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>

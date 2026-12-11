@@ -1,4 +1,4 @@
-﻿using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Settings;
 using CryptoScanner.Core.Signal;
 
@@ -55,6 +55,13 @@ public class TextualSideData
     public int BtcMoveHours { get; set; } = 24;
     public decimal BtcMoveMin { get; set; } = -100m;
     public decimal BtcMoveMax { get; set; } = 100m;
+    // BTC EMA slope (07-12-2026)
+    public bool BtcEmaActive { get; set; }
+    public int BtcEmaPeriod { get; set; } = 20;
+    public string BtcEmaInterval { get; set; } = "8h";
+    public int BtcEmaCandles { get; set; } = 1;
+    public decimal BtcEmaMin { get; set; } = -100m;
+    public decimal BtcEmaMax { get; set; } = 100m;
     public bool WeekdaysActive { get; set; }
     public bool[] WeekdaysAllowed { get; set; } = [true, true, true, true, true, true, true]; // 0 = Sunday
     public bool MarketRsiCrossActive { get; set; }
@@ -160,6 +167,12 @@ public class TextualSideData
         side.BtcMoveHours = textual.BtcMove.Hours;
         side.BtcMoveMin = textual.BtcMove.Minimum;
         side.BtcMoveMax = textual.BtcMove.Maximum;
+        side.BtcEmaActive = textual.BtcEma.Active;
+        side.BtcEmaPeriod = textual.BtcEma.Period;
+        side.BtcEmaInterval = textual.BtcEma.Interval;
+        side.BtcEmaCandles = textual.BtcEma.Candles;
+        side.BtcEmaMin = textual.BtcEma.Minimum;
+        side.BtcEmaMax = textual.BtcEma.Maximum;
         side.WeekdaysActive = textual.Weekdays.Active;
         for (int day = 0; day < 7; day++)
             side.WeekdaysAllowed[day] = textual.Weekdays.Days.Contains(day);
@@ -248,6 +261,12 @@ public class TextualSideData
         textual.BtcMove.Hours = Math.Max(1, BtcMoveHours);
         textual.BtcMove.Minimum = Math.Min(BtcMoveMin, BtcMoveMax);
         textual.BtcMove.Maximum = Math.Max(BtcMoveMin, BtcMoveMax);
+        textual.BtcEma.Active = BtcEmaActive;
+        textual.BtcEma.Period = Math.Max(2, BtcEmaPeriod);
+        textual.BtcEma.Interval = BtcEmaInterval;
+        textual.BtcEma.Candles = Math.Max(1, BtcEmaCandles);
+        textual.BtcEma.Minimum = Math.Min(BtcEmaMin, BtcEmaMax);
+        textual.BtcEma.Maximum = Math.Max(BtcEmaMin, BtcEmaMax);
         textual.Weekdays.Active = WeekdaysActive;
         textual.Weekdays.Days = [.. Enumerable.Range(0, 7).Where(day => WeekdaysAllowed[day])];
         textual.MarketRsiCross.Active = MarketRsiCrossActive;

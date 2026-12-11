@@ -273,7 +273,7 @@ public class ParallelPositionsTests : TestBase
             SlPercentage = null,
             EntryPrice = 100m,
             GlobalStopLossPercentage = RegisterAlgorithms.HasNoStopLoss(Parallel) ? 0m : 5m,
-            GlobalStopLossLimitPercentage = 0m,
+            //GlobalStopLossLimitPercentage = 0m,
         });
 
         Assert.IsNull(result.Stop);

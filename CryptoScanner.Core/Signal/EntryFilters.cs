@@ -33,7 +33,13 @@ public static class EntryFilters
 
 
     /// <summary>Forget the remembered entries. The emulator calls this at the start of each run.</summary>
-    public static void Reset() => RecentEntries.Clear();
+    //public static void Reset() => RecentEntries.Clear();
+    public static void Reset()
+    {
+        RecentEntries.Clear();
+        // Two runs replay the same hours with other candles in memory (07-12-2026)
+        BtcEmaCache.Clear();
+    }
 
 
     // ─── BTC move ───────────────────────────────────────────────────────────────
@@ -63,6 +69,57 @@ public static class EntryFilters
         if (!hourCandles.TryGetValue(hourOpen - (uint)(60 * hours), out CryptoCandle then) || then.Close <= 0)
             return null;
         return (now / (double)then.Close - 1.0) * 100.0;
+    }
+
+
+    // ─── BTC EMA slope ──────────────────────────────────────────────────────────
+
+    /// <summary>The candles of the interval the EMA is calculated over: enough for it to have settled.</summary>
+    public const int BtcEmaHistoryCandles = 300;
+
+    // The last answer per (quote, interval, period, candles): it only changes when a candle of the
+    // interval closes, and it is asked for every signal.
+    private static readonly ConcurrentDictionary<(string Quote, CryptoIntervalPeriod Interval, int Period, int Candles), (CandleTime LastOpen, double? Slope)> BtcEmaCache = new();
+
+
+    /// <summary>
+    /// The % change of the EMA(<paramref name="period"/>) of the BTC closes of the quote on
+    /// <paramref name="interval"/> over the last <paramref name="candles"/> candles, from the candles
+    /// that had closed at T-1 (the same "previous minute" as the market state). The EMA starts at the
+    /// oldest close it gets (up to <see cref="BtcEmaHistoryCandles"/>). Null when BTC is missing or has
+    /// fewer than period + candles candles.
+    /// </summary>
+    public static double? BtcEmaSlope(CryptoQuoteData quoteData, CandleTime momentTime, CryptoIntervalPeriod interval, int period, int candles)
+    {
+        var exchange = GlobalData.ActiveExchange;
+        if (period < 2 || candles < 1 || exchange == null || !exchange.TryGetSymbolByPair("BTC" + quoteData.Name, out CryptoSymbol? btc))
+            return null;
+
+        CryptoSymbolInterval symbolInterval = btc.GetSymbolInterval(interval);
+        uint duration = symbolInterval.Interval.Duration;
+        // The newest candle of this interval that had closed at T-1
+        CandleTime lastOpen = (momentTime - 1u).AlignToIntervalMinutes(duration) - duration;
+
+        var key = (quoteData.Name, interval, period, candles);
+        if (BtcEmaCache.TryGetValue(key, out var cached) && cached.LastOpen == lastOpen)
+            return cached.Slope;
+
+        List<CryptoCandle> found = symbolInterval.CandleList.GetLastValues(lastOpen, Math.Max(BtcEmaHistoryCandles, 3 * period + candles), duration);
+        double? slope = null;
+        // Only when the newest candle is the one that should be there: a missing candle would shift the slope
+        if (found.Count >= period + candles && found[^1].OpenTime == lastOpen)
+        {
+            double k = 2.0 / (period + 1);
+            double[] ema = new double[found.Count];
+            ema[0] = (double)found[0].Close;
+            for (int i = 1; i < found.Count; i++)
+                ema[i] = ema[i - 1] + k * ((double)found[i].Close - ema[i - 1]);
+            double before = ema[^(1 + candles)];
+            if (before > 0)
+                slope = (ema[^1] / before - 1.0) * 100.0;
+        }
+        BtcEmaCache[key] = (lastOpen, slope);
+        return slope;
     }
 
 
@@ -198,6 +255,17 @@ public static class EntryFilters
             if (move.HasValue && !((decimal)move.Value).IsBetween(settings.BtcMoveMinimum, settings.BtcMoveMaximum))
             {
                 reaction = $"BTC moved {move.Value:N2}% in {settings.BtcMoveHours}h, outside {settings.BtcMoveMinimum.ToString0("N2")} .. {settings.BtcMoveMaximum.ToString0("N2")}";
+                return false;
+            }
+        }
+
+        if (settings.BtcEmaActive && quoteData != null)
+        {
+            double? slope = BtcEmaSlope(quoteData, momentTime, settings.BtcEmaInterval, settings.BtcEmaPeriod, settings.BtcEmaCandles);
+            if (slope.HasValue && !((decimal)slope.Value).IsBetween(settings.BtcEmaMinimum, settings.BtcEmaMaximum))
+            {
+                reaction = $"BTC EMA{settings.BtcEmaPeriod} slope {slope.Value:N2}% over {settings.BtcEmaCandles} candle(s) of {settings.BtcEmaInterval}, "
+                    + $"outside {settings.BtcEmaMinimum.ToString0("N2")} .. {settings.BtcEmaMaximum.ToString0("N2")}";
                 return false;
             }
         }

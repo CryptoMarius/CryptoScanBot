@@ -218,8 +218,9 @@ public class AltradyWebhook
             DeepestDcaPercentage = deepestDcaPercentage > 0 ? deepestDcaPercentage : null,
             //GlobalStopLossPercentage = GlobalData.Settings.Trading.StopLossPercentage,
             // 02-11-2026: no global stop for a strategy without a stop loss, as in PositionMonitor
-            GlobalStopLossPercentage = RegisterAlgorithms.HasNoStopLoss(position.Strategy) ? 0m : GlobalData.Settings.Trading.StopLossPercentage,
-            GlobalStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage,
+            //GlobalStopLossPercentage = RegisterAlgorithms.HasNoStopLoss(position.Strategy) ? 0m : GlobalData.Settings.Trading.StopLossPercentage,
+            GlobalStopLossPercentage = RegisterAlgorithms.HasNoStopLoss(position.Strategy) ? 0m : Trader.BandLevels.GlobalStopLossPercentage(GlobalData.Settings.Trading),
+            //GlobalStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage,
         };
         var result = Trader.StopLossCalculator.Calculate(input);
         return result.Stop?.ClampPrice(position.Side, position.Symbol.PriceMinimum, position.Symbol.PriceMaximum, position.Symbol.PriceTickSize);
@@ -807,7 +808,7 @@ public class AltradyWebhook
             }
             // 02-11-2026: a strategy without a stop loss (fvgladder) sent the global stop to Altrady,
             // which then closed positions on a stop that paper trading does not have
-            else if (!RegisterAlgorithms.HasNoStopLoss(position.Strategy) && GlobalData.Settings.Trading.StopLossPercentage > 0)
+            else if (!RegisterAlgorithms.HasNoStopLoss(position.Strategy) && Trader.BandLevels.GlobalStopLossPercentage(GlobalData.Settings.Trading) > 0)
             {
                 //dynamic stop_loss = new JObject();
                 //request.stop_loss = stop_loss;

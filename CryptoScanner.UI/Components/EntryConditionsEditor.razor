@@ -17,9 +17,28 @@
             <input type="checkbox" class="input-checkbox" @bind="Data.WaitForRsiRecovery" />
             <label>Wait if RSI is OS/OB</label>
         </div>
-        <div class="field">
+        <div class="field" title="Number of candles in a row %K has to rise (fall, for a short), with %K above %D (below, for a short) on the last one. 0 or 1 = one candle.">
             <input type="checkbox" class="input-checkbox" @bind="Data.CheckIncreasingStoch" />
             <label>Stoch must be increasing/decreasing</label>
+            <span class="field-unit @(StochRiseEnabled ? "" : "unit-disabled")">Candles</span>
+            <input type="number" class="input-number" style="width: 60px;" min="0"
+                   @bind="Data.IncreasingStochCandles" disabled="@(!StochRiseEnabled)" />
+        </div>
+        <div class="field indented @(Data.CheckIncreasingStoch ? "" : "row-disabled")"
+             title="Only %K above %D (below, for a short) on the last candle is required; %K does not have to rise (fall). The candle count and the curve are then not used, the minimum %K still is.">
+            <input type="checkbox" class="input-checkbox" @bind="Data.IncreasingStochAboveOnly" disabled="@(!Data.CheckIncreasingStoch)" />
+            <label>Only %K above %D (no rise needed)</label>
+        </div>
+        <div class="field indented @(StochRiseEnabled ? "" : "row-disabled")"
+             title="%K bends away from the bottom: every rise (fall, for a short) over those candles is bigger than the rise before it. Needs 2 or more candles.">
+            <input type="checkbox" class="input-checkbox" @bind="Data.IncreasingStochAccelerating" disabled="@(!StochRiseEnabled)" />
+            <label>Each stoch step bigger than the one before (curve)</label>
+        </div>
+        <div class="field indented @(Data.CheckIncreasingStoch ? "" : "row-disabled")"
+             title="%K on the candle that lets the signal in is at least this high (a short: at most 100 minus it), so a curve that still lies deep in oversold waits. 0 = off.">
+            <label>Minimum %K at the entry</label>
+            <input type="number" class="input-number" style="width: 60px;" min="0" max="100" step="1"
+                   @bind="Data.IncreasingStochMinimumK" disabled="@(!Data.CheckIncreasingStoch)" />
         </div>
         <div class="field">
             <input type="checkbox" class="input-checkbox" @bind="Data.WaitForStochRecovery" />
@@ -148,4 +167,7 @@
 
     /// <summary>Greyed out as a whole, for a strategy that follows the global conditions.</summary>
     [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>The candle count and the curve only matter while %K has to rise.</summary>
+    private bool StochRiseEnabled => Data.CheckIncreasingStoch && !Data.IncreasingStochAboveOnly;
 }

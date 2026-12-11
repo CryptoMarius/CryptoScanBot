@@ -1100,6 +1100,7 @@ public class CryptoDatabase : IDisposable
                 "PositionsLost INTEGER NOT NULL DEFAULT 0," +
                 "PositionsTimeout INTEGER NOT NULL DEFAULT 0," +
                 "PositionsCancelled INTEGER NOT NULL DEFAULT 0," +
+                "PositionsExpired INTEGER NOT NULL DEFAULT 0," +
                 "Profit TEXT NULL," +
                 "Invested TEXT NULL," +
                 // Run summary, derived from the positions at run end so it outlives them (see
@@ -1109,6 +1110,7 @@ public class CryptoDatabase : IDisposable
                 "MaxDrawdownPercentage TEXT NULL," +
                 "OpenDrawdown TEXT NULL," +
                 "OpenDrawdownDate TEXT NULL," +
+                "UlcerIndex TEXT NULL," +
                 "MonthsInProfit INTEGER NULL," +
                 "MonthsTotal INTEGER NULL," +
                 "LongestLoserDays TEXT NULL," +

@@ -19,6 +19,8 @@
         </StackPanel>
         <controls:ColumnFlowPanel>
             <configviews:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
+            <configviews:IntervalView DataContext="{Binding IntervalViewModel}" />
+            <configviews:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
             <!-- The strategy's own group boxes stay together, in this order, in one column -->
             <StackPanel>
             <HeaderedContentControl Classes="groupbox" Header="Zone calculation" HorizontalAlignment="Left"
@@ -31,8 +33,6 @@
             <vm:StrategyDlzSettingsUnzoomedBoxView DataContext="{Binding StrategyDlzSettingsUnzoomedBoxViewModel}" />
             <vm:StrategyDlzSettingsZoomedBoxView DataContext="{Binding StrategyDlzSettingsZoomedBoxViewModel}" />
             </StackPanel>
-            <configviews:IntervalView DataContext="{Binding IntervalViewModel}" />
-            <configviews:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
         </controls:ColumnFlowPanel>
     </StackPanel>
     </ScrollViewer>

@@ -29,6 +29,33 @@
                 </StackPanel>
             </StackPanel>
 
+            <!-- BTC EMA slope (07-12-2026) -->
+            <StackPanel Spacing="4">
+                <CheckBox IsChecked="{Binding BtcEmaActive}" Content="BTC EMA slope" FontSize="12"
+                          ToolTip.Tip="Only step in while the EMA of Bitcoin points the way you choose: the % change of the EMA over the last closed candles of the interval must lie between the lowest and highest value.&#10;&#10;As a long/short switch, e.g. EMA 10 on 8h over 1 candle:&#10;long: -0.2 to 100 = long while the EMA rises or falls only a little.&#10;short: -100 to -0.2 = short while the EMA clearly falls.&#10;&#10;When the BTC candles are not known yet, the signal is not blocked."/>
+                <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding BtcEmaActive}">
+                    <TextBlock Text="EMA" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBox Text="{Binding BtcEmaPeriod}" Width="50" Height="26" FontSize="12" Padding="6,2"
+                             ToolTip.Tip="The length of the EMA, e.g. 10, 20 or 50."/>
+                    <TextBlock Text="on" VerticalAlignment="Center" FontSize="12"/>
+                    <ComboBox ItemsSource="{Binding BtcEmaIntervals}" SelectedItem="{Binding BtcEmaInterval}" FontSize="12" MinWidth="64"
+                              ToolTip.Tip="The interval of the BTC candles the EMA is calculated on."/>
+                    <TextBlock Text="over" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBox Text="{Binding BtcEmaCandles}" Width="45" Height="26" FontSize="12" Padding="6,2"
+                             ToolTip.Tip="Over how many closed candles the change of the EMA is measured, e.g. 1."/>
+                    <TextBlock Text="candles" VerticalAlignment="Center" FontSize="12"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding BtcEmaActive}">
+                    <TextBlock Text="slope between" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBox Text="{Binding BtcEmaMinimum}" Width="70" Height="26" FontSize="12" Padding="6,2"
+                             ToolTip.Tip="Lowest allowed slope in %, e.g. -0.2 for a long. Use -100 for no lower limit."/>
+                    <TextBlock Text="% and" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBox Text="{Binding BtcEmaMaximum}" Width="70" Height="26" FontSize="12" Padding="6,2"
+                             ToolTip.Tip="Highest allowed slope in %, e.g. -0.2 for a short. Use 100 for no upper limit."/>
+                    <TextBlock Text="%" VerticalAlignment="Center" FontSize="12"/>
+                </StackPanel>
+            </StackPanel>
+
             <!-- Weekdays -->
             <StackPanel Spacing="4">
                 <CheckBox IsChecked="{Binding WeekdaysActive}" Content="Weekdays (UTC)" FontSize="12"

@@ -19,9 +19,11 @@
            ColumnDefinitions="Auto,Auto": four groups stacked in the left column and "Other settings"
            in the right one. Every .row below is one Grid row from that file, with the controls in the
            same order and the same column widths (80 for a field, 40 for a unit). *@
-        <div class="analyzer-common">
+        @* The columns are no longer fixed: the group boxes are in their logical order (Other settings
+           last) and column-flow.js fills the columns like a newspaper page, the same as the
+           ColumnFlowPanel in AnalyzerCommonView.axaml. *@
+        <div class="analyzer-common column-flow">
 
-            <div class="analyzer-common-col">
 
                 @* Grid ColumnDefinitions="Auto,80,80,*" *@
                 <div class="settings-group">
@@ -113,9 +115,7 @@
                     </div>
                 </div>
 
-            </div>
 
-            <div class="analyzer-common-col">
 
                 @* Grid ColumnDefinitions="Auto,*,80,40" — on some rows a checkbox sits in the 80 column *@
                 <div class="settings-group">
@@ -162,7 +162,6 @@
                     </div>
                 </div>
 
-            </div>
 
         </div>
     }

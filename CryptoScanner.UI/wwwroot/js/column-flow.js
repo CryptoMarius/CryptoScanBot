@@ -1,20 +1,28 @@
 // Column layout for the group boxes of a settings tab, the Photino twin of the Avalonia
 // ColumnFlowPanel (CryptoScanner.Config/Controls/ColumnFlowPanel.cs) - keep the rules the same.
 //
-// A flex-wrap row is as high as its highest box, which leaves an empty area under the small boxes
-// next to a tall one. Here every block goes, in document order, under the shortest column it fits
-// in, and every number of columns the width allows is tried; the lowest layout wins. A column is as
-// wide as its widest block, blocks keep their own width and sit on the left. At most MAX_COLUMNS
-// columns are used: more columns on a wide screen scatter the boxes of one tab over the whole width.
+// The blocks are filled in columns like a newspaper page: down the first column, then on to the
+// next one. The reading order never changes; the width only decides how many columns there are and
+// where a column breaks. A flex-wrap row moves the last box of a row to the start of the next row
+// when the width shrinks, which made the boxes land in illogical places.
+// The highest number of columns that fits in the width is used, and of that number the places to
+// break that give the lowest height. A column is as wide as its widest block,
+// blocks keep their own width and sit on the left. At most data-max-columns columns are used
+// (2 when the container does not say). Inside a column, consecutive blocks that fit next to each
+// other within the width of the column (the width of its widest block) share a row, left to right:
+// two small boxes above a wide one sit side by side instead of under each other.
 //
 // Consecutive children with the same data-flow-group form one block: they stay together, in their
 // order, in one column (the group boxes of one strategy).
 //
-// Usage: window.columnFlow.attach(element) - idempotent, call it after every render.
+// Usage: give the container the class column-flow (and data-max-columns when it may use more than
+// 2 columns). Every such element on the page is attached automatically, also when Blazor renders it
+// later; a screen only puts its group boxes in their logical order. window.columnFlow.attach(element)
+// still works and is idempotent.
 (function () {
     const COLUMN_SPACING = 10;
     const ROW_SPACING = 14;
-    const MAX_COLUMNS = 2;
+    const DEFAULT_MAX_COLUMNS = 2;
 
     function blocksOf(container) {
         const blocks = [];
@@ -42,37 +50,69 @@
         };
     }
 
-    function totalWidth(widths, filled, column, childWidth) {
-        let total = 0, used = 0;
-        for (let c = 0; c < widths.length; c++) {
-            if (filled[c] === 0 && c !== column)
-                continue;
-            total += c === column ? Math.max(widths[c], childWidth) : widths[c];
-            used++;
+    // Stacks the blocks from start up to (not including) end in one column as wide as the widest of
+    // them: a block that still fits next to the previous one on its row goes there, otherwise it
+    // starts a new row. Returns the height; fills offsets ({x, y} per block) when given.
+    function columnHeight(sizes, start, end, offsets) {
+        let columnWidth = 0;
+        for (let i = start; i < end; i++)
+            columnWidth = Math.max(columnWidth, sizes[i].width);
+
+        let rowTop = 0, rowHeight = 0, rowRight = 0;
+        for (let i = start; i < end; i++) {
+            const size = sizes[i];
+            let x;
+            if (i > start && rowRight + COLUMN_SPACING + size.width <= columnWidth + 0.5) {
+                x = rowRight + COLUMN_SPACING;
+                rowHeight = Math.max(rowHeight, size.height);
+            }
+            else {
+                if (i > start)
+                    rowTop += rowHeight + ROW_SPACING;
+                x = 0;
+                rowHeight = size.height;
+            }
+            rowRight = x + size.width;
+            if (offsets)
+                offsets[i] = { x, y: rowTop };
         }
-        return total + Math.max(0, used - 1) * COLUMN_SPACING;
+        return rowTop + rowHeight;
     }
 
-    // Shortest column first (leftmost of equally short ones); null when a block fits nowhere or a
-    // column stays empty (then a lower column count does the same job).
-    function assign(sizes, columnCount, availableWidth) {
-        const widths = new Array(columnCount).fill(0);
-        const heights = new Array(columnCount).fill(0);
-        const filled = new Array(columnCount).fill(0);
-        const columnOf = [];
-        for (const size of sizes) {
-            const order = [...Array(columnCount).keys()].sort((a, b) => heights[a] - heights[b] || a - b);
-            const chosen = order.find(c => totalWidth(widths, filled, c, size.width) <= availableWidth + 0.5);
-            if (chosen === undefined)
-                return null;
-            columnOf.push(chosen);
-            widths[chosen] = Math.max(widths[chosen], size.width);
-            heights[chosen] += (filled[chosen] > 0 ? ROW_SPACING : 0) + size.height;
-            filled[chosen]++;
+    // Tries every way to cut the blocks, in their order, into columnCount columns (every column at
+    // least one block) and keeps the lowest one that fits in the available width.
+    function split(sizes, columnCount, availableWidth, column, start, widthSoFar, heightSoFar, columnOf, best) {
+        const count = sizes.length;
+        const columnsLeft = columnCount - column;
+        // The last column takes the rest; the others leave at least one block for every column after them.
+        const minEnd = columnsLeft === 1 ? count : start + 1;
+        const maxEnd = columnsLeft === 1 ? count : count - (columnsLeft - 1);
+
+        let width = 0;
+        for (let end = start + 1; end <= maxEnd; end++) {
+            width = Math.max(width, sizes[end - 1].width);
+            if (end < minEnd)
+                continue;
+
+            const totalWidth = widthSoFar + (column > 0 ? COLUMN_SPACING : 0) + width;
+            if (totalWidth > availableWidth + 0.5)
+                break; // a wider column will not fit either
+
+            const height = Math.max(heightSoFar, columnHeight(sizes, start, end));
+            if (height >= best.height - 0.5)
+                continue; // this column alone is already too high
+
+            for (let i = start; i < end; i++)
+                columnOf[i] = column;
+
+            if (columnsLeft === 1) {
+                best.columnOf = columnOf.slice();
+                best.height = height;
+                best.columnCount = columnCount;
+            }
+            else
+                split(sizes, columnCount, availableWidth, column + 1, end, totalWidth, height, columnOf, best);
         }
-        if (filled.some(f => f === 0))
-            return null;
-        return { columnOf, height: Math.max(...heights), columnCount };
     }
 
     function layout(container) {
@@ -103,13 +143,18 @@
             return;
         }
 
-        // One column always works, even when a block is wider than the dialog.
-        let best = assign(sizes, 1, Infinity);
-        for (let columnCount = 2; columnCount <= Math.min(sizes.length, MAX_COLUMNS); columnCount++) {
-            const candidate = assign(sizes, columnCount, availableWidth);
-            // Only a strictly lower layout wins: with equal heights the narrower one is kept.
-            if (candidate && candidate.height < best.height - 0.5)
+        // The most columns first: the first number of columns that fits wins. One column always
+        // works, even when a block is wider than the dialog.
+        const maxColumns = parseInt(container.dataset.maxColumns, 10) || DEFAULT_MAX_COLUMNS;
+        const columnOf = new Array(sizes.length).fill(0);
+        let best = { columnOf: new Array(sizes.length).fill(0), height: 0, columnCount: 1 };
+        for (let columnCount = Math.min(sizes.length, maxColumns); columnCount >= 2; columnCount--) {
+            const candidate = { columnOf: null, height: Infinity, columnCount: 0 };
+            split(sizes, columnCount, availableWidth, 0, 0, 0, 0, columnOf, candidate);
+            if (candidate.columnCount > 0) {
                 best = candidate;
+                break;
+            }
         }
 
         const widths = new Array(best.columnCount).fill(0);
@@ -118,18 +163,29 @@
         for (let c = 1; c < best.columnCount; c++)
             lefts.push(lefts[c - 1] + widths[c - 1] + COLUMN_SPACING);
 
-        const tops = new Array(best.columnCount).fill(0);
+        // The blocks of a column are consecutive, so every column is one range.
+        const offsets = new Array(sizes.length);
+        let height = 0;
+        for (let start = 0; start < sizes.length;) {
+            let end = start;
+            while (end < sizes.length && best.columnOf[end] === best.columnOf[start])
+                end++;
+            height = Math.max(height, columnHeight(sizes, start, end, offsets));
+            start = end;
+        }
+
         blocks.forEach((block, i) => {
-            const column = best.columnOf[i];
+            const left = lefts[best.columnOf[i]] + offsets[i].x;
+            let top = offsets[i].y;
             for (const el of block.elements) {
                 // left/top place the margin box; the margin itself is added by the browser.
-                el.style.left = lefts[column] + 'px';
-                el.style.top = tops[column] + 'px';
-                tops[column] += el._flowSize.height + ROW_SPACING;
+                el.style.left = left + 'px';
+                el.style.top = top + 'px';
+                top += el._flowSize.height + ROW_SPACING;
             }
         });
 
-        container.style.height = Math.max(0, Math.max(...tops) - ROW_SPACING) + 'px';
+        container.style.height = Math.max(0, height) + 'px';
     }
 
     function schedule(container) {
@@ -167,6 +223,31 @@
         observeChildren(container);
         schedule(container);
     }
+
+    // Attach every .column-flow on the page, now and whenever Blazor adds one (another settings tab).
+    let scanPending = false;
+    function scan() {
+        scanPending = false;
+        for (const el of document.querySelectorAll('.column-flow'))
+            attach(el);
+    }
+
+    function scheduleScan() {
+        if (scanPending)
+            return;
+        scanPending = true;
+        requestAnimationFrame(scan);
+    }
+
+    function start() {
+        new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
+        scheduleScan();
+    }
+
+    if (document.body)
+        start();
+    else
+        document.addEventListener('DOMContentLoaded', start);
 
     window.columnFlow = { attach };
 })();

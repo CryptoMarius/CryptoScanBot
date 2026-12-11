@@ -8,7 +8,7 @@ namespace CryptoScanner.Core.Context;
 public class DatabaseMigration
 {
     // Latest and greatest database version
-    public readonly static int CurrentDatabaseVersion = 117;
+    public readonly static int CurrentDatabaseVersion = 119;
 
 
     /// <summary>
@@ -2789,6 +2789,61 @@ public class DatabaseMigration
             using var transaction = database.BeginTransaction();
 
             try { database.Connection.Execute("alter table EmulatorRun add MarketStateJson TEXT NULL", transaction); } catch { } // ignore
+
+            // update version
+            version.Version += 1;
+            database.Connection.Update(version, transaction);
+            transaction.Commit();
+        }
+
+
+        // Version 118 (10-12-2026): the Ulcer Index of an emulator run, from its daily account values.
+        // Filled in from the stored equity curve for the runs that have one; read first and written in
+        // one transaction afterwards, like version 110.
+        if (CurrentVersion > version.Version && version.Version == 117)
+        {
+            try { database.Connection.Execute("alter table EmulatorRun add UlcerIndex TEXT NULL"); } catch { } // ignore
+
+            List<int> todo = database.Connection.Query<int>(
+                "select Id from EmulatorRun where UlcerIndex is null and EquityCurveJson is not null and EquityCurveJson <> ''").AsList();
+
+            List<(int Id, decimal UlcerIndex)> found = [];
+            foreach (int runId in todo)
+            {
+                try
+                {
+                    string? curve = database.Connection.ExecuteScalar<string?>(
+                        "select EquityCurveJson from EmulatorRun where Id = @id", new { id = runId });
+                    decimal? ulcerIndex = Trader.AccountReturn.UlcerIndex(curve);
+                    if (ulcerIndex != null)
+                        found.Add((runId, ulcerIndex.Value));
+                }
+                catch { } // a damaged curve stays empty
+            }
+
+            using var transaction = database.BeginTransaction();
+
+            foreach ((int runId, decimal ulcerIndex) in found)
+                database.Connection.Execute("update EmulatorRun set UlcerIndex = @ulcerIndex where Id = @id",
+                    new { ulcerIndex, id = runId }, transaction);
+
+            if (todo.Count > 0)
+                GlobalData.AddTextToLogTab($"Database version 118: Ulcer Index filled in for {found.Count} of {todo.Count} emulator run(s)");
+
+            // update version
+            version.Version += 1;
+            database.Connection.Update(version, transaction);
+            transaction.Commit();
+        }
+
+
+        // Version 119 (10-12-2026): the number of positions of an emulator run that closed with status
+        // Expired (their maximum duration ran out). Zero for every existing run: the status is new.
+        if (CurrentVersion > version.Version && version.Version == 118)
+        {
+            using var transaction = database.BeginTransaction();
+
+            try { database.Connection.Execute("alter table EmulatorRun add PositionsExpired INTEGER NOT NULL DEFAULT 0", transaction); } catch { } // ignore
 
             // update version
             version.Version += 1;

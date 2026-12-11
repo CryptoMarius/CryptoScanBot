@@ -479,6 +479,11 @@ public static class EmulatorDb
             "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status = @timeoutStatus", new { id, timeoutStatus });
         run.PositionsCancelled = database.Connection.ExecuteScalar<int>(
             "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status = @cancelledStatus", new { id, cancelledStatus });
+        // Expired = closed at market because the maximum duration ran out. A real trade, so it stays in
+        // Won/Lost below; counted apart to show how many positions the deadline closed.
+        int expiredStatus = (int)CryptoPositionStatus.Expired;
+        run.PositionsExpired = database.Connection.ExecuteScalar<int>(
+            "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status = @expiredStatus", new { id, expiredStatus });
         run.PositionsWon = database.Connection.ExecuteScalar<int>(
             "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status not in (@timeoutStatus, @cancelledStatus) and CAST(Profit as REAL) > 0", new { id, timeoutStatus, cancelledStatus });
         run.PositionsLost = database.Connection.ExecuteScalar<int>(
@@ -588,6 +593,7 @@ public static class EmulatorDb
             (decimal amount, DateTime? day) = OpenDrawdown(days);
             run.OpenDrawdown = amount;
             run.OpenDrawdownDate = day;
+            run.UlcerIndex = AccountReturn.UlcerIndex(days.Select(d => d.Value).ToList());
             run.EquityCurveJson = EquityCurveJson(days);
         }
 

@@ -5,6 +5,7 @@
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="600"
              xmlns:controls="using:Avalonia.Controls"
              xmlns:settings="using:CryptoScanner.Config.Views"
+             xmlns:flow="using:CryptoScanner.Config.Controls"
              xmlns:vm="using:CryptoScanner.Config.ViewModels"
              x:DataType="vm:AnalyzerTabViewModel"
              x:Class="CryptoScanner.Config.Views.AnalyzerTabView">
@@ -20,59 +21,57 @@
 
         <TabItem Header="Analyze long" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <Grid ColumnDefinitions="Auto,Auto,Auto" RowDefinitions="Auto" ColumnSpacing="4">
+                <!-- In their logical order: what and when, the trend of the coin, the market filters, the entry
+                     filters. The ColumnFlowPanel fills the columns like a newspaper page,
+                     so with less width only the number of columns changes, never the order. -->
+                <flow:ColumnFlowPanel MaxColumns="3" ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
                     <!-- Col 0: Strategies -->
                     <!-- Col 0: Strategies with the intervals underneath; both are chip boxes now,
                          so they fit in one column and leave room for the barometer. -->
-                    <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Top">
+                    <StackPanel Spacing="8" VerticalAlignment="Top">
                         <settings:StrategyView DataContext="{Binding AnalyzerStrategyLongViewModel}" />
                         <settings:IntervalView DataContext="{Binding AnalyzerIntervalLongViewModel}" />
                     </StackPanel>
                     <!-- Col 1: Trend interval filter + Symbol trend filter (primary + secondary) -->
-                    <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Top">
-                        <settings:TrendIntervalFilterView DataContext="{Binding AnalyzerTrendIntervalFilterLongViewModel}" />
-                        <settings:SymbolTrendFilterView DataContext="{Binding AnalyzerSymbolTrendFilterLongViewModel}" />
-                        <settings:SymbolTrendFilterView DataContext="{Binding AnalyzerSymbolTrendFilterSecondaryLongViewModel}" />
-                        <settings:MarketRsiFilterView DataContext="{Binding AnalyzerMarketRsiFilterLongViewModel}" />
-                        <settings:MarketStateFilterView DataContext="{Binding AnalyzerMarketStateFilterLongViewModel}" />
-                        <settings:EntryFiltersView DataContext="{Binding AnalyzerEntryFiltersLongViewModel}" />
-                    </StackPanel>
+                    <settings:TrendIntervalFilterView DataContext="{Binding AnalyzerTrendIntervalFilterLongViewModel}" />
+                    <settings:SymbolTrendFilterView DataContext="{Binding AnalyzerSymbolTrendFilterLongViewModel}" />
+                    <settings:SymbolTrendFilterView DataContext="{Binding AnalyzerSymbolTrendFilterSecondaryLongViewModel}" />
                     <!-- Col 2: Intervals -->
                     <!-- Col 3: Barometer -->
                     <!-- The intervals moved under the strategies in col 0, so the barometer is col 2 now. -->
-                    <StackPanel Grid.Column="2" Spacing="8" VerticalAlignment="Top">
-                        <settings:BarometerFilterView DataContext="{Binding AnalyzerBarometerFilterLongViewModel}" />
-                    </StackPanel>
-                </Grid>
+                    <settings:BarometerFilterView DataContext="{Binding AnalyzerBarometerFilterLongViewModel}" />
+                    <settings:MarketRsiFilterView DataContext="{Binding AnalyzerMarketRsiFilterLongViewModel}" />
+                    <settings:MarketStateFilterView DataContext="{Binding AnalyzerMarketStateFilterLongViewModel}" />
+                    <settings:EntryFiltersView DataContext="{Binding AnalyzerEntryFiltersLongViewModel}" />
+                </flow:ColumnFlowPanel>
             </ScrollViewer>
         </TabItem>
 
         <TabItem Header="Analyze short" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <Grid ColumnDefinitions="Auto,Auto,Auto" RowDefinitions="Auto" ColumnSpacing="4">
+                <!-- In their logical order: what and when, the trend of the coin, the market filters, the entry
+                     filters. The ColumnFlowPanel fills the columns like a newspaper page,
+                     so with less width only the number of columns changes, never the order. -->
+                <flow:ColumnFlowPanel MaxColumns="3" ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
                     <!-- Col 0: Strategies -->
                     <!-- Col 0: Strategies with the intervals underneath; both are chip boxes now,
                          so they fit in one column and leave room for the barometer. -->
-                    <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Top">
+                    <StackPanel Spacing="8" VerticalAlignment="Top">
                         <settings:StrategyView DataContext="{Binding AnalyzerStrategyShortViewModel}" />
                         <settings:IntervalView DataContext="{Binding AnalyzerIntervalShortViewModel}" />
                     </StackPanel>
                     <!-- Col 1: Trend interval filter + Symbol trend filter (primary + secondary) -->
-                    <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Top">
-                        <settings:TrendIntervalFilterView DataContext="{Binding AnalyzerTrendIntervalFilterShortViewModel}" />
-                        <settings:SymbolTrendFilterView DataContext="{Binding AnalyzerSymbolTrendFilterShortViewModel}" />
-                        <settings:SymbolTrendFilterView DataContext="{Binding AnalyzerSymbolTrendFilterSecondaryShortViewModel}" />
-                        <settings:MarketRsiFilterView DataContext="{Binding AnalyzerMarketRsiFilterShortViewModel}" />
-                        <settings:MarketStateFilterView DataContext="{Binding AnalyzerMarketStateFilterShortViewModel}" />
-                        <settings:EntryFiltersView DataContext="{Binding AnalyzerEntryFiltersShortViewModel}" />
-                    </StackPanel>
+                    <settings:TrendIntervalFilterView DataContext="{Binding AnalyzerTrendIntervalFilterShortViewModel}" />
+                    <settings:SymbolTrendFilterView DataContext="{Binding AnalyzerSymbolTrendFilterShortViewModel}" />
+                    <settings:SymbolTrendFilterView DataContext="{Binding AnalyzerSymbolTrendFilterSecondaryShortViewModel}" />
                     <!-- Col 2: Intervals -->
                     <!-- Col 3: Barometer -->
                     <!-- The intervals moved under the strategies in col 0, so the barometer is col 2 now. -->
-                    <StackPanel Grid.Column="2" Spacing="8" VerticalAlignment="Top">
-                        <settings:BarometerFilterView DataContext="{Binding AnalyzerBarometerFilterShortViewModel}" />
-                    </StackPanel>
-                </Grid>
+                    <settings:BarometerFilterView DataContext="{Binding AnalyzerBarometerFilterShortViewModel}" />
+                    <settings:MarketRsiFilterView DataContext="{Binding AnalyzerMarketRsiFilterShortViewModel}" />
+                    <settings:MarketStateFilterView DataContext="{Binding AnalyzerMarketStateFilterShortViewModel}" />
+                    <settings:EntryFiltersView DataContext="{Binding AnalyzerEntryFiltersShortViewModel}" />
+                </flow:ColumnFlowPanel>
             </ScrollViewer>
         </TabItem>
     </TabControl>

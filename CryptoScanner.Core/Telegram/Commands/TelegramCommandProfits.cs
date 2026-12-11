@@ -34,8 +34,9 @@ public class TelegramCommandProfits : TelegramCommand
         databaseThread.Open();
 
         // status=2 is CryptoPositionStatus.Ready, a closed position
+        // status=7 is CryptoPositionStatus.Expired, closed because its maximum duration ran out
         foreach (CryptoPosition position in databaseThread.Connection.Query<CryptoPosition>("select * from position " +
-            "where CloseTime >= @fromDate and status=2 and exchangeid=@exchangeid",
+            "where CloseTime >= @fromDate and status in (2,7) and exchangeid=@exchangeid",
             new { fromDate = DateTime.Today.ToUniversalTime(), exchangeid = exchange.Id }))
         {
             sumPositions++;

@@ -22,9 +22,39 @@
                           Content="Wait if RSI is OS/OB"
                           FontSize="12"/>
 
-                <CheckBox IsChecked="{Binding CheckIncreasingStoch, Mode=TwoWay}"
-                          Content="Stoch must be increasing/decreasing"
-                          FontSize="12"/>
+                <Grid ColumnDefinitions="Auto,*,Auto,60" RowDefinitions="Auto"
+                      ToolTip.Tip="Number of candles in a row %K has to rise (fall, for a short), with %K above %D (below, for a short) on the last one. 0 or 1 = one candle.">
+                    <CheckBox IsChecked="{Binding CheckIncreasingStoch, Mode=TwoWay}"
+                              Content="Stoch must be increasing/decreasing"
+                              FontSize="12"/>
+                    <TextBlock Grid.Column="2" Text="Candles" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="12"
+                               IsEnabled="{Binding StochRiseEnabled}"/>
+                    <TextBox Grid.Column="3"
+                             Text="{Binding IncreasingStochCandles, Mode=TwoWay}"
+                             Height="26" FontSize="12" Padding="6,2" CornerRadius="4"
+                             IsEnabled="{Binding StochRiseEnabled}"/>
+                </Grid>
+
+                <CheckBox IsChecked="{Binding IncreasingStochAboveOnly, Mode=TwoWay}"
+                          Content="Only %K above %D (no rise needed)"
+                          FontSize="12" Margin="16,0,0,0"
+                          IsEnabled="{Binding CheckIncreasingStoch}"
+                          ToolTip.Tip="Only %K above %D (below, for a short) on the last candle is required; %K does not have to rise (fall). The candle count and the curve are then not used, the minimum %K still is."/>
+
+                <CheckBox IsChecked="{Binding IncreasingStochAccelerating, Mode=TwoWay}"
+                          Content="Each stoch step bigger than the one before (curve)"
+                          FontSize="12" Margin="16,0,0,0"
+                          IsEnabled="{Binding StochRiseEnabled}"
+                          ToolTip.Tip="%K bends away from the bottom: every rise (fall, for a short) over those candles is bigger than the rise before it. Needs 2 or more candles."/>
+
+                <Grid ColumnDefinitions="Auto,*,60" RowDefinitions="Auto" Margin="16,0,0,0"
+                      IsEnabled="{Binding CheckIncreasingStoch}"
+                      ToolTip.Tip="%K on the candle that lets the signal in is at least this high (a short: at most 100 minus it), so a curve that still lies deep in oversold waits. 0 = off.">
+                    <TextBlock Text="Minimum %K at the entry" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBox Grid.Column="2"
+                             Text="{Binding IncreasingStochMinimumK, Mode=TwoWay}"
+                             Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+                </Grid>
 
                 <CheckBox IsChecked="{Binding WaitForStochRecovery, Mode=TwoWay}"
                           Content="Wait if stoch %K is OS/OB"

@@ -26,9 +26,14 @@ public static class ChartWindowLauncher
     /// position → falls back to windowStart.</param>
     /// <param name="emulatorRunId">Optional emulator run. Set (opening from a run's position grid) →
     /// the chart shows only that run's signals/positions; null (the scanner) → only live ones.</param>
+    /// <param name="positionNavigator">Optional step to the previous (-1) or next (+1) position of the
+    /// list the chart was opened from (the emulator's position grid). Set → the window banner shows
+    /// previous/next buttons; null (every other caller) → no buttons.</param>
     public static void Show(string symbolBase, string symbolQuote, string? intervalName,
-        DateTime? windowStart = null, DateTime? windowEnd = null, int? emulatorRunId = null)
+        DateTime? windowStart = null, DateTime? windowEnd = null, int? emulatorRunId = null,
+        Action<int>? positionNavigator = null)
     {
+        Navigator = positionNavigator;
         if (_chartWindow == null || !_chartWindow.IsVisible)
         {
             _chartWindow = new ChartWindow
@@ -63,6 +68,23 @@ public static class ChartWindowLauncher
         }
     }
 
+    // The previous/next step of the list the chart was last opened from; pushed into the view model
+    // by ApplySymbol, so a window created after the list was opened gets it too.
+    private static Action<int>? Navigator;
+
+    /// <summary>
+    /// The list the chart was opened from is closing: take its previous/next buttons away, but only
+    /// when the chart still navigates that list (another list may have opened the chart since).
+    /// </summary>
+    public static void DetachNavigator(Action<int> positionNavigator)
+    {
+        if (Navigator == null || !Navigator.Equals(positionNavigator))
+            return;
+        Navigator = null;
+        if (_chartWindow?.DataContext is ChartWindowViewModel vm)
+            vm.PositionNavigator = null;
+    }
+
     /// <summary>
     /// Follow a row selected in the symbol or signal grid, the way the Photino chart follows
     /// SymbolService.SelectedSymbol: only when the chart is already open, without bringing it to the
@@ -85,6 +107,7 @@ public static class ChartWindowLauncher
             && selector.SelectedInterval == interval)
             return;
 
+        Navigator = null;
         ApplySymbol(_chartWindow, symbolBase, symbolQuote, interval, null, null, null);
     }
 
@@ -97,6 +120,7 @@ public static class ChartWindowLauncher
             vm.WindowStart = windowStart;
             vm.WindowEnd = windowEnd;
             vm.WindowEmulatorRunId = emulatorRunId;
+            vm.PositionNavigator = Navigator;
             vm.HideAnnototionCursor();
             vm.SymbolSelector.SelectedBase = symbolBase;
             vm.SymbolSelector.SelectedQuote = symbolQuote;

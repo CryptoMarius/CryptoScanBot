@@ -1,4 +1,4 @@
-﻿using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Signal;
@@ -65,6 +65,12 @@ public class SettingsCompiled
     public int BtcMoveHours = 24;
     public decimal BtcMoveMinimum = -100m;
     public decimal BtcMoveMaximum = 100m;
+    public bool BtcEmaActive = false;
+    public CryptoIntervalPeriod BtcEmaInterval = CryptoIntervalPeriod.interval8h;
+    public int BtcEmaPeriod = 20;
+    public int BtcEmaCandles = 1;
+    public decimal BtcEmaMinimum = -100m;
+    public decimal BtcEmaMaximum = 100m;
     public bool WeekdaysActive = false;
     public HashSet<int> WeekdaysAllowed = [0, 1, 2, 3, 4, 5, 6];
     public bool MarketRsiCrossActive = false;
@@ -201,6 +207,13 @@ public class SettingsCompiled
         BtcMoveHours = settings.BtcMove.Hours;
         BtcMoveMinimum = Math.Min(settings.BtcMove.Minimum, settings.BtcMove.Maximum);
         BtcMoveMaximum = Math.Max(settings.BtcMove.Minimum, settings.BtcMove.Maximum);
+        BtcEmaActive = settings.BtcEma.Active && settings.BtcEma.Period > 1 && settings.BtcEma.Candles > 0;
+        BtcEmaInterval = GlobalData.IntervalListPeriodName.TryGetValue(settings.BtcEma.Interval, out CryptoInterval? btcEmaInterval)
+            ? btcEmaInterval.IntervalPeriod : CryptoIntervalPeriod.interval8h;
+        BtcEmaPeriod = settings.BtcEma.Period;
+        BtcEmaCandles = settings.BtcEma.Candles;
+        BtcEmaMinimum = Math.Min(settings.BtcEma.Minimum, settings.BtcEma.Maximum);
+        BtcEmaMaximum = Math.Max(settings.BtcEma.Minimum, settings.BtcEma.Maximum);
         WeekdaysActive = settings.Weekdays.Active;
         WeekdaysAllowed = [.. settings.Weekdays.Days];
         MarketRsiCrossActive = settings.MarketRsiCross.Active;

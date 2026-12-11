@@ -175,7 +175,7 @@ public class TraderMechanismTests
             EntryPrice = position.EntryPrice ?? position.BreakEvenPrice,
             ExtremeDcaPrice = extremeDca,
             GlobalStopLossPercentage = GlobalSlPct,
-            GlobalStopLossLimitPercentage = GlobalSlLimitPct,
+            //GlobalStopLossLimitPercentage = GlobalSlLimitPct,
         });
     }
 

@@ -1496,6 +1496,22 @@ window.ChartWidget = {
         } catch (e) { }
     },
 
+    /// Hand the position markers of THIS setData to every sub-panel that already existed.
+    ///
+    /// A panel is only rebuilt when its shape changes (_verversPanelen); a reused one kept the lines
+    /// it was made with. Switching from one coin to another with the same panels left the open
+    /// marker of the previous coin in volume, RSI/stochastic and MACD: on 10-12-2026 the panes under
+    /// ENA showed the SKY position of 17:38 while the candles showed ENA's own at 16:38.
+    _refreshVerticals: function () {
+        for (var name in this._charts) {
+            if (!Object.prototype.hasOwnProperty.call(this._charts, name)) continue;
+            var entry = this._charts[name];
+            if (entry && entry.verticalPrimitive) {
+                try { entry.verticalPrimitive.setLines(this._verticals); } catch (e) { }
+            }
+        }
+    },
+
 
 
 
@@ -2238,6 +2254,7 @@ window.ChartWidget = {
         this._lastPanels = panels;
         var veranderd = this._verversPanelen(panels);
         this._verdeelPanelen(veranderd);
+        this._refreshVerticals();
 
         // Another coin over the same days: the price axis goes back to automatic, the time window
         // stays. Unless the window does not overlap what this coin HAS - a coin listed last month

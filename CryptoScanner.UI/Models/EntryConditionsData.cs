@@ -12,6 +12,10 @@ public class EntryConditionsData
     public bool CheckIncreasingRsi { get; set; }
     public bool WaitForRsiRecovery { get; set; }
     public bool CheckIncreasingStoch { get; set; }
+    public int IncreasingStochCandles { get; set; }
+    public bool IncreasingStochAccelerating { get; set; }
+    public decimal IncreasingStochMinimumK { get; set; }
+    public bool IncreasingStochAboveOnly { get; set; }
     public bool WaitForStochRecovery { get; set; }
 
     public int StochExtremeLookback { get; set; }
@@ -40,6 +44,10 @@ public class EntryConditionsData
         CheckIncreasingRsi = e.CheckIncreasingRsi;
         WaitForRsiRecovery = e.WaitForRsiRecovery;
         CheckIncreasingStoch = e.CheckIncreasingStoch;
+        IncreasingStochCandles = e.IncreasingStochCandles;
+        IncreasingStochAccelerating = e.IncreasingStochAccelerating;
+        IncreasingStochMinimumK = e.IncreasingStochMinimumK;
+        IncreasingStochAboveOnly = e.IncreasingStochAboveOnly;
         WaitForStochRecovery = e.WaitForStochRecovery;
 
         StochExtremeLookback = e.StochExtremeLookback;
@@ -70,6 +78,10 @@ public class EntryConditionsData
         e.CheckIncreasingRsi = CheckIncreasingRsi;
         e.WaitForRsiRecovery = WaitForRsiRecovery;
         e.CheckIncreasingStoch = CheckIncreasingStoch;
+        e.IncreasingStochCandles = Math.Max(0, IncreasingStochCandles);
+        e.IncreasingStochAccelerating = IncreasingStochAccelerating;
+        e.IncreasingStochMinimumK = Math.Clamp(IncreasingStochMinimumK, 0m, 100m);
+        e.IncreasingStochAboveOnly = IncreasingStochAboveOnly;
         e.WaitForStochRecovery = WaitForStochRecovery;
 
         e.StochExtremeLookback = StochExtremeLookback;

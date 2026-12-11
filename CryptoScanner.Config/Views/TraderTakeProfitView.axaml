@@ -27,6 +27,41 @@
                 <TextBlock Grid.Column="3" Text="%" VerticalAlignment="Center" FontSize="12"/>
             </Grid>
 
+            <!-- The kind of take profit (SettingsTrading.TakeProfitUnit) -->
+            <Grid ColumnDefinitions="Auto,*,190,Auto" RowDefinitions="Auto"
+                  ToolTip.Tip="Percentage levels: the TP levels below, as percentages from the break-even price. Level in the band: one take profit for the whole position on a level in the Bollinger band of the signal candle; the TP levels below are not used then.">
+                <TextBlock Grid.Column="0" Text="Take profit on:" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12"/>
+                <ComboBox Grid.Column="2"
+                          ItemsSource="{Binding TakeProfitUnitList}"
+                          SelectedValue="{Binding TakeProfitUnit, Mode=TwoWay}"
+                          DisplayMemberBinding="{Binding Key}"
+                          SelectedValueBinding="{Binding Value}"
+                          FontSize="12"/>
+            </Grid>
+
+            <Grid ColumnDefinitions="Auto,*,100,Auto" RowDefinitions="Auto" IsEnabled="{Binding IsTakeProfitInBand}"
+                  ToolTip.Tip="The level in the Bollinger band, measured from the band on the side of the trade: 50 is the SMA20, 100 the opposite band.">
+                <TextBlock Grid.Column="0" Text="Level in the band %:" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12"/>
+                <TextBox Grid.Column="2"
+                         Text="{Binding TakeProfitBandPercentage, Mode=TwoWay, StringFormat=N2}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4" Margin="0,0,8,0"/>
+                <TextBlock Grid.Column="3" Text="%" VerticalAlignment="Center" FontSize="12"/>
+            </Grid>
+
+            <Grid ColumnDefinitions="Auto,*,100,Auto" RowDefinitions="Auto" IsEnabled="{Binding IsTakeProfitInBand}"
+                  ToolTip.Tip="The take profit is never closer than this to the entry, and with a moving take profit never closer than this to the break-even price.">
+                <TextBlock Grid.Column="0" Text="Take profit at least %:" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12"/>
+                <TextBox Grid.Column="2"
+                         Text="{Binding TakeProfitMinimumPercentage, Mode=TwoWay, StringFormat=N2}"
+                         Height="26" FontSize="12" Padding="6,2" CornerRadius="4" Margin="0,0,8,0"/>
+                <TextBlock Grid.Column="3" Text="%" VerticalAlignment="Center" FontSize="12"/>
+            </Grid>
+
+            <CheckBox IsChecked="{Binding TakeProfitMoving, Mode=TwoWay}" IsEnabled="{Binding IsTakeProfitInBand}"
+                      Content="Take profit moves with the band"
+                      FontSize="12"
+                      ToolTip.Tip="On every close of a candle of the position's interval the take profit moves to the same level in the band of that candle, never closer than the minimum to the break-even price. Altrady cannot move a take profit: it gets the opposite band of the signal candle as a safety net, and the scanner closes the position when its own level is reached."/>
+
             <!-- Add/Remove TP level Buttons -->
             <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
                 <Button Content="Add TP level"

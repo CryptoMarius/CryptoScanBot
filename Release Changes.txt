@@ -1,6 +1,16 @@
 CryptoScanBot release historie:
 
-06-12-2026 2.7.0
+11-12-2026 2.7.0
+- Trader: Stop-loss en bijkopen kunnen in bandbreedtes van de signaal-candle worden ingesteld en de takeprofit op een niveau in de band (50 is de SMA20, 100 de overkant), ook bewegend mee met de band; standaard blijft het procenten
+- Instellingen: "Stop loss worst fill %" is weg; de limiet van een stop ligt altijd 1% voorbij de stop
+- Instellingen: Instapvoorwaarde met de helling van een EMA van BTC (uit), als schakelaar tussen long en short
+- Instellingen: De stijgende stochastic kan meerdere candles achter elkaar vragen, een versnellende bocht en een minimale %K
+- Trader: Een positie die sluit omdat de maximale looptijd om is krijgt de status Expired en telt overal als gesloten
+- Chart: Het break-even van een gesloten positie staat nu ook in de chart
+- Scanner: Het dashboard toont het rendement op het startkapitaal, met een kolom Account (startkapitaal, equity, grootste daling)
+- Posities: Een positie waarvan de instap nooit is gevuld wordt na 24 uur verwijderd (instelbaar, 0 laat ze staan)
+- Trader: De markt-uitstap vergeleek met het uur van de instap uit de candles, en die bewaren maar 270 tot 500 uur; een positie die langer openstond kreeg daardoor geen uitstap meer
+- Scanner: Een geluidsbestand met een map erin ("Other\boxing_bell.wav") werd niet gevonden
 - Posities: Het contextmenu van signalen, live data, symbolen en posities werkt op de hele selectie: kopiëren, liquiditeitszones, herberekenen, DCA toevoegen of weghalen, stop-loss weghalen, sluiten en naar Altrady sturen
 - Instellingen: De tabbladen van de strategieën en de Trader staan in kolommen, in de volgorde van een trade; in beide scanners hetzelfde
 - Instellingen: Een handelsregel die pauzeert na een snelle beweging heeft een richting: Both ways, Down (pauzeert alleen long) of Up (pauzeert alleen short); Both ways is het gedrag van tot nu toe

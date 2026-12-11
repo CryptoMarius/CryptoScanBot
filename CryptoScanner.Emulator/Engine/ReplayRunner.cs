@@ -1,4 +1,4 @@
-﻿using CryptoScanner.Core.Barometer;
+using CryptoScanner.Core.Barometer;
 using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
@@ -1571,6 +1571,8 @@ public sealed class ReplayRunner
             {
                 if (signals.BtcMoveActive)
                     names.Add($"analyze {side} BTC move");
+                if (signals.BtcEmaActive)
+                    names.Add($"analyze {side} BTC EMA");
                 if (signals.MarketStateActive)
                     names.Add($"analyze {side} market state");
             }
@@ -1578,6 +1580,8 @@ public sealed class ReplayRunner
             {
                 if (trading.BtcMoveActive)
                     names.Add($"trader {side} BTC move");
+                if (trading.BtcEmaActive)
+                    names.Add($"trader {side} BTC EMA");
                 if (trading.MarketStateActive)
                     names.Add($"trader {side} market state");
                 if (trading.MarketExitActive && trading.MarketExitUseBtc)

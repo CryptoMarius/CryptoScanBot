@@ -65,7 +65,9 @@ public class TradeTools
     /// global ladder from Settings.Trading.DcaList.
     /// </summary>
     public static List<CryptoDcaEntry> EffectiveDcaList(CryptoPosition position)
-        => position.DcaList ?? GlobalData.Settings.Trading.DcaList;
+        //=> position.DcaList ?? GlobalData.Settings.Trading.DcaList;
+        // The global ladder in band widths (Trading.DcaUnit) on the band width of the signal candle
+        => position.DcaList ?? BandLevels.TradingDcaList(GlobalData.Settings.Trading, position.BollingerBandsPercentage);
 
     /// <summary>
     /// The price the fixed DCA grid is measured from. A ladder of the strategy's own is measured from
@@ -959,7 +961,15 @@ public class TradeTools
                     position.Reposition = false;
                     position.CloseTime = lastDateTime;
                     position.UpdateTime = lastDateTime;
-                    position.Status = CryptoPositionStatus.Ready;
+                    //position.Status = CryptoPositionStatus.Ready;
+                    // Closed after its maximum duration ran out (10-12-2026): that is the exit at market
+                    // of PositionMonitor.CalculateTpPrice, a special form of Ready. Same rule as
+                    // ThreadCheckFinishedPosition.ClosedOnTakeProfit; an exit the strategy asked for
+                    // takes the same door but stays Ready.
+                    if (PositionMonitor.IsPastMaxDuration(position, lastDateTime ?? GlobalData.Clock.UtcNow) && !position.ExitRequested)
+                        position.Status = CryptoPositionStatus.Expired;
+                    else
+                        position.Status = CryptoPositionStatus.Ready;
 
                     // Starts the loss cooldown. Profit was recalculated by
                     // CalculateProfitAndBreakEvenPrice further up in this same method, so it is
@@ -1071,7 +1081,7 @@ public class TradeTools
         // a take profit fill can be the closing one, so a message without a result of its own (an
         // entry or a dca) is never picked.
         int closingIndex = -1;
-        if (markedAsReady && position.Status == CryptoPositionStatus.Ready)
+        if (markedAsReady && position.Status.IsReady())
             closingIndex = filledMessages.FindLastIndex(message => message.Realized != "");
         for (int i = 0; i < filledMessages.Count; i++)
         {
@@ -1472,10 +1482,12 @@ public class TradeTools
     /// <param name="reason">Filled with the first limit that is broken, empty when everything fits.</param>
     public static bool CheckOrderSetAgainstSymbolLimits(CryptoSymbol symbol, CryptoTradeSide side,
         decimal entryPrice, decimal entryQuantity, decimal? signalSlPercentage, out string reason,
-        List<CryptoDcaEntry>? signalDcaList = null, string? strategy = null)
+        List<CryptoDcaEntry>? signalDcaList = null, string? strategy = null, double? bandWidthPercentage = null)
     {
         // The ladder the strategy handed over with the signal, otherwise the global one
-        List<CryptoDcaEntry> dcaList = signalDcaList ?? GlobalData.Settings.Trading.DcaList;
+        //List<CryptoDcaEntry> dcaList = signalDcaList ?? GlobalData.Settings.Trading.DcaList;
+        // The global one in band widths is converted on the band width of the signal candle
+        List<CryptoDcaEntry> dcaList = signalDcaList ?? BandLevels.TradingDcaList(GlobalData.Settings.Trading, bandWidthPercentage);
         reason = "";
         if (entryPrice <= 0 || entryQuantity <= 0)
         {
@@ -1594,8 +1606,8 @@ public class TradeTools
                 //GlobalStopLossPercentage = GlobalData.Settings.Trading.StopLossPercentage,
                 // 02-11-2026: the same exception as PositionMonitor.CalculateSlPrices, a strategy
                 // without a stop loss (fvgladder) never gets the global stop, so it is not weighed here
-                GlobalStopLossPercentage = RegisterAlgorithms.HasNoStopLoss(strategy) ? 0m : GlobalData.Settings.Trading.StopLossPercentage,
-                GlobalStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage,
+                GlobalStopLossPercentage = RegisterAlgorithms.HasNoStopLoss(strategy) ? 0m : BandLevels.GlobalStopLossPercentage(GlobalData.Settings.Trading),
+                //GlobalStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage,
             };
             slResult = StopLossCalculator.Calculate(slInput);
         }

@@ -354,7 +354,7 @@ public static class AssetSnapshotTools
                 priceHints[symbol.Base] = symbol.LastPrice.Value;
 
             // Ready means the position is closed and bought back, so nothing is owed any more.
-            if (position.Side != CryptoTradeSide.Short || position.Status == CryptoPositionStatus.Ready)
+            if (position.Side != CryptoTradeSide.Short || position.Status.IsReady())
                 continue;
 
             // Quantity is what was sold minus what was bought back again, so exactly the debt

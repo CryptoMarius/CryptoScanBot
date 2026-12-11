@@ -70,6 +70,9 @@ public class CryptoEmulatorRun
     public int PositionsLost { get; set; }
     public int PositionsTimeout { get; set; }
     public int PositionsCancelled { get; set; }
+    // Closed at market because the maximum duration ran out (status Expired, database version 119).
+    // These traded, so they are part of Won and Lost as well; zero for every older run, which had no such status.
+    public int PositionsExpired { get; set; }
     public decimal Profit { get; set; }
 
     // Summed invested amount of the closed positions (same scope as Profit). Lets the Results grid
@@ -113,6 +116,14 @@ public class CryptoEmulatorRun
 
     /// <summary>The day <see cref="OpenDrawdown"/> was reached.</summary>
     public DateTime? OpenDrawdownDate { get; set; }
+
+    /// <summary>
+    /// The Ulcer Index of the daily account values (AccountReturn.UlcerIndex): the square root of the
+    /// average squared fall below the earlier high, in percent. Unlike the max drawdown it grows with
+    /// how long the account stayed under water. Null for runs without an equity curve (database
+    /// version 118 filled it in for the older runs that have one).
+    /// </summary>
+    public decimal? UlcerIndex { get; set; }
 
     // The three risk checks of the run report and the result without the ten best trades, worked out from the position digest at run end
     // (see RunRiskMetrics). Plain columns since database version 104, because the digest is stored

@@ -30,6 +30,29 @@ public partial class RunPositionsWindow : Window
         // Double-click a position row to open its chart (same action as the context menu) — quicker
         // than right-click → menu.
         PositionsGrid.DoubleTapped += OnPositionDoubleTapped;
+
+        // The chart's previous/next buttons step through this grid; they go once the grid closes
+        Closed += (_, _) => ChartWindowLauncher.DetachNavigator(StepPosition);
+    }
+
+    /// <summary>
+    /// The chart's previous (-1) / next (+1) button: select the neighbouring row in the order the grid
+    /// shows (its sorting included) and open that position in the chart. Nothing at either end.
+    /// </summary>
+    private void StepPosition(int step)
+    {
+        if (PositionsGrid.CollectionView is not System.Collections.IEnumerable view)
+            return;
+
+        List<PositionRow> rows = view.OfType<PositionRow>().ToList();
+        int index = PositionsGrid.SelectedItem is PositionRow current ? rows.IndexOf(current) : -1;
+        int next = index + step;
+        if (next < 0 || next >= rows.Count)
+            return;
+
+        PositionsGrid.SelectedItem = rows[next];
+        PositionsGrid.ScrollIntoView(rows[next], null);
+        OpenChartForSelectedRow();
     }
 
     private void OnPositionDoubleTapped(object? sender, TappedEventArgs e) => OpenChartForSelectedRow();
@@ -71,7 +94,10 @@ public partial class RunPositionsWindow : Window
             // around the trade instead of the whole multi-month run (tens of thousands of candles).
             // Pass the run id so the chart only draws THIS run's signals/positions (not every run's).
             //ChartWindowLauncher.Show(symbol.Base, symbol.Quote, row.Interval, row.CreateTime, row.CloseTime, viewModel.RunId);
-            ChartWindowLauncher.Show(symbol.Base, symbol.Quote, row.ChartInterval ?? row.Interval, row.CreateTime, row.CloseTime, viewModel.RunId);
+            //ChartWindowLauncher.Show(symbol.Base, symbol.Quote, row.ChartInterval ?? row.Interval, row.CreateTime, row.CloseTime, viewModel.RunId);
+            // With the previous/next step through this grid (07-12-2026)
+            ChartWindowLauncher.Show(symbol.Base, symbol.Quote, row.ChartInterval ?? row.Interval, row.CreateTime, row.CloseTime, viewModel.RunId,
+                StepPosition);
         }
         catch (Exception ex)
         {

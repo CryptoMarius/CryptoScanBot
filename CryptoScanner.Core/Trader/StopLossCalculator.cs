@@ -47,8 +47,10 @@ public static class StopLossCalculator
         // ── Global settings ─────────────────────────────────────────────
         /// <summary>Global SL distance in percent (Settings.Trading.StopLossPercentage). 0 = disabled.</summary>
         public decimal GlobalStopLossPercentage { get; init; }
-        /// <summary>Global SL limit distance in percent (Settings.Trading.StopLossLimitPercentage).</summary>
-        public decimal GlobalStopLossLimitPercentage { get; init; }
+        ///// <summary>Global SL limit distance in percent (Settings.Trading.StopLossLimitPercentage).</summary>
+        //public decimal GlobalStopLossLimitPercentage { get; init; }
+        // Removed on 09-12-2026 together with Settings.Trading.StopLossLimitPercentage: the limit of
+        // a global stop now lies 1% beyond the stop, the same buffer the signal stop always had.
     }
 
     public enum SlSource { None, Signal, Global }
@@ -130,18 +132,22 @@ public static class StopLossCalculator
 
         // Limit: signal source uses a 1% buffer beyond the stop; global source uses
         // the configured limit percentage from the same anchor.
-        decimal limit;
-        if (source == SlSource.Signal)
-        {
-            limit = PricePlacement.Adverse(input.Side, stop, 1m);
-        }
-        else
-        {
-            decimal limitPctValue = input.GlobalStopLossLimitPercentage;
-            if (limitPctValue <= input.GlobalStopLossPercentage)
-                limitPctValue = input.GlobalStopLossPercentage + 1m;
-            limit = PricePlacement.Adverse(input.Side, anchor, limitPctValue + beyondDca);
-        }
+        //decimal limit;
+        //if (source == SlSource.Signal)
+        //{
+        //    limit = PricePlacement.Adverse(input.Side, stop, 1m);
+        //}
+        //else
+        //{
+        //    decimal limitPctValue = input.GlobalStopLossLimitPercentage;
+        //    if (limitPctValue <= input.GlobalStopLossPercentage)
+        //        limitPctValue = input.GlobalStopLossPercentage + 1m;
+        //    limit = PricePlacement.Adverse(input.Side, anchor, limitPctValue + beyondDca);
+        //}
+        // Since 09-12-2026 both sources put the limit 1% beyond the stop. The limit only matters for
+        // a stop-limit order placed on an exchange directly: paper trading and the emulator fill a
+        // stop at its stop price, and Altrady is only given the stop price.
+        decimal limit = PricePlacement.Adverse(input.Side, stop, 1m);
 
         return new SlResult
         {

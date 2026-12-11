@@ -434,10 +434,14 @@ internal static partial class Program
             using (Timer clock = new(_ =>
             {
                 if (vacuumWatch.IsRunning)
-                    Status($"Vacuum of {exchangeName}.db ({vacuumMegabytes:N0} MB) busy for {vacuumWatch.Elapsed:mm\\:ss}…");
+                    //Status($"Vacuum of {exchangeName}.db ({vacuumMegabytes:N0} MB) busy for {vacuumWatch.Elapsed:mm\\:ss}…");
+                    // With hours: Binance Spot took 76 minutes on 10-12-2026 and the clock went back to 00:01
+                    Status($"Vacuum of {exchangeName}.db ({vacuumMegabytes:N0} MB) busy for {vacuumWatch.Elapsed:h\\:mm\\:ss}…");
             }, null, 1000, 1000))
             {
-                line = CandleDatabase.VacuumIfDue(GlobalData.ActiveExchange!, CandleDatabase.VacuumInterval, size =>
+                //line = CandleDatabase.VacuumIfDue(GlobalData.ActiveExchange!, CandleDatabase.VacuumInterval, size =>
+                // Since 10-12-2026 every file on its own night of the week (see VacuumSchedule)
+                line = CandleDatabase.VacuumIfDue(GlobalData.ActiveExchange!, VacuumSchedule.MinimalAge(exchangeName, DateTime.Now), size =>
                 {
                     vacuumMegabytes = size / 1048576;
                     WriteLine($"Vacuum of {exchangeName}.db ({vacuumMegabytes:N0} MB): once a week the whole file is rewritten, this can take minutes");

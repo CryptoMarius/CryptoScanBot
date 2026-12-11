@@ -12,6 +12,26 @@ public class SettingsEntryConditions
     // the other 2441 had all 17; with 1 candle it was 608 entries with 3 losers.
     public int IncreasingMacdCandles { get; set; } = 0;
     public bool CheckIncreasingStoch { get; set; } = false;
+    // How many candles in a row %K has to rise (fall, for a short) for CheckIncreasingStoch; %K
+    // above %D on the last one stays required. Zero or one is the original rule: one candle.
+    public int IncreasingStochCandles { get; set; } = 0;
+    // With CheckIncreasingStoch: every step of %K in that run is bigger than the step before it, so
+    // %K bends away from the bottom in a curve instead of creeping along it. In oversold %K and %D
+    // cross back and forth by fractions of a point, which a plain "%K above %D" lets through; a
+    // curve does not depend on the size of those fractions. Example (MORPHO 2m, 08-12-2026): steps of
+    // +0.0, +1.7, +5.8, +11.0 - with 3 candles the entry is on the +11.0 candle. Needs at least 2
+    // candles to compare anything.
+    public bool IncreasingStochAccelerating { get; set; } = false;
+    // With CheckIncreasingStoch: %K on the candle that lets the signal in is at least this high (a
+    // short: at most 100 minus this), so a curve that still lies deep in oversold waits. Zero is off.
+    // Example (STRK 2m, 04-12-2026 21:32): %K 11.6 and %D 6.4 bent up nicely, but both were still at
+    // the bottom and the position ran into its stop-loss; with 20 that signal never steps in, while
+    // the MORPHO entry of 08-12-2026 (%K 9.8) only steps in one candle later at %K 20.8.
+    public decimal IncreasingStochMinimumK { get; set; } = 0m;
+    // With CheckIncreasingStoch: only %K above %D (below, for a short) on the last candle is required.
+    // %K does not have to rise (fall), so the candle count and the curve are not used; the minimum %K
+    // still applies.
+    public bool IncreasingStochAboveOnly { get; set; } = false;
     public bool CheckFurtherPriceMove { get; set; } = false;
 
     public bool CheckTrendPrimaryDirection { get; set; } = false;

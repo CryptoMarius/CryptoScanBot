@@ -26,7 +26,19 @@ public class DashboardPositionService
     public string NettoPnlClass { get; private set; } = "";
     public string VirtualProfitClass { get; private set; } = "";
     public string ClosedProfitClass { get; private set; } = "";
+    public string ExpiredProfitClass => ColorClassForValue(ClosedData.ExpiredProfit);
     public string TotalProfitClass { get; private set; } = "";
+
+    // Account level (AccountReturn): the PnL measured against the start capital, the usual "return".
+    // ClosedProfitPercentage and TotalProfitPercentage above are the average per trade.
+    public string StartCapital { get; private set; } = "-";
+    public string Equity { get; private set; } = "-";
+    public string ClosedReturnOnCapital { get; private set; } = "-";
+    public string TotalReturnOnCapital { get; private set; } = "-";
+    public string MaxDrawdown { get; private set; } = "-";
+    public string MaxDrawdownPercentage { get; private set; } = "-";
+    public string UlcerIndex { get; private set; } = "-";
+    public string RecoveryFactor { get; private set; } = "-";
 
     public List<DailyPositionData> DailyData { get; private set; } = [];
 
@@ -187,6 +199,34 @@ public class DashboardPositionService
             TotalProfitClass = "";
         }
 
+        // Against the start capital of the account, the usual way to show a return
+        decimal? startCapital = AccountReturn.LoadStartCapital(GlobalData.ActiveExchange, quote);
+        if (startCapital > 0)
+        {
+            decimal capital = startCapital.Value;
+            StartCapital = capital.ToString(displayFormat);
+            Equity = (capital + totalData.TotalProfit).ToString(displayFormat);
+            ClosedReturnOnCapital = (100 * closedData.TotalProfit / capital).ToString("N2") + "%";
+            TotalReturnOnCapital = (100 * totalData.TotalProfit / capital).ToString("N2") + "%";
+            var (drawdown, drawdownPercentage, ulcerIndex) = AccountReturn.LoadMaxDrawdown(capital, quote, openVirtualProfit);
+            MaxDrawdown = drawdown.ToString(displayFormat);
+            MaxDrawdownPercentage = drawdownPercentage.ToString("N2") + "%";
+            UlcerIndex = ulcerIndex.ToString("N2");
+            decimal? recoveryFactor = AccountReturn.RecoveryFactor(totalData.TotalProfit, drawdown);
+            RecoveryFactor = recoveryFactor.HasValue ? recoveryFactor.Value.ToString("N2") : "-";
+        }
+        else
+        {
+            StartCapital = "-";
+            Equity = "-";
+            ClosedReturnOnCapital = "-";
+            TotalReturnOnCapital = "-";
+            MaxDrawdown = "-";
+            MaxDrawdownPercentage = "-";
+            UlcerIndex = "-";
+            RecoveryFactor = "-";
+        }
+
         DataChanged?.Invoke();
     }
 
@@ -234,7 +274,7 @@ public class DashboardPositionService
             builder.AppendLine("from Position");
             builder.AppendLine("inner join symbol on Position.symbolid = symbol.id");
             builder.AppendLine("where CAST(position.Invested as REAL) > 0");
-            builder.AppendLine("and position.Status in (0,1,2,3)");
+            builder.AppendLine("and position.Status in (0,1,2,3,7)");
             builder.AppendLine("and position.CloseTime is not null");
             builder.AppendLine("and position.CloseTime >= @start");
             builder.AppendLine("and symbol.quote = @quote");
@@ -286,13 +326,20 @@ public class DashboardPositionService
             builder.AppendLine("sum(position.Invested) as Invested,");
             builder.AppendLine("sum(position.Returned) as Returned,");
             builder.AppendLine("sum(position.Commission) as Commission,");
+            // Closed because the maximum duration ran out (status 7 Expired): counted apart as well
+            builder.AppendLine("sum(case when position.Status = 7 then 1 else 0 end) as Expired,");
+            //builder.AppendLine("sum(case when position.Status = 7 then CAST(position.Profit as REAL) else 0 end) as ExpiredProfit,");
+            // "else 0.0" and not "else 0": on a day without an expired position "else 0" makes the sum an INTEGER,
+            // on other days it is a REAL. Dapper builds its reader from the type of the first row, so a later row
+            // of the other type throws an InvalidCastException and the whole dashboard stayed at zero (11-12-2026).
+            builder.AppendLine("sum(case when position.Status = 7 then CAST(position.Profit as REAL) else 0.0 end) as ExpiredProfit,");
             builder.AppendLine("sum(position.Profit) as TotalProfit");
             builder.AppendLine("from Position");
             builder.AppendLine("inner join symbol on Position.symbolid = symbol.id");
             // The decimals are stored as TEXT, so a plain "Invested > 0" compares strings and '0.0' > '0'
             // holds: a timeout whose entry never filled was counted as a closed position.
             builder.AppendLine("where CAST(position.Invested as REAL) > 0");
-            builder.AppendLine("and position.Status in (0,1,2,3)");
+            builder.AppendLine("and position.Status in (0,1,2,3,7)");
             builder.AppendLine($"and symbol.quote = @quote");
             builder.AppendLine("group by date(position.CloseTime,'localtime'), symbol.quote");
             builder.AppendLine("order by date(position.CloseTime,'localtime'), position.Status, symbol.quote");
@@ -323,6 +370,8 @@ public class DashboardPositionService
                     closedData.Returned += row.Returned;
                     closedData.Commission += row.Commission;
                     closedData.TotalProfit += row.TotalProfit;
+                    closedData.Expired += row.Expired;
+                    closedData.ExpiredProfit += row.ExpiredProfit;
                 }
                 else
                 {
@@ -354,6 +403,8 @@ public class DashboardPositionService
         public decimal Returned { get; set; }
         public decimal Commission { get; set; }
         public decimal TotalProfit { get; set; }
+        public int Expired { get; set; }
+        public decimal ExpiredProfit { get; set; }
         public decimal MinPercentage { get; set; }
         public decimal AvgPercentage { get; set; }
         public decimal MaxPercentage { get; set; }
@@ -370,6 +421,10 @@ public class PositionStats
     public decimal Returned { get; set; }
     public decimal Commission { get; set; }
     public decimal TotalProfit { get; set; }
+
+    // The closed positions with status Expired (their maximum duration ran out), part of Positions and TotalProfit
+    public int Expired { get; set; }
+    public decimal ExpiredProfit { get; set; }
 
     public decimal AverageProfit => Positions > 0 ? TotalProfit / Positions : 0m;
 

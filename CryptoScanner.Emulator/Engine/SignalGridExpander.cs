@@ -194,6 +194,9 @@ public static class SignalGridExpander
         MemberInfo? leaf = FindMember(current.GetType(), parts[^1]);
         if (leaf == null)
         {
+            if (IgnoredProperties.Contains(propPath))
+                return;
+
             // A removed setting whose behaviour is now fixed: the value it is fixed at passes silently,
             // anything else is refused - asked BEFORE "switched off", because 0 can mean something
             // there (fvgladder's MaxPositionsPerCoin 0 was "no limit").
@@ -262,6 +265,29 @@ public static class SignalGridExpander
             + "616-618 and 690-705: it lost money on every strategy). Use the CandlePattern strategy "
             + "instead, which trades the shape itself",
         ["EntryConditions.EntryPatternShape"] = "the shape thresholds went with EntryWaitForPatterns",
+        // The levels of stobb.band itself, removed on 08-12-2026. Its take profit settings are not
+        // listed: the trading settings carry the same names now (TakeProfitBandPercentage,
+        // TakeProfitMinimumPercentage, TakeProfitMoving), and these paths are not tied to a section.
+        ["EntryAtrFactor"] = "the ATR limit entry of stobb.band was removed on 08-12-2026; the entry is the trader's",
+        ["EntryFromLastCandle"] = "stobb.band no longer works its levels out itself since 08-12-2026",
+        ["DcaBandWidths"] = "the DCAs of stobb.band were removed on 08-12-2026; use Trading.DcaUnit BandWidths with the DCA list",
+        ["Dca1Factor"] = "the DCAs of stobb.band were removed on 08-12-2026; use Trading.DcaUnit BandWidths with the DCA list",
+        ["Dca2Factor"] = "the DCAs of stobb.band were removed on 08-12-2026; use Trading.DcaUnit BandWidths with the DCA list",
+        ["StopLossBandWidths"] = "the stop-loss of stobb.band was removed on 08-12-2026; use Trading.StopLossUnit BandWidths with StopLossPercentage",
+        // The volume rule of stobb.band, removed on 08-12-2026: Analyzer common has the same kind of filter.
+        ["VolumeCandlesMinimum"] = "the volume rule of stobb.band was removed on 08-12-2026; use Signal.CandlesWithZeroVolumeCheck with CandlesWithZeroVolume",
+        ["VolumeCandlesLookback"] = "the volume rule of stobb.band was removed on 08-12-2026; use Signal.CandlesWithZeroVolumeCheck with CandlesWithZeroVolume",
+    };
+
+    /// <summary>
+    /// Settings that have been removed from the code and never changed the outcome of a run. Older
+    /// queue entries still spell them out with any value; they are skipped without a word.
+    /// </summary>
+    private static readonly HashSet<string> IgnoredProperties = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // The limit price of the stop-limit order (Stop loss worst fill %), removed on 09-12-2026:
+        // paper trading and the emulator fill a stop at its stop price, so no run ever read it.
+        "StopLossLimitPercentage",
     };
 
     /// <summary>
@@ -328,6 +354,9 @@ public static class SignalGridExpander
     /// </summary>
     private static string? DescribeRetiredProperty(string propPath, JsonElement jsonVal)
     {
+        if (IgnoredProperties.Contains(propPath))
+            return null;
+
         string path = propPath;
         foreach (var (retired, reason) in RetiredProperties)
         {

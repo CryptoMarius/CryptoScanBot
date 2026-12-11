@@ -111,6 +111,10 @@ public partial class MainWindowViewModel : ObservableObject
     public MainWindowViewModel()
     {
         RunResults.RunSelected += CapitalCurve.ShowRun;
+        // Previous / Next on the Capital tab step through the rows of the Results grid
+        CapitalCurve.StepRequested += (runId, step) => RunResults.SelectAdjacentRun(runId, step);
+        // The * key on the Capital tab goes to a run by its Id through the Results grid (09-12-2026)
+        CapitalCurve.GoToRun = RunResults.SelectRunById;
     }
 
     private static CapitalCurveViewModel CreateCapitalCurve()
@@ -1009,7 +1013,7 @@ public partial class MainWindowViewModel : ObservableObject
         List<string> savedTradingLongStrategy = GlobalData.Settings.Trading.Long.Strategy;
         List<string> savedTradingShortStrategy = GlobalData.Settings.Trading.Short.Strategy;
         decimal savedStopLossPercentage = GlobalData.Settings.Trading.StopLossPercentage;
-        decimal savedStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage;
+        //decimal savedStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage;
         List<CryptoTpEntry> savedTpList = GlobalData.Settings.Trading.TpList;
         List<CryptoDcaEntry> savedDcaList = GlobalData.Settings.Trading.DcaList;
         List<string> savedSignalLongInterval = GlobalData.Settings.Signal.Long.Interval;
@@ -1313,7 +1317,7 @@ public partial class MainWindowViewModel : ObservableObject
             GlobalData.Settings.Trading.Long.Strategy = savedTradingLongStrategy;
             GlobalData.Settings.Trading.Short.Strategy = savedTradingShortStrategy;
             GlobalData.Settings.Trading.StopLossPercentage = savedStopLossPercentage;
-            GlobalData.Settings.Trading.StopLossLimitPercentage = savedStopLossLimitPercentage;
+            //GlobalData.Settings.Trading.StopLossLimitPercentage = savedStopLossLimitPercentage;
             GlobalData.Settings.Trading.TpList = savedTpList;
             GlobalData.Settings.Trading.DcaList = savedDcaList;
             GlobalData.Settings.Signal.Long.Interval = savedSignalLongInterval;

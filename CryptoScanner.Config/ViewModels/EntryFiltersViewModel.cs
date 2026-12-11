@@ -18,6 +18,15 @@ public partial class EntryFiltersViewModel : ObservableObject
     [ObservableProperty] private decimal _btcMoveMinimum = -100m;
     [ObservableProperty] private decimal _btcMoveMaximum = 100m;
 
+    // BTC EMA slope (07-12-2026)
+    [ObservableProperty] private bool _btcEmaActive;
+    [ObservableProperty] private int _btcEmaPeriod = 20;
+    [ObservableProperty] private string _btcEmaInterval = "8h";
+    [ObservableProperty] private int _btcEmaCandles = 1;
+    [ObservableProperty] private decimal _btcEmaMinimum = -100m;
+    [ObservableProperty] private decimal _btcEmaMaximum = 100m;
+    public List<string> BtcEmaIntervals { get; } = ["4h", "6h", "8h", "12h", "1d"];
+
     // Weekdays, UTC
     [ObservableProperty] private bool _weekdaysActive;
     [ObservableProperty] private bool _monday = true;
@@ -50,6 +59,13 @@ public partial class EntryFiltersViewModel : ObservableObject
         BtcMoveMinimum = settings.BtcMove.Minimum;
         BtcMoveMaximum = settings.BtcMove.Maximum;
 
+        BtcEmaActive = settings.BtcEma.Active;
+        BtcEmaPeriod = settings.BtcEma.Period;
+        BtcEmaInterval = BtcEmaIntervals.Contains(settings.BtcEma.Interval) ? settings.BtcEma.Interval : "8h";
+        BtcEmaCandles = settings.BtcEma.Candles;
+        BtcEmaMinimum = settings.BtcEma.Minimum;
+        BtcEmaMaximum = settings.BtcEma.Maximum;
+
         WeekdaysActive = settings.Weekdays.Active;
         Sunday = settings.Weekdays.Days.Contains(0);
         Monday = settings.Weekdays.Days.Contains(1);
@@ -76,6 +92,13 @@ public partial class EntryFiltersViewModel : ObservableObject
         settings.BtcMove.Hours = Math.Max(1, BtcMoveHours);
         settings.BtcMove.Minimum = Math.Min(BtcMoveMinimum, BtcMoveMaximum);
         settings.BtcMove.Maximum = Math.Max(BtcMoveMinimum, BtcMoveMaximum);
+
+        settings.BtcEma.Active = BtcEmaActive;
+        settings.BtcEma.Period = Math.Max(2, BtcEmaPeriod);
+        settings.BtcEma.Interval = BtcEmaInterval;
+        settings.BtcEma.Candles = Math.Max(1, BtcEmaCandles);
+        settings.BtcEma.Minimum = Math.Min(BtcEmaMinimum, BtcEmaMaximum);
+        settings.BtcEma.Maximum = Math.Max(BtcEmaMinimum, BtcEmaMaximum);
 
         settings.Weekdays.Active = WeekdaysActive;
         List<int> days = [];

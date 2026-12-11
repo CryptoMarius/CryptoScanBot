@@ -1,4 +1,4 @@
-﻿namespace CryptoScanner.Core.Settings;
+namespace CryptoScanner.Core.Settings;
 
 // Common storage for signal (long/short) and trading (long/short)
 [Serializable]
@@ -51,6 +51,7 @@ public class SettingsTextual
 
     // Entry filters from the market-regime study (16-10-2026), see Signal.EntryFilters
     public SettingsTextualBtcMove BtcMove = new();
+    public SettingsTextualBtcEma BtcEma = new();
     public SettingsTextualWeekdays Weekdays = new();
     public SettingsTextualMarketRsiCross MarketRsiCross = new();
     public SettingsTextualHigherInterval HigherInterval = new();
@@ -122,6 +123,23 @@ public class SettingsTextualMarketExit
     public decimal Percentage = 3m;
     // Watch BTC of the quote instead of all coins
     public bool UseBtc = false;
+}
+
+
+[Serializable]
+public class SettingsTextualBtcEma
+{
+    // Only step in while the slope of the EMA of BTC lies between Minimum and Maximum: the % change of
+    // EMA(Period) on Interval over the last Candles closed candles. Off by default. Meant as the long/short
+    // switch of a strategy (long: Minimum -0.2, short: Maximum -0.2). Measured in Python on the settings
+    // of run 2633 (stobb.band K1) on 07-12-2026: on 8h with the slope over one candle, EMA 10 and EMA 50
+    // with a limit of -0.2% made the short side earn, where it lost without the switch.
+    public bool Active = false;
+    public string Interval = "8h";
+    public int Period = 20;
+    public int Candles = 1;
+    public decimal Minimum = -100m;
+    public decimal Maximum = 100m;
 }
 
 

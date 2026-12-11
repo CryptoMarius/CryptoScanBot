@@ -14,6 +14,8 @@ Two variants exist:
 
 The BB width percentage must be within a configurable range (`BBMinPercentage` .. `BBMaxPercentage`). This filters out coins with bands that are too narrow (no volatility) or too wide (extreme volatility).
 
+`BBMaxPercentage` 0 means no upper limit. That is how stobb.band ran until 09-12-2026: once its own levels and volume rule were gone it was this signal without an upper limit, so it was removed and its emulator runs and queue files were converted to stobb with `BBMaxPercentage` 0. DCAs, stop-loss and take profit in band terms come from the trading settings (`DcaUnit`, `StopLossUnit`, `TakeProfitUnit`) and work for stobb as for every strategy.
+
 ### Phase 2: Price outside Bollinger Bands
 
 - **Long**: price (open or close, optionally low) must be at or below the **lower** Bollinger Band.
@@ -66,7 +68,7 @@ These checks are configured in the STOBB settings and only apply when enabled:
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `BBMinPercentage` | 1.50 | Minimum BB width percentage — filters out tight, choppy bands |
-| `BBMaxPercentage` | 5.0 | Maximum BB width percentage — filters out extreme volatility |
+| `BBMaxPercentage` | 5.0 | Maximum BB width percentage — filters out extreme volatility; 0 = no upper limit |
 | `UseLowHigh` | false | Use candle Low/High instead of Open/Close for band-crossing check |
 | `IncludeRsi` | false | Additionally require RSI oversold/overbought |
 | `IncludeSoftSbm` | false | Additionally require SBM MA line conditions |

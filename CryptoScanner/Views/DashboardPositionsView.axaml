@@ -6,7 +6,12 @@
              xmlns:vm="using:CryptoScanner.ViewModels"
              mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="600"
              x:Class="CryptoScanner.Views.DashboardPositionsView"
+             xmlns:converters="using:CryptoScanner.Converters"
              x:DataType="vm:DashboardPositionsViewModel">
+
+    <UserControl.Resources>
+        <converters:BarometerColorConverter x:Key="BarometerColorConverter" />
+    </UserControl.Resources>
 
     <DockPanel>
         <!-- Top panel met statistieken -->
@@ -25,6 +30,8 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="10"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
@@ -50,28 +57,35 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="30"/>
+                    <ColumnDefinition Width="25"/>
+                    <!-- Account -->
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="30"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
                 <!-- Toolbar bovenaan -->
-                <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="18" Orientation="Horizontal" Spacing="10" Margin="0,0,0,10">
+                <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="24" Orientation="Horizontal" Spacing="10" Margin="0,0,0,10">
                     <ComboBox ItemsSource="{Binding QuoteOptions}" SelectedItem="{Binding SelectedQuote}" MinWidth="120"/>
                     <Button Content="Ververs" Command="{Binding RefreshCommand}"/>
                 </StackPanel>
 
                 <!-- ===== Openstaand ===== -->
                 <!-- Header -->
-                <TextBlock Grid.Row="2" Grid.Column="0" Text="Openstaand" FontWeight="Bold"/>
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Openstaand (unrealized PnL)" FontWeight="Bold"/>
                 <!-- Open positions - Labels -->
                 <TextBlock Grid.Row="3" Grid.Column="0" Text="Aantal posities"/>
                 <TextBlock Grid.Row="4" Grid.Column="0" Text="Geinvesteerd"/>
                 <TextBlock Grid.Row="5" Grid.Column="0" Text="Geretourneerd"/>
                 <TextBlock Grid.Row="6" Grid.Column="0" Text="Commissie"/>
                 <!-- Virtuele data -->
-                <TextBlock Grid.Row="8" Grid.Column="0" Text="Totaal"/>
+                <TextBlock Grid.Row="8" Grid.Column="0" Text="In positions"/>
                 <TextBlock Grid.Row="9" Grid.Column="0" Text="Huidige waarde"/>
-                <TextBlock Grid.Row="10" Grid.Column="0" Text="Virtuele opbrengst"/>
-                <TextBlock Grid.Row="11" Grid.Column="0" Text="Virtuele opbrengst"/>
+                <TextBlock Grid.Row="10" Grid.Column="0" Text="Unrealized PnL"/>
+                <TextBlock Grid.Row="11" Grid.Column="0" Text="Unrealized PnL"/>
 
                 <!-- Open positions - Values (whole part right-aligned, fraction left-aligned so the comma lines up) -->
                 <TextBlock Grid.Row="3" Grid.Column="2" Classes="numWhole" Text="{Binding OpenData.PositionsWhole}"/>
@@ -82,28 +96,29 @@
                 <TextBlock Grid.Row="6" Grid.Column="2" Classes="numWhole" Text="{Binding OpenData.CommissionWhole}"/>
                 <TextBlock Grid.Row="6" Grid.Column="3" Classes="numFrac" Text="{Binding OpenData.CommissionFraction}"/>
 
-                <TextBlock Grid.Row="8" Grid.Column="2" Classes="numWhole" Text="{Binding NettoPnlWhole}"/>
-                <TextBlock Grid.Row="8" Grid.Column="3" Classes="numFrac" Text="{Binding NettoPnlFraction}"/>
+                <TextBlock Grid.Row="8" Grid.Column="2" Foreground="{Binding NettoPnlSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding NettoPnlWhole}"/>
+                <TextBlock Grid.Row="8" Grid.Column="3" Foreground="{Binding NettoPnlSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding NettoPnlFraction}"/>
                 <TextBlock Grid.Row="9" Grid.Column="2" Classes="numWhole" Text="{Binding CurrentValueWhole}"/>
                 <TextBlock Grid.Row="9" Grid.Column="3" Classes="numFrac" Text="{Binding CurrentValueFraction}"/>
-                <TextBlock Grid.Row="10" Grid.Column="2" Classes="numWhole" Text="{Binding VirtualProfitWhole}"/>
-                <TextBlock Grid.Row="10" Grid.Column="3" Classes="numFrac" Text="{Binding VirtualProfitFraction}"/>
-                <TextBlock Grid.Row="11" Grid.Column="2" Classes="numWhole" Text="{Binding VirtualProfitPercentageWhole}"/>
-                <TextBlock Grid.Row="11" Grid.Column="3" Classes="numFrac" Text="{Binding VirtualProfitPercentageFraction}"/>
-                <TextBlock Grid.Row="11" Grid.Column="4" Text="%"/>
+                <TextBlock Grid.Row="10" Grid.Column="2" Foreground="{Binding VirtualProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding VirtualProfitWhole}"/>
+                <TextBlock Grid.Row="10" Grid.Column="3" Foreground="{Binding VirtualProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding VirtualProfitFraction}"/>
+                <TextBlock Grid.Row="11" Grid.Column="2" Foreground="{Binding VirtualProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding VirtualProfitPercentageWhole}"/>
+                <TextBlock Grid.Row="11" Grid.Column="3" Foreground="{Binding VirtualProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding VirtualProfitPercentageFraction}"/>
+                <TextBlock Grid.Row="11" Grid.Column="4" Foreground="{Binding VirtualProfitSign, Converter={StaticResource BarometerColorConverter}}" Text="%"/>
 
                 <!-- ===== Gesloten ===== -->
                 <!-- Header -->
-                <TextBlock Grid.Row="2" Grid.Column="6" Text="Gesloten" FontWeight="Bold"/>
+                <TextBlock Grid.Row="2" Grid.Column="6" Text="Gesloten (realized PnL)" FontWeight="Bold"/>
                 <!-- Closed positions - Labels -->
                 <TextBlock Grid.Row="3" Grid.Column="6" Text="Aantal posities"/>
                 <TextBlock Grid.Row="4" Grid.Column="6" Text="Geinvesteerd"/>
                 <TextBlock Grid.Row="5" Grid.Column="6" Text="Geretourneerd"/>
                 <TextBlock Grid.Row="6" Grid.Column="6" Text="Commissie"/>
                 <!-- Closed profit/losses-->
-                <TextBlock Grid.Row="8" Grid.Column="6" Text="Winst/verlies"/>
-                <TextBlock Grid.Row="9" Grid.Column="6" Text="Opbrengst"/>
-                <TextBlock Grid.Row="10" Grid.Column="6" Text="Gem. opbrengst/positie"/>
+                <TextBlock Grid.Row="8" Grid.Column="6" Text="Realized PnL"/>
+                <TextBlock Grid.Row="9" Grid.Column="6" Text="Return on capital" ToolTip.Tip="Realized PnL divided by the start capital of the account"/>
+                <TextBlock Grid.Row="10" Grid.Column="6" Text="Avg. per trade" ToolTip.Tip="Realized PnL divided by everything invested in the closed positions: the average margin per trade"/>
+                <TextBlock Grid.Row="11" Grid.Column="6" Text="Avg. PnL/position"/>
 
                 <!-- Closed positions - Values -->
                 <TextBlock Grid.Row="3" Grid.Column="8" Classes="numWhole" Text="{Binding ClosedData.PositionsWhole}"/>
@@ -113,25 +128,35 @@
                 <TextBlock Grid.Row="5" Grid.Column="9" Classes="numFrac" Text="{Binding ClosedData.ReturnedFraction}"/>
                 <TextBlock Grid.Row="6" Grid.Column="8" Classes="numWhole" Text="{Binding ClosedData.CommissionWhole}"/>
                 <TextBlock Grid.Row="6" Grid.Column="9" Classes="numFrac" Text="{Binding ClosedData.CommissionFraction}"/>
-                <TextBlock Grid.Row="8" Grid.Column="8" Classes="numWhole" Text="{Binding ClosedData.TotalProfitWhole}"/>
-                <TextBlock Grid.Row="8" Grid.Column="9" Classes="numFrac" Text="{Binding ClosedData.TotalProfitFraction}"/>
-                <TextBlock Grid.Row="9" Grid.Column="8" Classes="numWhole" Text="{Binding ClosedProfitPercentageWhole}"/>
-                <TextBlock Grid.Row="9" Grid.Column="9" Classes="numFrac" Text="{Binding ClosedProfitPercentageFraction}"/>
-                <TextBlock Grid.Row="9" Grid.Column="10" Text="%"/>
-                <TextBlock Grid.Row="10" Grid.Column="8" Classes="numWhole" Text="{Binding ClosedData.AverageProfitWhole}"/>
-                <TextBlock Grid.Row="10" Grid.Column="9" Classes="numFrac" Text="{Binding ClosedData.AverageProfitFraction}"/>
+                <TextBlock Grid.Row="8" Grid.Column="8" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding ClosedData.TotalProfitWhole}"/>
+                <TextBlock Grid.Row="8" Grid.Column="9" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding ClosedData.TotalProfitFraction}"/>
+                <TextBlock Grid.Row="9" Grid.Column="8" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding ClosedReturnOnCapitalWhole}"/>
+                <TextBlock Grid.Row="9" Grid.Column="9" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding ClosedReturnOnCapitalFraction}"/>
+                <TextBlock Grid.Row="9" Grid.Column="10" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Text="%"/>
+                <TextBlock Grid.Row="10" Grid.Column="8" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding ClosedProfitPercentageWhole}"/>
+                <TextBlock Grid.Row="10" Grid.Column="9" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding ClosedProfitPercentageFraction}"/>
+                <TextBlock Grid.Row="10" Grid.Column="10" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Text="%"/>
+                <TextBlock Grid.Row="11" Grid.Column="8" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding ClosedData.AverageProfitWhole}"/>
+                <TextBlock Grid.Row="11" Grid.Column="9" Foreground="{Binding ClosedProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding ClosedData.AverageProfitFraction}"/>
+                <!-- Closed at market because the maximum duration ran out (status Expired) -->
+                <TextBlock Grid.Row="13" Grid.Column="6" Text="Expired" ToolTip.Tip="Closed positions with status Expired: closed at market because their maximum duration ran out (Trading.MaxPositionDurationDays). Part of the positions above"/>
+                <TextBlock Grid.Row="14" Grid.Column="6" Text="Expired PnL" ToolTip.Tip="Realized PnL of the expired positions, part of the realized PnL above"/>
+                <TextBlock Grid.Row="13" Grid.Column="8" Classes="numWhole" Text="{Binding ClosedData.ExpiredWhole}"/>
+                <TextBlock Grid.Row="14" Grid.Column="8" Foreground="{Binding ClosedData.ExpiredProfit, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding ClosedData.ExpiredProfitWhole}"/>
+                <TextBlock Grid.Row="14" Grid.Column="9" Foreground="{Binding ClosedData.ExpiredProfit, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding ClosedData.ExpiredProfitFraction}"/>
 
                 <!-- ===== Totaal (openstaand + gesloten samengeteld) ===== -->
                 <!-- Header -->
-                <TextBlock Grid.Row="2" Grid.Column="12" Text="Totaal" FontWeight="Bold"/>
+                <TextBlock Grid.Row="2" Grid.Column="12" Text="Totaal (net PnL)" FontWeight="Bold"/>
                 <!-- Total positions - Labels -->
                 <TextBlock Grid.Row="3" Grid.Column="12" Text="Aantal posities"/>
                 <TextBlock Grid.Row="4" Grid.Column="12" Text="Geinvesteerd"/>
                 <TextBlock Grid.Row="5" Grid.Column="12" Text="Geretourneerd"/>
                 <TextBlock Grid.Row="6" Grid.Column="12" Text="Commissie"/>
-                <TextBlock Grid.Row="8" Grid.Column="12" Text="Winst/verlies"/>
-                <TextBlock Grid.Row="9" Grid.Column="12" Text="Opbrengst"/>
-                <TextBlock Grid.Row="10" Grid.Column="12" Text="Gem. opbrengst/positie"/>
+                <TextBlock Grid.Row="8" Grid.Column="12" Text="Net PnL"/>
+                <TextBlock Grid.Row="9" Grid.Column="12" Text="Return on capital" ToolTip.Tip="Net PnL (realized plus unrealized) divided by the start capital of the account"/>
+                <TextBlock Grid.Row="10" Grid.Column="12" Text="Avg. per trade" ToolTip.Tip="Net PnL divided by everything invested: the average margin per trade"/>
+                <TextBlock Grid.Row="11" Grid.Column="12" Text="Avg. PnL/position"/>
 
                 <!-- Total positions - Values -->
                 <TextBlock Grid.Row="3" Grid.Column="14" Classes="numWhole" Text="{Binding TotalData.PositionsWhole}"/>
@@ -141,13 +166,39 @@
                 <TextBlock Grid.Row="5" Grid.Column="15" Classes="numFrac" Text="{Binding TotalData.ReturnedFraction}"/>
                 <TextBlock Grid.Row="6" Grid.Column="14" Classes="numWhole" Text="{Binding TotalData.CommissionWhole}"/>
                 <TextBlock Grid.Row="6" Grid.Column="15" Classes="numFrac" Text="{Binding TotalData.CommissionFraction}"/>
-                <TextBlock Grid.Row="8" Grid.Column="14" Classes="numWhole" Text="{Binding TotalData.TotalProfitWhole}"/>
-                <TextBlock Grid.Row="8" Grid.Column="15" Classes="numFrac" Text="{Binding TotalData.TotalProfitFraction}"/>
-                <TextBlock Grid.Row="9" Grid.Column="14" Classes="numWhole" Text="{Binding TotalProfitPercentageWhole}"/>
-                <TextBlock Grid.Row="9" Grid.Column="15" Classes="numFrac" Text="{Binding TotalProfitPercentageFraction}"/>
-                <TextBlock Grid.Row="9" Grid.Column="16" Text="%"/>
-                <TextBlock Grid.Row="10" Grid.Column="14" Classes="numWhole" Text="{Binding TotalData.AverageProfitWhole}"/>
-                <TextBlock Grid.Row="10" Grid.Column="15" Classes="numFrac" Text="{Binding TotalData.AverageProfitFraction}"/>
+                <TextBlock Grid.Row="8" Grid.Column="14" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding TotalData.TotalProfitWhole}"/>
+                <TextBlock Grid.Row="8" Grid.Column="15" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding TotalData.TotalProfitFraction}"/>
+                <TextBlock Grid.Row="9" Grid.Column="14" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding TotalReturnOnCapitalWhole}"/>
+                <TextBlock Grid.Row="9" Grid.Column="15" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding TotalReturnOnCapitalFraction}"/>
+                <TextBlock Grid.Row="9" Grid.Column="16" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Text="%"/>
+                <TextBlock Grid.Row="10" Grid.Column="14" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding TotalProfitPercentageWhole}"/>
+                <TextBlock Grid.Row="10" Grid.Column="15" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding TotalProfitPercentageFraction}"/>
+                <TextBlock Grid.Row="10" Grid.Column="16" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Text="%"/>
+                <TextBlock Grid.Row="11" Grid.Column="14" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding TotalData.AverageProfitWhole}"/>
+                <TextBlock Grid.Row="11" Grid.Column="15" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding TotalData.AverageProfitFraction}"/>
+
+                <!-- ===== Account (against the start capital) ===== -->
+                <TextBlock Grid.Row="2" Grid.Column="18" Text="Account" FontWeight="Bold"/>
+                <TextBlock Grid.Row="3" Grid.Column="18" Text="Start capital" ToolTip.Tip="Start capital of the last start or reset, plus manual corrections since"/>
+                <TextBlock Grid.Row="4" Grid.Column="18" Text="Equity" ToolTip.Tip="Start capital plus net PnL"/>
+                <TextBlock Grid.Row="5" Grid.Column="18" Text="Max drawdown" ToolTip.Tip="Largest drop below a previous top: closed positions in the order they closed, plus the open positions now"/>
+                <TextBlock Grid.Row="6" Grid.Column="18" Text="Max drawdown" ToolTip.Tip="The same drop in percent of the top it fell from"/>
+                <TextBlock Grid.Row="8" Grid.Column="18" Text="Ulcer Index" ToolTip.Tip="Ulcer Index: square root of the average squared drop below the top (in %), over the account value at the end of each day. Grows with both depth and duration of the periods under water. Lower is better"/>
+                <TextBlock Grid.Row="9" Grid.Column="18" Text="Recovery factor" ToolTip.Tip="Recovery factor: net PnL divided by the max drawdown in money - how many times the account earned back its worst dip. Higher is better; the emulator ranks its runs on it"/>
+
+                <TextBlock Grid.Row="3" Grid.Column="20" Classes="numWhole" Text="{Binding StartCapitalWhole}"/>
+                <TextBlock Grid.Row="3" Grid.Column="21" Classes="numFrac" Text="{Binding StartCapitalFraction}"/>
+                <TextBlock Grid.Row="4" Grid.Column="20" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numWhole" Text="{Binding EquityWhole}"/>
+                <TextBlock Grid.Row="4" Grid.Column="21" Foreground="{Binding TotalProfitSign, Converter={StaticResource BarometerColorConverter}}" Classes="numFrac" Text="{Binding EquityFraction}"/>
+                <TextBlock Grid.Row="5" Grid.Column="20" Classes="numWhole" Text="{Binding MaxDrawdownWhole}"/>
+                <TextBlock Grid.Row="5" Grid.Column="21" Classes="numFrac" Text="{Binding MaxDrawdownFraction}"/>
+                <TextBlock Grid.Row="6" Grid.Column="20" Classes="numWhole" Text="{Binding MaxDrawdownPercentageWhole}"/>
+                <TextBlock Grid.Row="6" Grid.Column="21" Classes="numFrac" Text="{Binding MaxDrawdownPercentageFraction}"/>
+                <TextBlock Grid.Row="6" Grid.Column="22" Text="%"/>
+                <TextBlock Grid.Row="8" Grid.Column="20" Classes="numWhole" Text="{Binding UlcerIndexWhole}"/>
+                <TextBlock Grid.Row="8" Grid.Column="21" Classes="numFrac" Text="{Binding UlcerIndexFraction}"/>
+                <TextBlock Grid.Row="9" Grid.Column="20" Classes="numWhole" Text="{Binding RecoveryFactorWhole}"/>
+                <TextBlock Grid.Row="9" Grid.Column="21" Classes="numFrac" Text="{Binding RecoveryFactorFraction}"/>
             </Grid>
         </Border>
 

@@ -513,6 +513,59 @@ public static class PositionTools
     }
 
 
+    // The last time RemoveExpiredTimeoutPositions looked, so a burst of timeouts does not query the
+    // database for every one of them.
+    private static DateTime _lastTimeoutCleanup = DateTime.MinValue;
+
+    /// <summary>
+    /// Delete the positions whose entry never filled (status Timeout, nothing bought or sold) once they
+    /// have been closed longer than Trading.RemoveTimeoutPositionsAfterHours. A cancelled position and
+    /// every position that traded stay. Called when an entry times out and once at startup, at most
+    /// once an hour, so there is no loop or timer of its own. Not in the emulator: a run counts its
+    /// timeouts.
+    /// </summary>
+    public static void RemoveExpiredTimeoutPositions(CryptoDatabase database, bool force = false)
+    {
+        if (GlobalData.IsEmulatorMode || GlobalData.ActiveExchange == null)
+            return;
+        int hours = GlobalData.Settings.Trading.RemoveTimeoutPositionsAfterHours;
+        if (hours <= 0)
+            return;
+
+        DateTime now = GlobalData.Clock.UtcNow;
+        if (!force && now - _lastTimeoutCleanup < TimeSpan.FromHours(1))
+            return;
+        _lastTimeoutCleanup = now;
+
+        try
+        {
+            DateTime limit = now.AddHours(-hours);
+            List<CryptoPosition> expired = database.Connection.Query<CryptoPosition>(
+                    "select * from Position where ExchangeId = @exchangeId and Status = @status and CloseTime is not null",
+                    new { exchangeId = GlobalData.ActiveExchange.Id, status = (int)CryptoPositionStatus.Timeout })
+                .Where(p => p.CloseTime < limit && p.Invested == 0 && p.Returned == 0)
+                .ToList();
+
+            foreach (CryptoPosition position in expired)
+            {
+                DeleteFromDatabase(database, position);
+
+                // The grids find the row by Id (Avalonia and Photino)
+                GlobalData.SendMvvmMessage(new PositionIsDeletedMessage(position));
+                GlobalData.PositionDeleted?.Invoke(position);
+            }
+
+            if (expired.Count > 0)
+                GlobalData.AddTextToLogTab($"Removed {expired.Count} timed out position(s) without a fill, closed more than {hours} hours ago");
+        }
+        catch (Exception error)
+        {
+            ScannerLog.Logger.Error(error, "");
+            GlobalData.AddTextToLogTab($"error removing timed out positions {error.Message}");
+        }
+    }
+
+
     /// <summary>
     /// Remove every position and everything that hangs off it from the database.
     ///

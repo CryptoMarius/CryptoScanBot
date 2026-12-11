@@ -46,8 +46,20 @@ public partial class TraderDcaViewModel : ObservableObject
     [ObservableProperty]
     private ObservableCollection<DcaItemViewModel> _dcaItems = [];
 
+    // Percentage: the distances are percentages; BandWidths: a number of Bollinger band widths of the
+    // signal candle (SettingsTrading.DcaUnit)
+    [ObservableProperty]
+    private CryptoLevelUnit _dcaUnit = CryptoLevelUnit.Percentage;
+
+    public Dictionary<string, CryptoLevelUnit> DcaUnitList { get; } = new()
+    {
+        { "Percentage", CryptoLevelUnit.Percentage },
+        { "Band widths", CryptoLevelUnit.BandWidths },
+    };
+
     public void LoadConfig(SettingsTrading settings)
     {
+        DcaUnit = settings.DcaUnit;
         DcaItems.Clear();
         int index = 1;
         foreach (var dca in settings.DcaList)
@@ -60,6 +72,7 @@ public partial class TraderDcaViewModel : ObservableObject
 
     public void SaveConfig(SettingsTrading settings)
     {
+        settings.DcaUnit = DcaUnit;
         settings.DcaList.Clear();
         foreach (var item in DcaItems)
         {

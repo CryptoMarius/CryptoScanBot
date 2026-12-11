@@ -27,7 +27,7 @@ public static class QueueEntryApplier
         if (effectiveSL.HasValue)
         {
             GlobalData.Settings.Trading.StopLossPercentage = effectiveSL.Value;
-            GlobalData.Settings.Trading.StopLossLimitPercentage = effectiveSL.Value + 1m;
+            //GlobalData.Settings.Trading.StopLossLimitPercentage = effectiveSL.Value + 1m;
         }
 
         // An empty TP list is treated as "the settings decide" too: a run without a
@@ -94,12 +94,13 @@ public static class QueueEntryApplier
         // wrong side of the stop (31-10-2026). The limit follows the stop here, unless
         // the overrides set the limit themselves. Put back with the saved value in the
         // finally of this batch, like the stop.
-        bool stopOverridden = overrides.Any(o => ReferenceEquals(o.Target, GlobalData.Settings.Trading)
-            && o.Member.Name == nameof(SettingsTrading.StopLossPercentage));
-        bool limitOverridden = overrides.Any(o => ReferenceEquals(o.Target, GlobalData.Settings.Trading)
-            && o.Member.Name == nameof(SettingsTrading.StopLossLimitPercentage));
-        if (stopOverridden && !limitOverridden)
-            GlobalData.Settings.Trading.StopLossLimitPercentage = GlobalData.Settings.Trading.StopLossPercentage + 1m;
+        //bool stopOverridden = overrides.Any(o => ReferenceEquals(o.Target, GlobalData.Settings.Trading)
+        //    && o.Member.Name == nameof(SettingsTrading.StopLossPercentage));
+        //bool limitOverridden = overrides.Any(o => ReferenceEquals(o.Target, GlobalData.Settings.Trading)
+        //    && o.Member.Name == nameof(SettingsTrading.StopLossLimitPercentage));
+        //if (stopOverridden && !limitOverridden)
+        //    GlobalData.Settings.Trading.StopLossLimitPercentage = GlobalData.Settings.Trading.StopLossPercentage + 1m;
+        // StopLossLimitPercentage was removed on 09-12-2026; the limit follows the stop by itself.
 
         return overrides;
     }

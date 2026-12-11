@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="600"
              xmlns:controls="using:Avalonia.Controls"
+             xmlns:flow="using:CryptoScanner.Config.Controls"
              xmlns:settings="using:CryptoScanner.Config.Views"
              xmlns:vm="using:CryptoScanner.Config.ViewModels"
              x:DataType="vm:TraderTabViewModel"
@@ -15,82 +16,78 @@
                 <!-- Three columns in the order of a trade: the common settings, the entry conditions, and
                      then the order with everything that happens to the position (entry, DCA, take profit,
                      stop loss). Loose in the WrapPanel the take profit, stop loss and DCA were scattered over the
-                     rows; now every column is one block, and when the width runs out a whole column wraps under. -->
-                <WrapPanel Orientation="Horizontal" VerticalAlignment="Top">
-                    <StackPanel VerticalAlignment="Top">
-                        <settings:TraderMiscSettingsView DataContext="{Binding TraderMiscSettingsViewModel}" />
-                        <settings:TraderFuturesView DataContext="{Binding TraderFuturesViewModel}" />
-                    </StackPanel>
-                    <StackPanel VerticalAlignment="Top">
-                        <settings:TraderEntryConditionsView DataContext="{Binding TraderEntryConditionsViewModel}" />
-                    </StackPanel>
+                     rows; the ColumnFlowPanel fills the columns like a newspaper page, so with less width the
+                     order stays the same and only the number of columns changes (3, 2 or 1). The order and
+                     position boxes stay together in one StackPanel. -->
+                <flow:ColumnFlowPanel MaxColumns="3" VerticalAlignment="Top">
+                    <settings:TraderMiscSettingsView DataContext="{Binding TraderMiscSettingsViewModel}" />
+                    <settings:TraderFuturesView DataContext="{Binding TraderFuturesViewModel}" />
+                    <settings:TraderEntryConditionsView DataContext="{Binding TraderEntryConditionsViewModel}" />
                     <StackPanel VerticalAlignment="Top">
                         <settings:TraderEntryView DataContext="{Binding TraderEntryViewModel}" />
                         <settings:TraderDcaView DataContext="{Binding TraderDcaViewModel}" />
                         <settings:TraderTakeProfitView DataContext="{Binding TraderTakeProfitViewModel}" />
                         <settings:TraderStopLossView DataContext="{Binding TraderStopLossViewModel}" />
                     </StackPanel>
-                </WrapPanel>
+                </flow:ColumnFlowPanel>
             </ScrollViewer>
         </TabItem>
 
         <TabItem Header="Trader long" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <Grid ColumnDefinitions="Auto,Auto,Auto" RowDefinitions="Auto" ColumnSpacing="4">
+                <!-- In their logical order: what and when, the trend of the coin, the market filters, the entry
+                     filters and the market exit. The ColumnFlowPanel fills the columns like a newspaper page,
+                     so with less width only the number of columns changes, never the order. -->
+                <flow:ColumnFlowPanel MaxColumns="3" ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
                     <!-- Col 0: Strategies -->
                     <!-- Col 0: Strategies with the intervals underneath; both are chip boxes now,
                          so they fit in one column and leave room for the barometer. -->
-                    <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Top">
+                    <StackPanel Spacing="8" VerticalAlignment="Top">
                         <settings:StrategyView DataContext="{Binding TraderStrategyLongViewModel}" />
                         <settings:IntervalView DataContext="{Binding TraderIntervalLongViewModel}" />
                     </StackPanel>
                     <!-- Col 1: Trend interval filter + Symbol trend filter (primary + secondary) -->
-                    <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Top">
-                        <settings:TrendIntervalFilterView DataContext="{Binding TraderTrendIntervalFilterLongViewModel}" />
-                        <settings:SymbolTrendFilterView DataContext="{Binding TraderSymbolTrendFilterLongViewModel}" />
-                        <settings:SymbolTrendFilterView DataContext="{Binding TraderSymbolTrendFilterSecondaryLongViewModel}" />
-                        <settings:MarketRsiFilterView DataContext="{Binding TraderMarketRsiFilterLongViewModel}" />
-                        <settings:MarketStateFilterView DataContext="{Binding TraderMarketStateFilterLongViewModel}" />
-                        <settings:EntryFiltersView DataContext="{Binding TraderEntryFiltersLongViewModel}" />
-                        <settings:MarketExitView DataContext="{Binding TraderMarketExitLongViewModel}" />
-                    </StackPanel>
+                    <settings:TrendIntervalFilterView DataContext="{Binding TraderTrendIntervalFilterLongViewModel}" />
+                    <settings:SymbolTrendFilterView DataContext="{Binding TraderSymbolTrendFilterLongViewModel}" />
+                    <settings:SymbolTrendFilterView DataContext="{Binding TraderSymbolTrendFilterSecondaryLongViewModel}" />
                     <!-- Col 2: Intervals -->
                     <!-- Col 3: Barometer -->
                     <!-- The intervals moved under the strategies in col 0, so the barometer is col 2 now. -->
-                    <StackPanel Grid.Column="2" Spacing="8" VerticalAlignment="Top">
-                        <settings:BarometerFilterView DataContext="{Binding TraderBarometerFilterLongViewModel}" />
-                    </StackPanel>
-                </Grid>
+                    <settings:BarometerFilterView DataContext="{Binding TraderBarometerFilterLongViewModel}" />
+                    <settings:MarketRsiFilterView DataContext="{Binding TraderMarketRsiFilterLongViewModel}" />
+                    <settings:MarketStateFilterView DataContext="{Binding TraderMarketStateFilterLongViewModel}" />
+                    <settings:EntryFiltersView DataContext="{Binding TraderEntryFiltersLongViewModel}" />
+                    <settings:MarketExitView DataContext="{Binding TraderMarketExitLongViewModel}" />
+                </flow:ColumnFlowPanel>
             </ScrollViewer>
         </TabItem>
 
         <TabItem Header="Trader short" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <Grid ColumnDefinitions="Auto,Auto,Auto" RowDefinitions="Auto" ColumnSpacing="4">
+                <!-- In their logical order: what and when, the trend of the coin, the market filters, the entry
+                     filters and the market exit. The ColumnFlowPanel fills the columns like a newspaper page,
+                     so with less width only the number of columns changes, never the order. -->
+                <flow:ColumnFlowPanel MaxColumns="3" ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
                     <!-- Col 0: Strategies -->
                     <!-- Col 0: Strategies with the intervals underneath; both are chip boxes now,
                          so they fit in one column and leave room for the barometer. -->
-                    <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Top">
+                    <StackPanel Spacing="8" VerticalAlignment="Top">
                         <settings:StrategyView DataContext="{Binding TraderStrategyShortViewModel}" />
                         <settings:IntervalView DataContext="{Binding TraderIntervalShortViewModel}" />
                     </StackPanel>
                     <!-- Col 1: Trend interval filter + Symbol trend filter (primary + secondary) -->
-                    <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Top">
-                        <settings:TrendIntervalFilterView DataContext="{Binding TraderTrendIntervalFilterShortViewModel}" />
-                        <settings:SymbolTrendFilterView DataContext="{Binding TraderSymbolTrendFilterShortViewModel}" />
-                        <settings:SymbolTrendFilterView DataContext="{Binding TraderSymbolTrendFilterSecondaryShortViewModel}" />
-                        <settings:MarketRsiFilterView DataContext="{Binding TraderMarketRsiFilterShortViewModel}" />
-                        <settings:MarketStateFilterView DataContext="{Binding TraderMarketStateFilterShortViewModel}" />
-                        <settings:EntryFiltersView DataContext="{Binding TraderEntryFiltersShortViewModel}" />
-                        <settings:MarketExitView DataContext="{Binding TraderMarketExitShortViewModel}" />
-                    </StackPanel>
+                    <settings:TrendIntervalFilterView DataContext="{Binding TraderTrendIntervalFilterShortViewModel}" />
+                    <settings:SymbolTrendFilterView DataContext="{Binding TraderSymbolTrendFilterShortViewModel}" />
+                    <settings:SymbolTrendFilterView DataContext="{Binding TraderSymbolTrendFilterSecondaryShortViewModel}" />
                     <!-- Col 2: Intervals -->
                     <!-- Col 3: Barometer -->
                     <!-- The intervals moved under the strategies in col 0, so the barometer is col 2 now. -->
-                    <StackPanel Grid.Column="2" Spacing="8" VerticalAlignment="Top">
-                        <settings:BarometerFilterView DataContext="{Binding TraderBarometerFilterShortViewModel}" />
-                    </StackPanel>
-                </Grid>
+                    <settings:BarometerFilterView DataContext="{Binding TraderBarometerFilterShortViewModel}" />
+                    <settings:MarketRsiFilterView DataContext="{Binding TraderMarketRsiFilterShortViewModel}" />
+                    <settings:MarketStateFilterView DataContext="{Binding TraderMarketStateFilterShortViewModel}" />
+                    <settings:EntryFiltersView DataContext="{Binding TraderEntryFiltersShortViewModel}" />
+                    <settings:MarketExitView DataContext="{Binding TraderMarketExitShortViewModel}" />
+                </flow:ColumnFlowPanel>
             </ScrollViewer>
         </TabItem>
     </TabControl>

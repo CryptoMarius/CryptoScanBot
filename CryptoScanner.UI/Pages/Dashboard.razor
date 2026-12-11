@@ -22,42 +22,59 @@
 
         <!-- Open -->
         <div class="dashboard-stats-column">
-            <div class="dashboard-stats-header">Open</div>
+            <div class="dashboard-stats-header">Open (unrealized PnL)</div>
             <div class="dashboard-stats-row"><span>Positions</span><span class="mono">@PositionService.OpenData.Positions.ToString("N0")</span></div>
             <div class="dashboard-stats-row"><span>Invested</span><span class="mono">@PositionService.OpenData.Format(PositionService.OpenData.Invested)</span></div>
             <div class="dashboard-stats-row"><span>Returned</span><span class="mono">@PositionService.OpenData.Format(PositionService.OpenData.Returned)</span></div>
             <div class="dashboard-stats-row"><span>Commission</span><span class="mono">@PositionService.OpenData.Format(PositionService.OpenData.Commission)</span></div>
             <div class="dashboard-stats-spacer"></div>
-            <div class="dashboard-stats-row"><span>Total</span><span class="mono @PositionService.NettoPnlClass">@PositionService.NettoPnl</span></div>
+            <div class="dashboard-stats-row"><span>In positions</span><span class="mono @PositionService.NettoPnlClass">@PositionService.NettoPnl</span></div>
             <div class="dashboard-stats-row"><span>Current value</span><span class="mono">@PositionService.CurrentValue</span></div>
-            <div class="dashboard-stats-row"><span>Virtual profit</span><span class="mono @PositionService.VirtualProfitClass">@PositionService.VirtualProfit</span></div>
-            <div class="dashboard-stats-row"><span>Virtual profit</span><span class="mono @PositionService.VirtualProfitClass">@PositionService.VirtualProfitPercentage</span></div>
+            <div class="dashboard-stats-row"><span>Unrealized PnL</span><span class="mono @PositionService.VirtualProfitClass">@PositionService.VirtualProfit</span></div>
+            <div class="dashboard-stats-row"><span>Unrealized PnL</span><span class="mono @PositionService.VirtualProfitClass">@PositionService.VirtualProfitPercentage</span></div>
         </div>
 
         <!-- Closed -->
         <div class="dashboard-stats-column">
-            <div class="dashboard-stats-header">Closed</div>
+            <div class="dashboard-stats-header">Closed (realized PnL)</div>
             <div class="dashboard-stats-row"><span>Positions</span><span class="mono">@PositionService.ClosedData.Positions.ToString("N0")</span></div>
             <div class="dashboard-stats-row"><span>Invested</span><span class="mono">@PositionService.ClosedData.Format(PositionService.ClosedData.Invested)</span></div>
             <div class="dashboard-stats-row"><span>Returned</span><span class="mono">@PositionService.ClosedData.Format(PositionService.ClosedData.Returned)</span></div>
             <div class="dashboard-stats-row"><span>Commission</span><span class="mono">@PositionService.ClosedData.Format(PositionService.ClosedData.Commission)</span></div>
             <div class="dashboard-stats-spacer"></div>
-            <div class="dashboard-stats-row"><span>Profit/loss</span><span class="mono @PositionService.ClosedProfitClass">@PositionService.ClosedData.Format(PositionService.ClosedData.TotalProfit)</span></div>
-            <div class="dashboard-stats-row"><span>Return</span><span class="mono @PositionService.ClosedProfitClass">@PositionService.ClosedProfitPercentage</span></div>
-            <div class="dashboard-stats-row"><span>Avg. return/position</span><span class="mono @PositionService.ClosedProfitClass">@PositionService.ClosedData.Format(PositionService.ClosedData.AverageProfit)</span></div>
+            <div class="dashboard-stats-row"><span>Realized PnL</span><span class="mono @PositionService.ClosedProfitClass">@PositionService.ClosedData.Format(PositionService.ClosedData.TotalProfit)</span></div>
+            <div class="dashboard-stats-row" title="Realized PnL divided by the start capital of the account"><span>Return on capital</span><span class="mono @PositionService.ClosedProfitClass">@PositionService.ClosedReturnOnCapital</span></div>
+            <div class="dashboard-stats-row" title="Realized PnL divided by everything invested in the closed positions: the average margin per trade"><span>Avg. per trade</span><span class="mono @PositionService.ClosedProfitClass">@PositionService.ClosedProfitPercentage</span></div>
+            <div class="dashboard-stats-row"><span>Avg. PnL/position</span><span class="mono @PositionService.ClosedProfitClass">@PositionService.ClosedData.Format(PositionService.ClosedData.AverageProfit)</span></div>
+            <div class="dashboard-stats-spacer"></div>
+            <div class="dashboard-stats-row" title="Closed positions with status Expired: closed at market because their maximum duration ran out (Trading.MaxPositionDurationDays). Part of the positions above"><span>Expired</span><span class="mono">@PositionService.ClosedData.Expired.ToString("N0")</span></div>
+            <div class="dashboard-stats-row" title="Realized PnL of the expired positions, part of the realized PnL above"><span>Expired PnL</span><span class="mono @PositionService.ExpiredProfitClass">@PositionService.ClosedData.Format(PositionService.ClosedData.ExpiredProfit)</span></div>
         </div>
 
         <!-- Total -->
         <div class="dashboard-stats-column">
-            <div class="dashboard-stats-header">Total</div>
+            <div class="dashboard-stats-header">Total (net PnL)</div>
             <div class="dashboard-stats-row"><span>Positions</span><span class="mono">@PositionService.TotalData.Positions.ToString("N0")</span></div>
             <div class="dashboard-stats-row"><span>Invested</span><span class="mono">@PositionService.TotalData.Format(PositionService.TotalData.Invested)</span></div>
             <div class="dashboard-stats-row"><span>Returned</span><span class="mono">@PositionService.TotalData.Format(PositionService.TotalData.Returned)</span></div>
             <div class="dashboard-stats-row"><span>Commission</span><span class="mono">@PositionService.TotalData.Format(PositionService.TotalData.Commission)</span></div>
             <div class="dashboard-stats-spacer"></div>
-            <div class="dashboard-stats-row"><span>Profit/loss</span><span class="mono @PositionService.TotalProfitClass">@PositionService.TotalData.Format(PositionService.TotalData.TotalProfit)</span></div>
-            <div class="dashboard-stats-row"><span>Return</span><span class="mono @PositionService.TotalProfitClass">@PositionService.TotalProfitPercentage</span></div>
-            <div class="dashboard-stats-row"><span>Avg. return/position</span><span class="mono @PositionService.TotalProfitClass">@PositionService.TotalData.Format(PositionService.TotalData.AverageProfit)</span></div>
+            <div class="dashboard-stats-row"><span>Net PnL</span><span class="mono @PositionService.TotalProfitClass">@PositionService.TotalData.Format(PositionService.TotalData.TotalProfit)</span></div>
+            <div class="dashboard-stats-row" title="Net PnL (realized plus unrealized) divided by the start capital of the account"><span>Return on capital</span><span class="mono @PositionService.TotalProfitClass">@PositionService.TotalReturnOnCapital</span></div>
+            <div class="dashboard-stats-row" title="Net PnL divided by everything invested: the average margin per trade"><span>Avg. per trade</span><span class="mono @PositionService.TotalProfitClass">@PositionService.TotalProfitPercentage</span></div>
+            <div class="dashboard-stats-row"><span>Avg. PnL/position</span><span class="mono @PositionService.TotalProfitClass">@PositionService.TotalData.Format(PositionService.TotalData.AverageProfit)</span></div>
+        </div>
+
+        <!-- Account -->
+        <div class="dashboard-stats-column">
+            <div class="dashboard-stats-header">Account</div>
+            <div class="dashboard-stats-row" title="Start capital of the last start or reset, plus manual corrections since"><span>Start capital</span><span class="mono">@PositionService.StartCapital</span></div>
+            <div class="dashboard-stats-row" title="Start capital plus net PnL"><span>Equity</span><span class="mono @PositionService.TotalProfitClass">@PositionService.Equity</span></div>
+            <div class="dashboard-stats-row" title="Largest drop below a previous top: closed positions in the order they closed, plus the open positions now"><span>Max drawdown</span><span class="mono">@PositionService.MaxDrawdown</span></div>
+            <div class="dashboard-stats-row" title="The same drop in percent of the top it fell from"><span>Max drawdown</span><span class="mono">@PositionService.MaxDrawdownPercentage</span></div>
+            <div class="dashboard-stats-spacer"></div>
+            <div class="dashboard-stats-row" title="Ulcer Index: square root of the average squared drop below the top (in %), over the account value at the end of each day. Grows with both depth and duration of the periods under water. Lower is better"><span>Ulcer Index</span><span class="mono">@PositionService.UlcerIndex</span></div>
+            <div class="dashboard-stats-row" title="Recovery factor: net PnL divided by the max drawdown in money - how many times the account earned back its worst dip. Higher is better; the emulator ranks its runs on it"><span>Recovery factor</span><span class="mono">@PositionService.RecoveryFactor</span></div>
         </div>
 
     </div>

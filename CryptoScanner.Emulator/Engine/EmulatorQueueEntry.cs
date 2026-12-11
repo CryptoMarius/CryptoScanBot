@@ -458,7 +458,7 @@ public class EmulatorQueueEntry
     /// <summary>
     /// Stop-loss percentage for this run (e.g. 2.5). Omitted = the settings decide (since
     /// 31-10-2026; before that a missing key ran on 2%). The stop limit follows it at one percent
-    /// further, unless TradingOverrides set StopLossLimitPercentage.
+    /// further (StopLossLimitPercentage, which could change that, was removed on 09-12-2026).
     /// </summary>
     public decimal? StopLossPercentage { get; set; }
 

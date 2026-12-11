@@ -25,7 +25,7 @@ public class StopLossCalculatorTests
         EntryPrice = 100m,
         ExtremeDcaPrice = null,
         GlobalStopLossPercentage = 5m,
-        GlobalStopLossLimitPercentage = 6m,
+        //GlobalStopLossLimitPercentage = 6m,
     };
 
     private static SlInput ShortBase() => new()
@@ -35,7 +35,7 @@ public class StopLossCalculatorTests
         EntryPrice = 100m,
         ExtremeDcaPrice = null,
         GlobalStopLossPercentage = 5m,
-        GlobalStopLossLimitPercentage = 6m,
+        //GlobalStopLossLimitPercentage = 6m,
     };
 
 
@@ -128,7 +128,9 @@ public class StopLossCalculatorTests
         //Assert.AreEqual(85.5m, result.Stop);
         // Since 15-10-2026 added and measured from the entry, as Altrady does: 100 - (10 + 5)% = 85
         Assert.AreEqual(85m, result.Stop);
-        Assert.AreEqual(84m, result.Limit, "the limit the same way: 100 - (10 + 6)%");
+        //Assert.AreEqual(84m, result.Limit, "the limit the same way: 100 - (10 + 6)%");
+        // Since 09-12-2026 the limit lies 1% beyond the stop: 85 * 0.99
+        Assert.AreEqual(84.15m, result.Limit);
     }
 
     [TestMethod]
@@ -164,12 +166,15 @@ public class StopLossCalculatorTests
         var result = Calculate(input);
 
         // stop = 95, limit at 6% from 100 = 94
-        Assert.AreEqual(94m, result.Limit);
+        //Assert.AreEqual(94m, result.Limit);
+        // Since 09-12-2026 the limit lies 1% beyond the stop: 95 * 0.99
+        Assert.AreEqual(94.05m, result.Limit);
         Assert.IsTrue(result.Limit < result.Stop,
             "Long global-SL limit should be below (further from entry than) stop");
     }
 
-    [TestMethod]
+    // StopLossLimitPercentage was removed on 09-12-2026, so there is no limit percentage left to misconfigure.
+    //[TestMethod]
     public void GlobalSl_MisconfiguredLimitPercentage_FallsBackToStopPlus1()
     {
         // StopLossLimitPercentage <= StopLossPercentage is a misconfiguration
@@ -177,7 +182,7 @@ public class StopLossCalculatorTests
         {
             SlPercentage = null,
             GlobalStopLossPercentage = 5m,
-            GlobalStopLossLimitPercentage = 4m,  // wrong: limit < stop
+            //GlobalStopLossLimitPercentage = 4m,  // wrong: limit < stop
         };
         var result = Calculate(input);
 
@@ -278,7 +283,7 @@ public class StopLossCalculatorTests
             ExtremeDcaPrice = 95m,
             DeepestDcaPercentage = 5m,
             GlobalStopLossPercentage = 1.5m,
-            GlobalStopLossLimitPercentage = 2.5m,
+            //GlobalStopLossLimitPercentage = 2.5m,
         };
         var result = Calculate(input);
 
@@ -300,7 +305,7 @@ public class StopLossCalculatorTests
             ExtremeDcaPrice = 105m,
             DeepestDcaPercentage = 5m,
             GlobalStopLossPercentage = 1.5m,
-            GlobalStopLossLimitPercentage = 2.5m,
+            //GlobalStopLossLimitPercentage = 2.5m,
         };
         var result = Calculate(input);
 
@@ -437,18 +442,21 @@ public class StopLossCalculatorTests
         var longResult = Calculate(LongBase() with
         {
             SlPercentage = null, ExtremeDcaPrice = 90m, DeepestDcaPercentage = 10m,
-            GlobalStopLossPercentage = 20m, GlobalStopLossLimitPercentage = 21m,
+            GlobalStopLossPercentage = 20m, //GlobalStopLossLimitPercentage = 21m,
         });
         var shortResult = Calculate(ShortBase() with
         {
             SlPercentage = null, ExtremeDcaPrice = 110m, DeepestDcaPercentage = 10m,
-            GlobalStopLossPercentage = 20m, GlobalStopLossLimitPercentage = 21m,
+            GlobalStopLossPercentage = 20m, //GlobalStopLossLimitPercentage = 21m,
         });
 
         Assert.AreEqual(70m, longResult.Stop, "stacking gave 72.00");
         Assert.AreEqual(130m, shortResult.Stop, "stacking gave 132.00");
-        Assert.AreEqual(69m, longResult.Limit);
-        Assert.AreEqual(131m, shortResult.Limit);
+        //Assert.AreEqual(69m, longResult.Limit);
+        //Assert.AreEqual(131m, shortResult.Limit);
+        // Since 09-12-2026 the limit lies 1% beyond the stop
+        Assert.AreEqual(69.3m, longResult.Limit);
+        Assert.AreEqual(131.3m, shortResult.Limit);
     }
 
     [TestMethod]

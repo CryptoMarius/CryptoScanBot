@@ -13,6 +13,18 @@
             <!-- DCA Method Settings -->
             <StackPanel Spacing="8">
                 
+                <!-- The unit of the distances below (SettingsTrading.DcaUnit) -->
+                <Grid ColumnDefinitions="Auto,*,130" RowDefinitions="Auto"
+                      ToolTip.Tip="Percentage: each distance is a percentage from the break-even price after the entry. Band widths: each distance is a number of Bollinger band widths of the signal candle (1 on a band of 2% is 2%), still measured from the break-even price after the entry.">
+                    <TextBlock Grid.Column="0" Text="Distance in:" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12"/>
+                    <ComboBox Grid.Column="2"
+                              ItemsSource="{Binding DcaUnitList}"
+                              SelectedValue="{Binding DcaUnit, Mode=TwoWay}"
+                              DisplayMemberBinding="{Binding Key}"
+                              SelectedValueBinding="{Binding Value}"
+                              FontSize="12"/>
+                </Grid>
+
                 <!-- Add/Remove Buttons (a DCA is always a limit order, so no order type choice) -->
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <Button Content="Add DCA" 

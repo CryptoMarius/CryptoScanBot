@@ -20,6 +20,21 @@ namespace CryptoScanner.CoreTests.Trader;
 [TestClass]
 public class VbsTakeProfitTests : TestBase
 {
+    private CryptoScanner.Core.Model.CryptoExchange? _feeExchange;
+    private decimal _savedTakerFeeRate;
+    private decimal _savedMakerFeeRate;
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        if (_feeExchange != null)
+        {
+            _feeExchange.TakerFeeRate = _savedTakerFeeRate;
+            _feeExchange.MakerFeeRate = _savedMakerFeeRate;
+            _feeExchange = null;
+        }
+    }
+
     private static CryptoPosition CreateVbsPosition(decimal? tpPercentage)
     {
         InitTestSession();
@@ -126,6 +141,10 @@ public class VbsTakeProfitTests : TestBase
         // must LOWER in price after a DCA fills. The TP is anchored on TpGridBreakEvenPrice, which is the
         // cost basis of filled Entry+DCA fills, so this test proves the anchor (and thus the TP) drops.
         CryptoPosition position = CreateVbsPosition(tpPercentage: 3.0m);
+        // The test exchange is shared with the other tests: remember its fees, Cleanup puts them back
+        _feeExchange = position.Exchange;
+        _savedTakerFeeRate = position.Exchange.TakerFeeRate;
+        _savedMakerFeeRate = position.Exchange.MakerFeeRate;
         position.Exchange.TakerFeeRate = 0m;                 // no fees -> clean averages
         position.Exchange.MakerFeeRate = 0m;
         position.Status = CryptoPositionStatus.Trading;

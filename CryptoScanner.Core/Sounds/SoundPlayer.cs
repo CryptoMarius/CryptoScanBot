@@ -37,7 +37,11 @@ public static class ThreadSoundPlayer
     public static void AddToQueue(string soundFile, bool test)
     {
         string fileName;
-        if (Path.GetDirectoryName(soundFile) != "")
+        // Only a full path is used as it is. A relative path with a folder in it (the emulator asks for
+        // "Other\boxing_bell.wav") was taken as it was too, so it was looked up in the working folder
+        // instead of under Sounds and never found.
+        //if (Path.GetDirectoryName(soundFile) != "")
+        if (Path.IsPathRooted(soundFile))
             fileName = soundFile;
         else
             fileName = Path.Combine(GlobalData.AppPath, "Sounds", soundFile);

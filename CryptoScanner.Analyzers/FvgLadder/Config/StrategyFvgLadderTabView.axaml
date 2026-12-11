@@ -23,9 +23,9 @@
                  are not asked when stepping in (FvgLadderLong.AllowStepIn). -->
             <controls:ColumnFlowPanel>
                 <configviews:SoundAndColorsView DataContext="{Binding SoundAndColorsViewModel}" />
-                <vm:StrategyFvgLadderSettingsView DataContext="{Binding StrategyFvgLadderSettingsViewModel}" />
                 <configviews:IntervalView DataContext="{Binding IntervalViewModel}" />
                 <configviews:StrategyEntryConditionsView DataContext="{Binding StrategyEntryConditionsViewModel}" />
+                <vm:StrategyFvgLadderSettingsView DataContext="{Binding StrategyFvgLadderSettingsViewModel}" />
             </controls:ColumnFlowPanel>
         </StackPanel>
     </ScrollViewer>

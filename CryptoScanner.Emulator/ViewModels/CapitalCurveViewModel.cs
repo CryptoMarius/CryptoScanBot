@@ -2,7 +2,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 using CryptoScanner.Chart.ViewModels.Chart;
+using CryptoScanner.Core.Barometer;
 using CryptoScanner.Core.Context;
+using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Trader;
 
@@ -36,6 +38,153 @@ public partial class CapitalCurveViewModel : ObservableObject
     // The run last chosen in the Results grid; null until a row is selected. Refresh shows this run
     // again, also after the main window jumped to the latest run when a run finished.
     private int? _selectedRunId;
+
+    // The run whose curve is on screen (also when it came from ShowLatest), the starting point of
+    // the Previous / Next buttons.
+    private int? _shownRunId;
+    private string _shownLabel = "";
+
+    /// <summary>The figures the strip under the capital line can show (07-12-2026).</summary>
+    public IReadOnlyList<CapitalLowerFigure> Figures => CapitalLowerStrip.Figures;
+
+    /// <summary>The barometer intervals the emulator measures.</summary>
+    public IReadOnlyList<string> Intervals => CapitalLowerStrip.Intervals;
+
+    [ObservableProperty]
+    private CapitalLowerFigure _selectedFigure = CapitalLowerStrip.Figures[0];
+
+    [ObservableProperty]
+    private string _selectedInterval = "4h";
+
+    // The interval only means something for a barometer figure, as on the dashboards
+    [ObservableProperty]
+    private bool _intervalEnabled;
+
+
+    partial void OnSelectedFigureChanged(CapitalLowerFigure value)
+    {
+        IntervalEnabled = value.UsesInterval;
+        Redraw();
+    }
+
+
+    partial void OnSelectedIntervalChanged(string value) => Redraw();
+
+
+    // The three check boxes above the chart: which lines of the strip under the capital are drawn
+    // (07-12-2026). A switch only hides or shows the series of the chart on screen, nothing is loaded again.
+    [ObservableProperty]
+    private bool _showStripLine = true;
+
+    [ObservableProperty]
+    private bool _showStripEma24 = true;
+
+    [ObservableProperty]
+    private bool _showStripEma72 = true;
+
+    // The BTC price over the capital line, on its own axis on the right (07-12-2026)
+    [ObservableProperty]
+    private bool _showBtcPrice = true;
+
+    private const string BtcPriceTag = "btc.price";
+    private const string BtcAxisKey = "btc";
+
+    private const string StripLineTag = "strip.line";
+    private const string StripEma24Tag = "strip.ema24";
+    private const string StripEma72Tag = "strip.ema72";
+
+
+    partial void OnShowStripLineChanged(bool value) => ApplyStripVisibility();
+    partial void OnShowStripEma24Changed(bool value) => ApplyStripVisibility();
+    partial void OnShowStripEma72Changed(bool value) => ApplyStripVisibility();
+    partial void OnShowBtcPriceChanged(bool value) => ApplyStripVisibility();
+
+
+    //private (bool Line, bool Ema24, bool Ema72) StripVisibility => (ShowStripLine, ShowStripEma24, ShowStripEma72);
+    private (bool Line, bool Ema24, bool Ema72, bool Btc) StripVisibility => (ShowStripLine, ShowStripEma24, ShowStripEma72, ShowBtcPrice);
+
+
+    private void ApplyStripVisibility()
+    {
+        if (Model == null)
+            return;
+        SetStripVisibility(Model, StripVisibility);
+        Model.InvalidatePlot(false);
+    }
+
+
+    //private static void SetStripVisibility(PlotModel model, (bool Line, bool Ema24, bool Ema72) visible)
+    private static void SetStripVisibility(PlotModel model, (bool Line, bool Ema24, bool Ema72, bool Btc) visible)
+    {
+        // The BTC axis goes with its line, or an empty scale stays on the right
+        foreach (Axis axis in model.Axes)
+        {
+            if (axis.Key == BtcAxisKey)
+                axis.IsAxisVisible = visible.Btc;
+        }
+
+        foreach (Series series in model.Series)
+        {
+            if (series.Tag is not string tag)
+                continue;
+            series.IsVisible = tag switch
+            {
+                StripLineTag => visible.Line,
+                StripEma24Tag => visible.Ema24,
+                StripEma72Tag => visible.Ema72,
+                BtcPriceTag => visible.Btc,
+                _ => series.IsVisible,
+            };
+        }
+    }
+
+
+    /// <summary>The run on screen again, with the figure now chosen for the strip.</summary>
+    private void Redraw()
+    {
+        if (_shownRunId is not int runId)
+            return;
+        try
+        {
+            Show(runId, _shownLabel);
+        }
+        catch (Exception ex)
+        {
+            Caption = $"Failed to load the capital curve of run #{runId}: {ex.Message}";
+            Model = null;
+        }
+    }
+
+    /// <summary>
+    /// Raised by the Previous / Next buttons and the arrow keys with the run on screen and the step
+    /// (-1 or +1). The Results grid picks the neighbouring row in the order it shows and selects it,
+    /// so the grid and this tab stay on the same run.
+    /// </summary>
+    public event Action<int, int>? StepRequested;
+
+    /// <summary>
+    /// The * key (09-12-2026): selects the run with this Id in the Results grid, which then shows it
+    /// here. Returns null when done, or why not. Set by the main window.
+    /// </summary>
+    public Func<int, string?>? GoToRun { get; set; }
+
+
+    /// <summary>The Previous button and the left arrow key: the run above in the Results grid.</summary>
+    [RelayCommand]
+    public void PreviousRun() => Step(-1);
+
+
+    /// <summary>The Next button and the right arrow key: the run below in the Results grid.</summary>
+    [RelayCommand]
+    public void NextRun() => Step(+1);
+
+
+    private void Step(int step)
+    {
+        int? current = _selectedRunId ?? _shownRunId;
+        if (current is int runId)
+            StepRequested?.Invoke(runId, step);
+    }
 
 
     /// <summary>
@@ -206,15 +355,58 @@ public partial class CapitalCurveViewModel : ObservableObject
     }
 
 
+    // Counts the loads, so a slow load that finishes after a newer one was asked for is dropped
+    private int _loadVersion;
+
+
+    /// <summary>
+    /// Loads the curve of a run on a background thread and puts it on screen when it is ready
+    /// (07-12-2026). It ran on the UI thread before and froze the window for up to 40 seconds,
+    /// without a word, while an emulator run kept the machine busy.
+    /// </summary>
     private void Show(int runId, string label)
     {
+        _shownRunId = runId;
+        _shownLabel = label;
+        int version = ++_loadVersion;
+        CapitalLowerFigure figure = SelectedFigure;
+        string interval = SelectedInterval;
+        Caption = $"Run #{runId} {label}: loading the capital curve...";
+
+        Task.Run(() => Build(runId, label, figure, interval)).ContinueWith(task =>
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (version != _loadVersion)
+                    return;
+                if (task.IsFaulted)
+                {
+                    Caption = $"Failed to load the capital curve of run #{runId}: {task.Exception?.GetBaseException().Message}";
+                    Model = null;
+                    return;
+                }
+                Caption = task.Result.Caption;
+                // The check boxes as they are now, also when they changed during the load
+                if (task.Result.Model != null)
+                    SetStripVisibility(task.Result.Model, StripVisibility);
+                Model = task.Result.Model;
+            });
+        });
+    }
+
+
+    /// <summary>The caption and the chart of a run; the chart is null when there is nothing to draw.</summary>
+    private static (string Caption, PlotModel? Model) Build(int runId, string label, CapitalLowerFigure figure, string intervalName)
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        string Caption;
         List<AssetSnapshotTools.AssetSnapshotDay> days = LoadDays(runId);
         if (days.Count == 0)
         {
             Caption = $"Run #{runId} {label}: no capital snapshots (a run from before 30-08-2026, or without asset management).";
-            Model = null;
-            return;
+            return (Caption, null);
         }
+        long msDays = stopwatch.ElapsedMilliseconds;
 
         decimal start = days[0].Value;
         decimal end = days[^1].Value;
@@ -230,7 +422,18 @@ public partial class CapitalCurveViewModel : ObservableObject
         // time (05-12-2026). The daily points value the open positions as well, so where the two lines
         // part, positions were open under water (or in profit) on that day.
         List<(DateTime Time, decimal Profit)> closed = LoadClosedPositions(runId);
-        MarketStateSeries? marketState = LoadMarketState(runId);
+        //MarketStateSeries? marketState = LoadMarketState(runId);
+        // The strip under the capital: the market state as before, or the figure chosen above the chart
+        long msClosed = stopwatch.ElapsedMilliseconds;
+        CapitalLowerStrip lowerStrip = CapitalLowerStrip.Load(runId, figure, intervalName);
+        CapitalLowerStrip? lower = lowerStrip.Points.Count > 0 ? lowerStrip : null;
+        if (lowerStrip.Note != null)
+            Caption += $"\n{lowerStrip.Note}";
+        long msStrip = stopwatch.ElapsedMilliseconds;
+        (List<(DateTime Time, double Close)> btcPoints, string btcName, string? btcNote) = CapitalLowerStrip.LoadBtcPrice(runId);
+        if (btcNote != null)
+            Caption += $"\n{btcNote}";
+        long msBtc = stopwatch.ElapsedMilliseconds;
 
         // Larger fonts than the OxyPlot default: this is read at a glance from across the desk.
         var model = new PlotModel
@@ -240,7 +443,8 @@ public partial class CapitalCurveViewModel : ObservableObject
             DefaultFontSize = 14,
             TitleFontSize = 16,
             //Title = "Capital per day",
-            Title = marketState != null ? "Capital, and the market state per hour" : "Capital",
+            //Title = marketState != null ? "Capital, and the market state per hour" : "Capital",
+            Title = lower != null ? $"Capital, and {lower.Title} per hour" : "Capital",
             IsLegendVisible = true,
         };
         model.Legends.Add(new OxyPlot.Legends.Legend
@@ -285,7 +489,8 @@ public partial class CapitalCurveViewModel : ObservableObject
             Position = AxisPosition.Left,
             Key = "capital",
             // The upper part of the chart when the market state gets the strip below it
-            StartPosition = marketState != null ? 0.30 : 0.0,
+            //StartPosition = marketState != null ? 0.30 : 0.0,
+            StartPosition = lower != null ? 0.30 : 0.0,
             EndPosition = 1.0,
             // Not from zero: the movement on top of the start capital is the interesting part
             MajorGridlineStyle = LineStyle.Solid,
@@ -337,10 +542,54 @@ public partial class CapitalCurveViewModel : ObservableObject
             LineStyle = LineStyle.Dash,
         });
 
-        if (marketState != null)
-            AddMarketState(model, marketState);
+        if (btcPoints.Count > 0)
+            AddBtcPrice(model, btcPoints, btcName, lower != null ? 0.30 : 0.0);
 
-        Model = model;
+        //if (marketState != null)
+        //    AddMarketState(model, marketState);
+        if (lower != null)
+            AddLowerStrip(model, lower);
+
+        // Where the time goes, for the next time the tab is slow
+        ScannerLog.Logger.Info($"Capital curve run #{runId}: days {msDays} ms, closed positions {msClosed - msDays} ms, "
+            + $"{figure.Name} {msStrip - msClosed} ms, BTC price {msBtc - msStrip} ms, chart {stopwatch.ElapsedMilliseconds - msBtc} ms");
+        return (Caption, model);
+    }
+
+
+    /// <summary>
+    /// The close of BTC per hour over the capital line, on its own scale on the right, so its shape can
+    /// be held against the capital: whether the run rose and fell with BTC or went its own way.
+    /// </summary>
+    private static void AddBtcPrice(PlotModel model, List<(DateTime Time, double Close)> points, string name, double startPosition)
+    {
+        double low = points.Min(p => p.Close), high = points.Max(p => p.Close);
+        model.Axes.Add(new LinearAxis
+        {
+            Position = AxisPosition.Right,
+            Key = BtcAxisKey,
+            StartPosition = startPosition,
+            EndPosition = 1.0,
+            Minimum = low - 0.02 * (high - low),
+            Maximum = high + 0.02 * (high - low),
+            AxislineColor = OxyColors.Goldenrod,
+            AxislineStyle = LineStyle.Solid,
+            TextColor = OxyColors.Goldenrod,
+            TicklineColor = OxyColors.Goldenrod,
+            StringFormat = "N0",
+        });
+        var line = new LineSeries
+        {
+            Title = $"{name} close per hour (right axis)",
+            Tag = BtcPriceTag,
+            YAxisKey = BtcAxisKey,
+            Color = OxyColor.FromArgb(200, 218, 165, 32),
+            StrokeThickness = 1,
+            TrackerFormatString = "{2:dd-MM-yyyy HH:mm}\n" + name + " {4:N2}",
+        };
+        foreach ((DateTime time, double close) in points)
+            line.Points.Add(new DataPoint(DateTimeAxis.ToDouble(time), close));
+        model.Series.Add(line);
     }
 
 
@@ -405,5 +654,132 @@ public partial class CapitalCurveViewModel : ObservableObject
             StrokeThickness = 1,
             LineStyle = LineStyle.Dot,
         });
+    }
+
+
+    /// <summary>
+    /// The chosen figure per hour in its own strip under the capital (07-12-2026), with the band each
+    /// side of the run was allowed to trade in (green long, red short). Without a band the figure did
+    /// not limit that side in this run; the line is then only there to read along.
+    /// </summary>
+    private static void AddLowerStrip(PlotModel model, CapitalLowerStrip lower)
+    {
+        var axis = new LinearAxis
+        {
+            Position = AxisPosition.Left,
+            Key = "state",
+            StartPosition = 0.0,
+            EndPosition = 0.26,
+            MajorGridlineStyle = LineStyle.Solid,
+            MajorGridlineColor = OxyColor.FromArgb(50, 255, 255, 255),
+            AxislineColor = OxyColors.White,
+            AxislineStyle = LineStyle.Solid,
+            TextColor = Const.ChartTextColor,
+            Title = lower.AxisTitle,
+        };
+        if (lower.Minimum.HasValue)
+            axis.Minimum = lower.Minimum.Value;
+        if (lower.Maximum.HasValue)
+            axis.Maximum = lower.Maximum.Value;
+        if (lower.Minimum == -100 && lower.Maximum == 100)
+            axis.MajorStep = 50;
+        model.Axes.Add(axis);
+
+        var line = new LineSeries
+        {
+            Title = lower.Title,
+            Tag = StripLineTag,
+            Color = OxyColors.LightGray,
+            StrokeThickness = 1,
+            YAxisKey = "state",
+            TrackerFormatString = "{2:dd-MM-yyyy HH:mm}\n" + lower.Title + " {4:N2}",
+        };
+        foreach ((DateTime time, double value) in lower.Points)
+            line.Points.Add(new DataPoint(DateTimeAxis.ToDouble(time), value));
+        model.Series.Add(line);
+
+        // An EMA 6 and an EMA 9 over the hourly figure (07-12-2026): the raw line jumps from hour to
+        // hour, the averages show where it is heading. Every figure gets them, each from its own points.
+        // EMA 24 and 72 instead of 6 and 9: with one point per hour 6 and 9 hours lay on the raw line
+        // (about 4 points per pixel, and a figure measured on 4h only steps every 4 hours). 24 is a day,
+        // 72 three days, so the strip reads calmer and the two still cross where the market turns.
+        //foreach ((int period, OxyColor color) in new[] { (6, OxyColors.Gold), (9, OxyColors.DeepSkyBlue) })
+        foreach ((int period, OxyColor color) in new[] { (24, OxyColors.Gold), (72, OxyColors.DeepSkyBlue) })
+        {
+            var ema = new LineSeries
+            {
+                Title = $"EMA {period}",
+                Tag = period == 24 ? StripEma24Tag : StripEma72Tag,
+                Color = color,
+                StrokeThickness = 1.5,
+                YAxisKey = "state",
+                TrackerFormatString = "{2:dd-MM-yyyy HH:mm}\n" + $"EMA {period} " + "{4:N2}",
+            };
+            double factor = 2.0 / (period + 1);
+            double? average = null;
+            foreach ((DateTime time, double value) in lower.Points)
+            {
+                average = average == null ? value : average + factor * (value - average.Value);
+                ema.Points.Add(new DataPoint(DateTimeAxis.ToDouble(time), average.Value));
+            }
+            model.Series.Add(ema);
+        }
+
+        // An open end of a band runs to the edge of the strip. OxyPlot 2.1 does not treat double.MinValue /
+        // MaxValue as "to the axis edge" on Y: it turns them into a rectangle of infinite height, and
+        // Avalonia's Canvas then stops the whole emulator with "Invalid size returned for Measure"
+        // (crash of 07-12-2026, a short band of 4h barometer <= -2.5). So the open end takes the
+        // lowest / highest value the strip shows, the band edges included.
+        double bottom = lower.Minimum ?? lower.Points.Min(p => p.Value);
+        double top = lower.Maximum ?? lower.Points.Max(p => p.Value);
+        foreach ((_, double? edgeLow, double? edgeHigh) in lower.Bands)
+        {
+            bottom = Math.Min(bottom, edgeLow ?? bottom);
+            top = Math.Max(top, edgeHigh ?? top);
+        }
+
+        foreach ((CryptoScanner.Core.Enums.CryptoTradeSide side, double? low, double? high) in lower.Bands)
+        {
+            OxyColor color = side == CryptoScanner.Core.Enums.CryptoTradeSide.Long ? OxyColors.LimeGreen : OxyColors.Red;
+            model.Annotations.Add(new RectangleAnnotation
+            {
+                YAxisKey = "state",
+                //MinimumY = low ?? double.MinValue,
+                //MaximumY = high ?? double.MaxValue,
+                MinimumY = low ?? bottom,
+                MaximumY = high ?? top,
+                Fill = OxyColor.FromAColor(40, color),
+                Layer = AnnotationLayer.BelowSeries,
+            });
+            // The edges themselves, so an open band still shows where it starts
+            foreach (double? edge in new[] { low, high })
+            {
+                if (edge == null)
+                    continue;
+                model.Annotations.Add(new LineAnnotation
+                {
+                    Type = LineAnnotationType.Horizontal,
+                    Y = edge.Value,
+                    YAxisKey = "state",
+                    Color = OxyColor.FromAColor(160, color),
+                    StrokeThickness = 1,
+                    LineStyle = LineStyle.Dash,
+                });
+            }
+        }
+
+        double? reference = lower.ZeroLine ? 0 : lower.ReferenceLine;
+        if (reference.HasValue)
+        {
+            model.Annotations.Add(new LineAnnotation
+            {
+                Type = LineAnnotationType.Horizontal,
+                Y = reference.Value,
+                YAxisKey = "state",
+                Color = OxyColors.White,
+                StrokeThickness = 1,
+                LineStyle = LineStyle.Dot,
+            });
+        }
     }
 }

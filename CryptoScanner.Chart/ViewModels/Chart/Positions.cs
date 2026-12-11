@@ -405,11 +405,16 @@ public class Positions
                 });
             }
 
+            // Since 10-12-2026 the break-even is drawn for a closed position as well (up to its
+            // close), the same as the Photino chart (ChartDataService.BuildPositionOverlays)
+            if (position.BreakEvenPrice > 0)
+                DrawHorizontalLine(chart, firstEntry, xEnd, position.BreakEvenPrice, OxyColors.Gray, "breakeven", xLabelOffset, group, "positionBreakEven");
+
             // Break-even and take-profit levels, only while the position is open
             if (position.CloseTime == null)
             {
-                if (position.BreakEvenPrice > 0)
-                    DrawHorizontalLine(chart, firstEntry, xEnd, position.BreakEvenPrice, OxyColors.Gray, "breakeven", xLabelOffset, group, "positionBreakEven");
+                //if (position.BreakEvenPrice > 0)
+                //    DrawHorizontalLine(chart, firstEntry, xEnd, position.BreakEvenPrice, OxyColors.Gray, "breakeven", xLabelOffset, group, "positionBreakEven");
 
                 // A trailing last take profit that has not been reached: its target, the trigger
                 // Altrady draws as its TP line. Display only. Once it is reached the trail is the

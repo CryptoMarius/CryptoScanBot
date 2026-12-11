@@ -103,6 +103,10 @@ public static class QueueSourceCheck
     private static readonly Dictionary<string, string[]> EntryConditionSwitch = new(StringComparer.OrdinalIgnoreCase)
     {
         [nameof(SettingsEntryConditions.IncreasingMacdCandles)] = [nameof(SettingsEntryConditions.CheckIncreasingMacd)],
+        [nameof(SettingsEntryConditions.IncreasingStochCandles)] = [nameof(SettingsEntryConditions.CheckIncreasingStoch)],
+        [nameof(SettingsEntryConditions.IncreasingStochAccelerating)] = [nameof(SettingsEntryConditions.CheckIncreasingStoch)],
+        [nameof(SettingsEntryConditions.IncreasingStochMinimumK)] = [nameof(SettingsEntryConditions.CheckIncreasingStoch)],
+        [nameof(SettingsEntryConditions.IncreasingStochAboveOnly)] = [nameof(SettingsEntryConditions.CheckIncreasingStoch)],
         [nameof(SettingsEntryConditions.TrendPrimaryDirectionCount)] = [nameof(SettingsEntryConditions.CheckTrendPrimaryDirection)],
         [nameof(SettingsEntryConditions.TrendSecondaryDirectionCount)] = [nameof(SettingsEntryConditions.CheckTrendSecondaryDirection)],
         [nameof(SettingsEntryConditions.Ma200MinDistancePercentage)] = [nameof(SettingsEntryConditions.CheckPriceAboveMa200)],

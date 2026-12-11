@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:CryptoScanner.Config.ViewModels"
         xmlns:settings="using:CryptoScanner.Config.Views"
+        xmlns:flow="using:CryptoScanner.Config.Controls"
         x:Class="CryptoScanner.Config.Views.ConfigurationWindow"
         x:DataType="vm:ConfigurationViewModel"
         Title="Scanner configuration"
@@ -19,16 +20,18 @@
                     <!-- Exchange -->
 				    <TabItem Header="Exchange" FontSize="15" FontWeight="Bold" Margin="0,0,0,2" >
                         <ScrollViewer VerticalScrollBarVisibility="Auto" >
-                            <Grid RowDefinitions="Auto,Auto,Auto">
-                                <HeaderedContentControl Grid.Row="0" Classes="groupbox" Header="Exchange parameters" HorizontalAlignment="Left" Margin="16,16,16,16" >
+                            <!-- The group boxes in their logical order; the ColumnFlowPanel fills the columns like a
+                                 newspaper page, so with less width only the number of columns changes. -->
+                            <flow:ColumnFlowPanel>
+                                <HeaderedContentControl Classes="groupbox" Header="Exchange parameters" HorizontalAlignment="Left" Margin="16,16,16,16" >
                                     <settings:ExchangeView DataContext="{Binding ExchangeViewModel}" />
                                 </HeaderedContentControl>
 
-                                <HeaderedContentControl Grid.Row="1" Classes="groupbox" Header="Common parameters" HorizontalAlignment="Left" Margin="16,16,16,16" >
+                                <HeaderedContentControl Classes="groupbox" Header="Common parameters" HorizontalAlignment="Left" Margin="16,16,16,16" >
                                     <settings:CommonView DataContext="{Binding CommonViewModel}" />
                                 </HeaderedContentControl>
 
-                                <HeaderedContentControl Grid.Row="2" Classes="groupbox" Header="SignalR" HorizontalAlignment="Left" Margin="16,16,16,16" >
+                                <HeaderedContentControl Classes="groupbox" Header="SignalR" HorizontalAlignment="Left" Margin="16,16,16,16" >
                                     <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" Margin="5" RowSpacing="5">
                                         <CheckBox Grid.Row="0" Grid.Column="0" Content="Enabled"
                                                   IsChecked="{Binding ExchangeViewModel.SignalREnabled, Mode=TwoWay}"
@@ -39,7 +42,7 @@
                                                  FontSize="12" Padding="6,2" CornerRadius="4" HorizontalAlignment="Left"/>
                                     </Grid>
                                 </HeaderedContentControl>
-                            </Grid>
+                            </flow:ColumnFlowPanel>
                         </ScrollViewer>
 				    </TabItem>
 

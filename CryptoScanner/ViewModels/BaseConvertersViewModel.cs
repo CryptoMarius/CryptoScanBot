@@ -252,6 +252,9 @@ public partial class BaseConvertersViewModel : ObservableObject
                 break;
             case CryptoPositionStatus.Timeout:
                 return BrushRed;
+            case CryptoPositionStatus.Expired:
+                // Closed at market because its maximum duration ran out: neutral, so it stands apart from Ready
+                break;
         }
         return BrushNeutral;
     }

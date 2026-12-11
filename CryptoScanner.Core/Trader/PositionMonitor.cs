@@ -507,6 +507,12 @@ public class PositionMonitor : IDisposable
                         continue;
                     }
 
+                    // A strategy may work its entry out again on the candle that let it in (stobb.band after
+                    // waiting for the stochastic, 07-12-2026). Before anything below reads the signal's levels.
+                    algorithm.ExtraText = "";
+                    if (algorithm.RecalculateEntry(signal))
+                        GlobalData.AddTextToLogTab($"{text} entry worked out again on the candle that let it in{algorithm.ExtraText}");
+
 
                     //******************************************
                     // GO!GO!GO! kan een aankoop of bijkoop zijn
@@ -941,7 +947,8 @@ public class PositionMonitor : IDisposable
             // out afterwards is not the place to decide whether we should have
             // entered at all.
             if (!TradeTools.CheckOrderSetAgainstSymbolLimits(Symbol, signal.Side,
-                entryPrice, entryBase, signal.SlPercentage, out string limitReason, DcaLadder.Parse(signal.DcaLevels), signal.Strategy))
+                entryPrice, entryBase, signal.SlPercentage, out string limitReason, DcaLadder.Parse(signal.DcaLevels), signal.Strategy,
+                signal.BollingerBandsPercentage))
             {
                 GlobalData.AddTextToLogTab(text + $" because {limitReason} the position is not opened");
                 Symbol.ClearSignals();
@@ -1322,7 +1329,9 @@ public class PositionMonitor : IDisposable
     /// HandlePosition replaces the order on this same candle (after the fills of this candle, which
     /// the old order stood through). The new order works from the next candle on.
     /// </summary>
-    private void CheckStrategyTakeProfit(CryptoPosition position)
+    // internal (was private) since 08-12-2026: the scenario tests replay a position minute by minute
+    // and call it on the same closes PrepareCandleAsync does
+    internal void CheckStrategyTakeProfit(CryptoPosition position)
     {
         if (position.ExitRequested || position.CloseTime.HasValue)
             return;
@@ -1562,8 +1571,9 @@ public class PositionMonitor : IDisposable
             DeepestDcaPercentage = extremeDcaPrice.HasValue
                 ? StopLossCalculator.DeepestDcaPercentage(TradeTools.EffectiveDcaList(position), position.SlPercentage) : null,
             // A strategy without a stop loss (StrategyRegistration.WithoutStopLoss) is not given the global one
-            GlobalStopLossPercentage = RegisterAlgorithms.HasNoStopLoss(position.Strategy) ? 0m : GlobalData.Settings.Trading.StopLossPercentage,
-            GlobalStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage,
+            //GlobalStopLossPercentage = RegisterAlgorithms.HasNoStopLoss(position.Strategy) ? 0m : GlobalData.Settings.Trading.StopLossPercentage,
+            GlobalStopLossPercentage = RegisterAlgorithms.HasNoStopLoss(position.Strategy) ? 0m : BandLevels.GlobalStopLossPercentage(GlobalData.Settings.Trading),
+            //GlobalStopLossLimitPercentage = GlobalData.Settings.Trading.StopLossLimitPercentage,
         };
         var result = StopLossCalculator.Calculate(input);
 
@@ -1571,7 +1581,8 @@ public class PositionMonitor : IDisposable
             $"PositionMonitor.CalculateSlPrices {position.Symbol.Name} {position.Side}: " +
             $"source={result.Source} (SlPct={position.SlPercentage}) " +
             $"stop={result.Stop} limit={result.Limit} " +
-            $"(StopPct={GlobalData.Settings.Trading.StopLossPercentage} LimitPct={GlobalData.Settings.Trading.StopLossLimitPercentage})");
+            //$"(StopPct={GlobalData.Settings.Trading.StopLossPercentage} LimitPct={GlobalData.Settings.Trading.StopLossLimitPercentage})");
+            $"(StopPct={GlobalData.Settings.Trading.StopLossPercentage})");
 
         // Clamp to symbol tick/min/max
         decimal? stop = result.Stop?.ClampPrice(position.Side, position.Symbol.PriceMinimum, position.Symbol.PriceMaximum, position.Symbol.PriceTickSize);
@@ -2156,7 +2167,7 @@ public class PositionMonitor : IDisposable
             // the usual Entry Remove Time rule.
             if (part.Purpose == CryptoPartPurpose.Entry && position.Invested == 0 &&
                 !TradeTools.CheckOrderSetAgainstSymbolLimits(Symbol, position.Side, price, entryQuantity,
-                    position.SlPercentage, out string entryLimitReason, position.DcaList, position.Strategy))
+                    position.SlPercentage, out string entryLimitReason, position.DcaList, position.Strategy, position.BollingerBandsPercentage))
             {
                 GlobalData.AddTextToLogTab($"{position.Symbol.Name} entry order not placed because {entryLimitReason}");
                 return;
@@ -2557,6 +2568,9 @@ public class PositionMonitor : IDisposable
         // barometer cancel (set right after the cancel) is deliberate and stays.
         if (cancelStatus != CryptoOrderStatus.TradingRules && cancelStatus != CryptoOrderStatus.BarameterToLow)
             Symbol.LastTradeDate = null;
+
+        // Older timeouts without a fill go after Trading.RemoveTimeoutPositionsAfterHours (at most once an hour)
+        PositionTools.RemoveExpiredTimeoutPositions(Database);
     }
 
 

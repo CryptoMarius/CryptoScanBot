@@ -90,7 +90,9 @@ public static class AnalyzerRegistration
 
         // The stobb signal with a limit entry behind the close, DCAs and stop-loss in band widths and a
         // take profit inside the band. Being measured in the emulator against the study it came from.
-        PluginManager.Register(new StobbBand.StobbBandPlugin());
+        //PluginManager.Register(new StobbBand.StobbBandPlugin());
+        // Removed on 09-12-2026: without levels and a volume rule of its own it was the stobb signal
+        // with no upper limit on the band width. stobb with BBMaxPercentage 0 does the same.
 
         // Large breakous with large profits and large losses
         PluginManager.Register(new Nwe.NwePlugin());

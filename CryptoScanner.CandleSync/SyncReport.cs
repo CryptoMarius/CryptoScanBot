@@ -73,6 +73,12 @@ internal static class SyncReport
                     DateTime to = gap.To < lastOld ? gap.To : lastOld;
                     if (to < gap.From)
                         continue;
+                    // Since 09-12-2026: a hole up to the last expected candle is the tail after the last trade,
+                    // the same as being behind. It only looks like a hole because a trade came in after the sync
+                    // moment, while the symbol was fetched (Bitvavo MOCAEUR 08-12 18:46 up to the sync at 23:11,
+                    // a trade at 23:13). The next run walks it as a hole and fills it.
+                    if (interval.ExpectedLast.HasValue && gap.To >= interval.ExpectedLast.Value)
+                        continue;
                     if (!knownGaps.Any(k => k.From < to.AddMinutes(length) && k.To >= gap.From))
                     {
                         missing += Math.Min(gap.Candles, (long)(to - gap.From).TotalMinutes / length + 1);
