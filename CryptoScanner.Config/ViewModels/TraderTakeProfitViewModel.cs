@@ -62,6 +62,10 @@ public partial class TraderTakeProfitViewModel : ObservableObject
     [ObservableProperty]
     private decimal _takeProfitMinimumPercentage = 0.5m;
 
+    // 0 = no maximum
+    [ObservableProperty]
+    private decimal _takeProfitMaximumPercentage = 0m;
+
     [ObservableProperty]
     private bool _takeProfitMoving = false;
 
@@ -85,6 +89,7 @@ public partial class TraderTakeProfitViewModel : ObservableObject
         TakeProfitUnit = settings.TakeProfitUnit;
         TakeProfitBandPercentage = settings.TakeProfitBandPercentage;
         TakeProfitMinimumPercentage = settings.TakeProfitMinimumPercentage;
+        TakeProfitMaximumPercentage = settings.TakeProfitMaximumPercentage;
         TakeProfitMoving = settings.TakeProfitMoving;
 
         TpItems.Clear();
@@ -104,6 +109,7 @@ public partial class TraderTakeProfitViewModel : ObservableObject
         settings.TakeProfitUnit = TakeProfitUnit;
         settings.TakeProfitBandPercentage = TakeProfitBandPercentage;
         settings.TakeProfitMinimumPercentage = TakeProfitMinimumPercentage;
+        settings.TakeProfitMaximumPercentage = TakeProfitMaximumPercentage;
         settings.TakeProfitMoving = TakeProfitMoving;
 
         settings.TpList.Clear();

@@ -219,6 +219,42 @@ public static class EntryFilters
     }
 
 
+    /// <summary>
+    /// The remembered entries per side, for the stored state of an emulator run: without them the first
+    /// hour after an extension could open more positions than the limit per hour allows (12-12-2026).
+    /// </summary>
+    public static Dictionary<string, List<DateTime>> CaptureRecentEntries()
+    {
+        Dictionary<string, List<DateTime>> result = [];
+        foreach (var (side, list) in RecentEntries.OrderBy(kv => kv.Key))
+        {
+            lock (list)
+            {
+                if (list.Count > 0)
+                    result[side.ToString()] = [.. list];
+            }
+        }
+        return result;
+    }
+
+
+    /// <summary>Put the entries of <see cref="CaptureRecentEntries"/> back, after <see cref="Reset"/>.</summary>
+    public static void RestoreRecentEntries(Dictionary<string, List<DateTime>> entries)
+    {
+        foreach (var (name, moments) in entries)
+        {
+            if (!Enum.TryParse(name, out CryptoTradeSide side))
+                continue;
+            List<DateTime> list = RecentEntries.GetOrAdd(side, _ => []);
+            lock (list)
+            {
+                list.Clear();
+                list.AddRange(moments);
+            }
+        }
+    }
+
+
     /// <summary>How many positions were opened on this side in the hour before <paramref name="moment"/>.</summary>
     public static int EntriesInLastHour(CryptoTradeSide side, DateTime moment)
     {

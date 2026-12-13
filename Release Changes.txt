@@ -1,6 +1,9 @@
 CryptoScanBot release historie:
 
-11-12-2026 2.7.0
+13-12-2026 2.7.0
+- Trader: De stop-loss wordt voor de minimale ordergrootte gewogen op wat hij echt sluit, dus de instap plus de DCA's die eerst worden geraakt; een brede band liet de stop bij een kleine positie ten onrechte afketsen
+- Signalen: De controle op de verandering over 24 uur werd bij 2m-signalen in de scanner overgeslagen, omdat de candles daar maar 9 tot 17 uur terug reiken; die controle werkt nu op de 1m-candles
+- Candles: Coinbase past candles achteraf aan; de laatste 10 dagen worden bij elke run opnieuw opgevraagd en afwijkende minuten vervangen
 - Trader: Stop-loss en bijkopen kunnen in bandbreedtes van de signaal-candle worden ingesteld en de takeprofit op een niveau in de band (50 is de SMA20, 100 de overkant), ook bewegend mee met de band; standaard blijft het procenten
 - Instellingen: "Stop loss worst fill %" is weg; de limiet van een stop ligt altijd 1% voorbij de stop
 - Instellingen: Instapvoorwaarde met de helling van een EMA van BTC (uit), als schakelaar tussen long en short

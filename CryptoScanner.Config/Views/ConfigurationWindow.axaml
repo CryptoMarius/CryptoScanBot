@@ -20,8 +20,8 @@
                     <!-- Exchange -->
 				    <TabItem Header="Exchange" FontSize="15" FontWeight="Bold" Margin="0,0,0,2" >
                         <ScrollViewer VerticalScrollBarVisibility="Auto" >
-                            <!-- The group boxes in their logical order; the ColumnFlowPanel fills the columns like a
-                                 newspaper page, so with less width only the number of columns changes. -->
+                            <!-- The group boxes in their logical order; the ColumnFlowPanel places them next to and under each other in
+     this order. -->
                             <flow:ColumnFlowPanel>
                                 <HeaderedContentControl Classes="groupbox" Header="Exchange parameters" HorizontalAlignment="Left" Margin="16,16,16,16" >
                                     <settings:ExchangeView DataContext="{Binding ExchangeViewModel}" />

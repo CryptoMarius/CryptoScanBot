@@ -22,7 +22,7 @@ namespace CryptoScanner.Core.Trend;
 /// </summary>
 public class TrendZigZagIndicatorList : System.Collections.Concurrent.ConcurrentDictionary<(TrendType trendType, bool useHighLow), ZigZagIndicator>;
 
-public class ZigZagIndicator
+public partial class ZigZagIndicator
 {
     private bool UseHighLow { get; set; } = false; // Use High/Low or Open/Close
     private TrendType TrendType { get; set; } = TrendType.Primary; // see more than primary trend
@@ -515,6 +515,7 @@ public class ZigZagIndicator
     public void Calculate(CryptoCandle candle, bool batchProcess)
     {
         CandleCount++;
+        NoteFedCandle(candle.OpenTime);
 
         // we need buffer of 8 candles to detect a low or high point
         if (ZigZagLanceBeggs.Add(candle))
@@ -561,6 +562,7 @@ public class ZigZagIndicator
     {
         TrimPivotList(cutoff);
         TrimZigZagList(cutoff);
+        TrimFeedJumps();
     }
 
 

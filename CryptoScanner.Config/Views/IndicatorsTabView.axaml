@@ -11,9 +11,9 @@
              x:Class="CryptoScanner.Config.Views.IndicatorsTabView">
 
 	<ScrollViewer VerticalScrollBarVisibility="Auto" >
-        <!-- The group boxes in their logical order; the ColumnFlowPanel fills the columns like a newspaper
-             page, so with less width only the number of columns changes, never the order. -->
-        <flow:ColumnFlowPanel MaxColumns="3">
+        <!-- The group boxes in their logical order; the ColumnFlowPanel places them next to and under each other in
+     this order. -->
+        <flow:ColumnFlowPanel>
             <HeaderedContentControl Classes="groupbox" Header="Stochastic parameters" HorizontalAlignment="Left" Margin="16,16,16,16" >
                 <settings:IndicatorStochView DataContext="{Binding IndicatorStochViewModel}" />
             </HeaderedContentControl>

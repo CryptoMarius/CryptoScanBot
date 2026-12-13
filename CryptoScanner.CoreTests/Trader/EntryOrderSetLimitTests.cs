@@ -221,12 +221,33 @@ public class EntryOrderSetLimitTests : TestBase
     public void AnExitThatFallsUnderTheMinimumRefusesTheEntry()
     {
         var symbol = ZecSymbol();
+        // Since 12-12-2026 the DCA's before the stop count in the stop order (see the test below), so
+        // this case is the one without DCA's: then the stop really carries the entry alone, 10 at a
+        // price of 100 and the stop limit near 95.
+        GlobalData.Settings.Trading.DcaList = [];
 
         bool fits = TradeTools.CheckOrderSetAgainstSymbolLimits(symbol, CryptoTradeSide.Long,
             entryPrice: 100m, entryQuantity: 0.10m, signalSlPercentage: null, out string reason);
 
         Assert.IsFalse(fits, "the entry is 10.00 but the stop limit order is only worth 9.12");
         StringAssert.Contains(reason, "stop loss");
+    }
+
+
+    /// <summary>
+    /// A stop that lies beyond the DCA's is only reached after the price went through them, so the
+    /// stop order carries the entry plus both DCA's (12-12-2026). DYMUSDC.PERP was refused live with
+    /// "stop loss 1 value 4.93 USDC &lt; minimum 10" on its entry quantity alone, while the stop at 4
+    /// band widths came after DCA's at 1 and 2. Here: 0.10 at 100 plus 0.20 at 98 and 0.41 at 96 is
+    /// 0.71 at the stop, well over the minimum, where the entry alone was not (test above).
+    /// </summary>
+    [TestMethod]
+    public void TheDcasBeforeTheStopCountInTheStopOrder()
+    {
+        bool fits = TradeTools.CheckOrderSetAgainstSymbolLimits(ZecSymbol(), CryptoTradeSide.Long,
+            entryPrice: 100m, entryQuantity: 0.10m, signalSlPercentage: null, out string reason);
+
+        Assert.IsTrue(fits, reason);
     }
 
 

@@ -449,6 +449,16 @@ public class EmulatorQueueEntry
     public int? ReplacesRun { get; set; }
 
     /// <summary>
+    /// The run of this session that this entry EXTENDS: it goes on from the state that run stored at
+    /// its end, up to <see cref="ToDate"/>, and the run row is completed with the new period instead of
+    /// a new run being made (12-12-2026). Written by the "Extend to…" choice of the Results tab, with
+    /// <see cref="SettingsFromRun"/> on the same run and the coins, base interval, barometer and funding
+    /// of its run configuration. A setting that the run had and this build no longer has, or the other
+    /// way round, is only logged.
+    /// </summary>
+    public int? Extend { get; set; }
+
+    /// <summary>
     /// The symbols this run replays, in place of the symbol list of the run configuration. Null or
     /// empty keeps the list of the run configuration. <see cref="ExcludeSymbols"/> still applies on
     /// top. A symbol without candles in the database simply produces nothing.

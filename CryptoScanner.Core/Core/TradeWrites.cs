@@ -22,6 +22,8 @@ namespace CryptoScanner.Core.Core;
 /// <para>
 /// Inserts of positions, parts and steps stay direct: their Id is needed at once to link them. The
 /// live scanner never switches this on, it writes exactly as before.
+/// Since 11-12-2026 the emulator keeps every row of a run in memory instead (<see cref="RunStore"/>):
+/// an update needs nothing, an insert only gives the row its Id (<see cref="InsertPositionRow"/>).
 /// </para>
 /// </summary>
 public static class TradeWrites
@@ -29,13 +31,30 @@ public static class TradeWrites
     /// <summary>True when the writes go through the save queue (emulator only).</summary>
     public static bool Deferred => GlobalData.ThreadSaveObjects?.DeferTradeWrites == true;
 
-    /// <summary>Update the row of this object now, or at the next flush in the emulator.</summary>
+    /// <summary>
+    /// Update the row of this object now, or at the next flush in the emulator. A row the emulator
+    /// keeps in memory needs no write at all (RunStore).
+    /// </summary>
     public static void Update<T>(CryptoDatabase database, T entity, SqliteTransaction? transaction = null) where T : class
     {
+        if (RunStore.Holds(entity))
+            return;
         if (Deferred)
             GlobalData.ThreadSaveObjects!.Defer(entity);
         else
             database.Connection.Update(entity, transaction);
+    }
+
+
+    /// <summary>
+    /// Insert a new position, part or step now, or in the emulator only give it its Id (RunStore).
+    /// </summary>
+    public static void InsertPositionRow<T>(CryptoDatabase database, T entity) where T : class
+    {
+        if (RunStore.Holds(entity))
+            RunStore.Insert(entity);
+        else
+            database.Connection.Insert(entity);
     }
 
     /// <summary>

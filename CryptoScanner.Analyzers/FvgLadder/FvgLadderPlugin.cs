@@ -54,6 +54,11 @@ public class FvgLadderPlugin : IStrategyPlugin
     /// <summary>The day EMA it carries per symbol, so a next emulator run starts on its own candles.</summary>
     public void ResetRunState() => Signal.FvgLadderTrend.Reset();
 
+    /// <summary>The day EMA per symbol, for an emulator run that is extended.</summary>
+    public string? CaptureRunState() => Signal.FvgLadderTrend.CaptureState();
+
+    public void RestoreRunState(string state) => Signal.FvgLadderTrend.RestoreState(state);
+
     public IChartOverlay? ChartOverlay { get; } = null;
     public IConfigView? ConfigView { get; } = new Config.FvgLadderConfigView();
 }

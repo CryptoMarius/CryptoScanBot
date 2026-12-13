@@ -25,6 +25,65 @@ public class SymbolTrend
     }
 
 
+    /// <summary>
+    /// Feed every ZigZag of this symbol the candles it has not seen yet, without interpreting a trend:
+    /// the two of the trend settings on every interval the symbol trend uses, plus any other one already
+    /// cached on an interval (a strategy with its own trend settings).
+    /// <para>
+    /// For the emulator, on a chunk boundary just before it prunes and before every stored state
+    /// (13-12-2026). The emulator only asks a coin for its trend when that coin gives a signal, while the
+    /// live scanner feeds every coin every thirty seconds through the market trend. A coin that stayed
+    /// quiet longer than the candles the emulator keeps lost the candles in between: its ZigZag jumped
+    /// over them, which live never does, and which a run that goes on from a stored state could not
+    /// rebuild. The trend data itself (Time, PrevTime, the pivots written on it) is left alone, so the
+    /// strategies that compare two consecutive trend calculations see no extra calculation.
+    /// </para>
+    /// </summary>
+    /// <returns>How many indicators were fed or built.</returns>
+    public static async Task<int> FeedAllZigZagsAsync(CryptoSymbol symbol)
+    {
+        int fed = 0;
+        await symbol.Data.TrendLock.WaitAsync();
+        try
+        {
+            SettingsZigZag primary = GlobalData.Settings.Trend.Primary;
+            SettingsZigZag secondary = GlobalData.Settings.Trend.Secondary;
+            foreach (CryptoInterval interval in GlobalData.IntervalList)
+            {
+                CryptoSymbolInterval symbolInterval = symbol.GetSymbolInterval(interval.IntervalPeriod);
+                if (symbolInterval.CandleList.Count == 0)
+                    continue;
+
+                // The keys in a fixed order, so the work is the same on every run
+                List<(TrendType trendType, bool useHighLow)> keys = [];
+                // The symbol trend skips the weekly interval, so nothing builds one there
+                if (interval.IntervalPeriod != CryptoIntervalPeriod.interval1w)
+                {
+                    keys.Add((primary.TrendType, primary.UseHighLow));
+                    if (!keys.Contains((secondary.TrendType, secondary.UseHighLow)))
+                        keys.Add((secondary.TrendType, secondary.UseHighLow));
+                }
+                foreach (var key in symbolInterval.ZigZagIndicators.Keys.OrderBy(k => k.trendType).ThenBy(k => k.useHighLow))
+                {
+                    if (!keys.Contains(key))
+                        keys.Add(key);
+                }
+
+                foreach (var (trendType, useHighLow) in keys)
+                {
+                    if (await TrendCalculator.FeedZigZagAsync(symbol, interval, symbolInterval.CandleList, trendType, useHighLow) != null)
+                        fed++;
+                }
+            }
+        }
+        finally
+        {
+            symbol.Data.TrendLock.Release();
+        }
+        return fed;
+    }
+
+
     public static async Task<CryptoTrendData> CalculateSymbolTrendAsync(CryptoSymbol symbol, SettingsZigZag trend, StringBuilder? log = null)
     {
         // SymbolTrend is summarized in the Symbol.Data.TrendPrimary/Secondary and is calculated from the Interval.TrendPrimary/Secondary

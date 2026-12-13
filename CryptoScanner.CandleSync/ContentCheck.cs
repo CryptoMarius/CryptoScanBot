@@ -361,7 +361,7 @@ internal static class ContentCheck
     }
 
 
-    private static Dictionary<long, StoredCandle> ReadStored(SqliteConnection connection, long symbolId, int intervalId, long from, long to)
+    internal static Dictionary<long, StoredCandle> ReadStored(SqliteConnection connection, long symbolId, int intervalId, long from, long to)
     {
         Dictionary<long, StoredCandle> rows = [];
         using var cmd = connection.CreateCommand();
@@ -392,7 +392,7 @@ internal static class ContentCheck
     }
 
 
-    private static long? SymbolId(SqliteConnection connection, CryptoSymbol symbol)
+    internal static long? SymbolId(SqliteConnection connection, CryptoSymbol symbol)
     {
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT SymbolId FROM Symbol WHERE ExchangeName = $Key";
@@ -401,7 +401,7 @@ internal static class ContentCheck
     }
 
 
-    private readonly record struct StoredCandle(decimal Open, decimal High, decimal Low, decimal Close, double Volume, bool IsFilled)
+    internal readonly record struct StoredCandle(decimal Open, decimal High, decimal Low, decimal Close, double Volume, bool IsFilled)
     {
         public string Describe() => $"O {Open} H {High} L {Low} C {Close} V {Volume:0.##}" + (IsFilled ? " (flat)" : "");
     }

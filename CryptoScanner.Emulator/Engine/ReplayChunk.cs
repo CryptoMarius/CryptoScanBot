@@ -24,9 +24,20 @@ public readonly record struct ReplayChunk(CandleTime From, CandleTime LastBaseOp
     /// the span fits in one chunk) for a single-pass replay, in which case the whole range is one
     /// chunk. The last chunk is clipped to <paramref name="replayTo"/>.
     /// </summary>
-    public static ReplayChunk Resolve(CandleTime from, CandleTime replayTo, uint chunkMinutes, uint baseDuration)
+    /// <para>
+    /// <paramref name="gridOrigin"/> is the start of the run the chunks are counted from. A run that goes
+    /// on from a stored state replays from that moment, and counting from there moved every chunk
+    /// boundary - and with it the moment the memory is pruned, the ZigZag lists included - away from
+    /// where the run in one go had it (12-12-2026). With the origin the first chunk ends on the next
+    /// boundary of the original run, and every chunk after it lines up. Null: counted from <paramref name="from"/>.
+    /// </para>
+    public static ReplayChunk Resolve(CandleTime from, CandleTime replayTo, uint chunkMinutes, uint baseDuration, CandleTime? gridOrigin = null)
     {
-        bool useChunks = chunkMinutes > 0 && replayTo.Minutes - from.Minutes > chunkMinutes;
+        //bool useChunks = chunkMinutes > 0 && replayTo.Minutes - from.Minutes > chunkMinutes;
+        uint span = chunkMinutes;
+        if (chunkMinutes > 0 && gridOrigin is CandleTime origin && from.Minutes > origin.Minutes)
+            span = chunkMinutes - (from.Minutes - origin.Minutes) % chunkMinutes;
+        bool useChunks = chunkMinutes > 0 && replayTo.Minutes - from.Minutes > span;
 
         // The last bar OPENS one base interval before from + chunkMinutes, so the next chunk starts
         // exactly on from + chunkMinutes and the boundary never drifts with the base interval.
@@ -36,8 +47,10 @@ public readonly record struct ReplayChunk(CandleTime From, CandleTime LastBaseOp
         // date - one minute on a 1m base, a quarter of an hour on a 15m one. Capping the CLOSE time
         // instead makes every base interval stop on exactly the same moment.
         uint lastOpenCap = replayTo.Minutes >= baseDuration ? replayTo.Minutes - baseDuration : from.Minutes;
+        //CandleTime lastBaseOpen = useChunks
+        //    ? new CandleTime(Math.Min(from.Minutes + chunkMinutes - baseDuration, lastOpenCap))
         CandleTime lastBaseOpen = useChunks
-            ? new CandleTime(Math.Min(from.Minutes + chunkMinutes - baseDuration, lastOpenCap))
+            ? new CandleTime(Math.Min(from.Minutes + span - baseDuration, lastOpenCap))
             : new CandleTime(Math.Max(lastOpenCap, from.Minutes));
 
         return new ReplayChunk(from, lastBaseOpen, lastBaseOpen + baseDuration);

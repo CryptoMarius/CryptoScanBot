@@ -44,7 +44,12 @@ public static class IndicatorWarmup
     /// </summary>
     public static int WarmupDepth(CryptoInterval interval)
     {
-        int depth = MinCandlesPerInterval + SafetyExtraBars;
+        //int depth = MinCandlesPerInterval + SafetyExtraBars;
+        // Since 13-12-2026 the depth of the live scanner on every interval (CandleTools.GetCandleFetchStart:
+        // 500 candles). The indicators need 260, but the ZigZag is trimmed to this same boundary and the Dow
+        // trend is read from its OLDEST point on, so with 270 a coin could read another trend than live - in
+        // the signal, the trend conditions and the market trend measured over every coin.
+        int depth = Math.Max(MinCandlesPerInterval + SafetyExtraBars, CandleTools.CandleCountFetch);
         if (interval.Duration <= 1)
         {
             int barometerDepth = (int)CandleTools.CandleCountFetch1m + SafetyExtraBars;

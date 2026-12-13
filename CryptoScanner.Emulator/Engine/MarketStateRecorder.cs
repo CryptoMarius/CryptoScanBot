@@ -161,6 +161,46 @@ internal sealed class MarketStateRecorder
     }
 
 
+    /// <summary>
+    /// The hours a run recorded before <paramref name="before"/>, from the series on its run row, so a
+    /// run that goes on from a stored state keeps them (12-12-2026). The hour that closes exactly at
+    /// <paramref name="before"/> belongs to the period before as well: it is recorded with its last minute.
+    /// </summary>
+    public void Seed(string? stored, CandleTime before)
+    {
+        string? json = PositionDigest.Unpack(stored);
+        if (string.IsNullOrEmpty(json))
+            return;
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement root = document.RootElement;
+        if (root.TryGetProperty("rows", out JsonElement stateRows) && stateRows.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement row in stateRows.EnumerateArray())
+            {
+                //if (row[0].GetInt64() < before.Minutes)
+                // Up to and including the hour that closed at the boundary: the period before recorded it
+                // with its last minute, and this period starts one minute later, so with "<" that hour
+                // went missing at every extension (38 hours on a run extended weekly, 12-12-2026)
+                if (row[0].GetInt64() <= before.Minutes)
+                    rows.Add(row.EnumerateArray().Select(value => (object?)value.Clone()).ToArray());
+            }
+        }
+        if (root.TryGetProperty("barometer", out JsonElement barometer) && barometer.ValueKind == JsonValueKind.Object
+            && barometer.TryGetProperty("rows", out JsonElement figureRows))
+        {
+            foreach (JsonElement row in figureRows.EnumerateArray())
+            {
+                //if (row[0].GetInt64() < before.Minutes)
+                if (row[0].GetInt64() <= before.Minutes)
+                {
+                    barometerRows.Add(row.EnumerateArray().Select(value => (object?)value.Clone()).ToArray());
+                    barometerSeen = true;
+                }
+            }
+        }
+    }
+
+
     /// <summary>The column name of a stored barometer figure: interval and figure, "4h.Average".</summary>
     public static string BarometerColumn(string intervalName, BarometerGraphValue figure) => $"{intervalName}.{figure}";
 

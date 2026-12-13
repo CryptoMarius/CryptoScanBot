@@ -22,9 +22,9 @@
         <TabItem Header="Analyze long" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <!-- In their logical order: what and when, the trend of the coin, the market filters, the entry
-                     filters. The ColumnFlowPanel fills the columns like a newspaper page,
-                     so with less width only the number of columns changes, never the order. -->
-                <flow:ColumnFlowPanel MaxColumns="3" ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
+                     filters. The ColumnFlowPanel places them next to and under each other in
+     this order. -->
+                <flow:ColumnFlowPanel ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
                     <!-- Col 0: Strategies -->
                     <!-- Col 0: Strategies with the intervals underneath; both are chip boxes now,
                          so they fit in one column and leave room for the barometer. -->
@@ -50,9 +50,9 @@
         <TabItem Header="Analyze short" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <!-- In their logical order: what and when, the trend of the coin, the market filters, the entry
-                     filters. The ColumnFlowPanel fills the columns like a newspaper page,
-                     so with less width only the number of columns changes, never the order. -->
-                <flow:ColumnFlowPanel MaxColumns="3" ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
+                     filters. The ColumnFlowPanel places them next to and under each other in
+     this order. -->
+                <flow:ColumnFlowPanel ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
                     <!-- Col 0: Strategies -->
                     <!-- Col 0: Strategies with the intervals underneath; both are chip boxes now,
                          so they fit in one column and leave room for the barometer. -->

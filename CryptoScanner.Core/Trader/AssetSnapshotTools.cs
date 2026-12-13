@@ -243,6 +243,13 @@ public static class AssetSnapshotTools
                 if (rows.Count == 0)
                     return;
 
+                // An emulator run keeps its capital line in memory (RunStore, 11-12-2026)
+                if (RunStore.Active && rows[0].EmulatorRunId == RunStore.RunId)
+                {
+                    RunStore.ReplaceSnapshotDay(day, rows);
+                    return;
+                }
+
                 using CryptoDatabase database = new();
                 database.Open();
                 using var transaction = database.BeginTransaction();
@@ -416,6 +423,12 @@ public static class AssetSnapshotTools
     /// </summary>
     private static DateTime? ReadLastSnapshotDay(int? runId)
     {
+        if (RunStore.HoldsRun(runId))
+        {
+            List<CryptoAssetSnapshot> rows = RunStore.SnapshotsOf(runId!.Value);
+            return rows.Count == 0 ? null : rows.Max(r => r.SnapshotDate);
+        }
+
         try
         {
             using CryptoDatabase database = new();
@@ -570,6 +583,10 @@ public static class AssetSnapshotTools
     /// </summary>
     public static List<AssetSnapshotDay> LoadDailyTotals(int? emulatorRunId)
     {
+        // The run the emulator holds in memory (RunStore, 11-12-2026)
+        if (RunStore.HoldsRun(emulatorRunId))
+            return DailyTotals(RunStore.SnapshotsOf(emulatorRunId!.Value), RunStore.AdjustmentsOf(emulatorRunId!.Value));
+
         try
         {
             using CryptoDatabase database = new();
@@ -600,5 +617,27 @@ public static class AssetSnapshotTools
             ScannerLog.Logger.Error(error, "AssetSnapshotTools.LoadDailyTotals");
             return [];
         }
+    }
+
+
+    /// <summary>
+    /// The capital per day from the snapshot rows and the manual bookings of one run, in date order:
+    /// what <see cref="LoadDailyTotals"/> reads from the tables, for a run kept in memory.
+    /// </summary>
+    public static List<AssetSnapshotDay> DailyTotals(IEnumerable<CryptoAssetSnapshot> snapshots, IEnumerable<CryptoAssetAdjustment> adjustments)
+    {
+        List<AssetSnapshotDay> days = [.. snapshots
+            .GroupBy(s => s.SnapshotDate)
+            .OrderBy(g => g.Key)
+            .Select(g => new AssetSnapshotDay { Date = g.Key, Value = g.Sum(s => s.Value) })];
+
+        // date() strips the time, because the capital line only knows days
+        List<AssetAdjustmentTools.AdjustmentDay> bookings = [.. adjustments
+            .GroupBy(a => a.EventTime.Date)
+            .OrderBy(g => g.Key)
+            .Select(g => new AssetAdjustmentTools.AdjustmentDay { Date = g.Key, Value = g.Sum(a => a.Value) })];
+
+        ApplyAdjustments(days, bookings);
+        return days;
     }
 }

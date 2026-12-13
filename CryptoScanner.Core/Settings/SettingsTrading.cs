@@ -341,6 +341,11 @@ public class SettingsTrading
     public decimal TakeProfitBandPercentage { get; set; } = 50m;
     // BandLevel: the take profit is never closer than this to the break-even price.
     public decimal TakeProfitMinimumPercentage { get; set; } = 0.5m;
+    // BandLevel: the take profit is never further than this from the entry (and with a moving take
+    // profit from the break-even price); 0 = no maximum. A very wide band put the level of a 75% take
+    // profit 15% and more away, where nine in ten positions ran into the time limit instead (run 2827,
+    // 12-12-2026). Over the minimum when the two cross.
+    public decimal TakeProfitMaximumPercentage { get; set; } = 0m;
     // BandLevel: on every close of a candle of the position's interval the take profit moves to the
     // same level in the band of that candle (never closer than the minimum to the break-even price).
     // Altrady cannot move a take profit, so it gets the opposite band of the signal candle as a

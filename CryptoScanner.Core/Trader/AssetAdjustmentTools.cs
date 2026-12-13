@@ -55,6 +55,13 @@ public static class AssetAdjustmentTools
                 Value = (newTotal - oldTotal) * price,
             };
 
+            // An emulator run keeps its bookings in memory (RunStore, 11-12-2026)
+            if (RunStore.Active && adjustment.EmulatorRunId == RunStore.RunId)
+            {
+                RunStore.AddAdjustment(adjustment);
+                return;
+            }
+
             using CryptoDatabase database = new();
             database.Open();
             database.Connection.Insert(adjustment);
@@ -73,6 +80,12 @@ public static class AssetAdjustmentTools
     /// </summary>
     public static List<AdjustmentDay> LoadDailyTotals(int? emulatorRunId)
     {
+        if (RunStore.HoldsRun(emulatorRunId))
+            return [.. RunStore.AdjustmentsOf(emulatorRunId!.Value)
+                .GroupBy(a => a.EventTime.Date)
+                .OrderBy(g => g.Key)
+                .Select(g => new AdjustmentDay { Date = g.Key, Value = g.Sum(a => a.Value) })];
+
         try
         {
             using CryptoDatabase database = new();

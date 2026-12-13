@@ -135,4 +135,61 @@ public static class FvgLadderTrend
 
     /// <summary>Forget every symbol, so a next emulator run starts on its own candles.</summary>
     public static void Reset() => States.Clear();
+
+
+    private sealed class StoredState
+    {
+        public string Symbol { get; set; } = "";
+        public uint Duration { get; set; }
+        public uint LastCandle { get; set; }
+        public decimal Close { get; set; }
+        public decimal Ema { get; set; }
+        public bool? Reported { get; set; }
+    }
+
+
+    /// <summary>
+    /// The EMA per symbol as JSON, for an emulator run that is extended (12-12-2026): started again on
+    /// the candles of the warmup it would differ from a run in one go. Null when there is nothing.
+    /// </summary>
+    public static string? CaptureState()
+    {
+        List<StoredState> list = [];
+        foreach (var (symbol, state) in States.OrderBy(kv => kv.Key.Name, StringComparer.Ordinal))
+        {
+            lock (symbol)
+            {
+                list.Add(new StoredState
+                {
+                    Symbol = symbol.Name,
+                    Duration = state.Duration,
+                    LastCandle = state.LastCandle.Minutes,
+                    Close = state.Close,
+                    Ema = state.Ema,
+                    Reported = state.Reported,
+                });
+            }
+        }
+        return list.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(list);
+    }
+
+
+    /// <summary>Put the EMA per symbol of <see cref="CaptureState"/> back; a symbol this run does not hold is skipped.</summary>
+    public static void RestoreState(string json)
+    {
+        var exchange = GlobalData.ActiveExchange;
+        foreach (StoredState item in System.Text.Json.JsonSerializer.Deserialize<List<StoredState>>(json) ?? [])
+        {
+            if (exchange == null || !exchange.SymbolListName.TryGetValue(item.Symbol, out CryptoSymbol? symbol))
+                continue;
+            States[symbol] = new State
+            {
+                Duration = item.Duration,
+                LastCandle = new CandleTime(item.LastCandle),
+                Close = item.Close,
+                Ema = item.Ema,
+                Reported = item.Reported,
+            };
+        }
+    }
 }

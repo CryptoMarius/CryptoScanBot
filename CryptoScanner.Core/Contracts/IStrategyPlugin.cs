@@ -69,4 +69,14 @@ public interface IStrategyPlugin
     /// on the one before it. A plugin without such state leaves it empty.
     /// </summary>
     void ResetRunState() { }
+
+    /// <summary>
+    /// What <see cref="ResetRunState"/> would clear, as text (JSON), for the stored state of an emulator
+    /// run: a run that is extended gets it back through <see cref="RestoreRunState"/> instead of starting
+    /// empty (12-12-2026). Null when there is nothing.
+    /// </summary>
+    string? CaptureRunState() => null;
+
+    /// <summary>Put the state of <see cref="CaptureRunState"/> back, after <see cref="ResetRunState"/>.</summary>
+    void RestoreRunState(string state) { }
 }

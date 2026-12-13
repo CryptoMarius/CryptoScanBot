@@ -2949,11 +2949,3 @@ code {
     width: 100%;
 }
 
-/* A fixed column of group boxes inside .settings-wrap (Trader common): the boxes stay under each
-   other in their own order, with the same spacing as the row gap of .settings-wrap. */
-.settings-column {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    align-items: flex-start;
-}

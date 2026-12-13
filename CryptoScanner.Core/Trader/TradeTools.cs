@@ -1313,7 +1313,7 @@ public class TradeTools
                 position.ProfitPrice = result.tradeParams.Price;
                 var step = PositionTools.CreatePositionStep(position, part, result.tradeParams);
                 step.RemainingDust = remainingDust; // takeProfitQuantityOriginal - takeProfitQuantity; // stick to original dust? for calculating profits
-                database.Connection.Insert<CryptoPositionStep>(step);
+                TradeWrites.InsertPositionRow(database, step);
                 PositionTools.AddPositionPartStep(part, step);
 
                 //part.ProfitMethod = CryptoEntryOrDcaStrategy.FixedPercentage;
@@ -1554,6 +1554,8 @@ public class TradeTools
         // 2. Every DCA level behind it. Sized the way HandleDcaPart sizes them: the factor is a
         // percentage of the entry amount, and the entry amount is what the entry order really cost.
         decimal? extremeDcaPrice = null;
+        // The DCA's that get placed, for the stop loss below: the price has to pass them before it reaches the stop
+        List<(decimal Price, decimal Quantity)> placedDcas = [];
         for (int i = 0; i < dcaList.Count; i++)
         {
             var dcaEntry = dcaList[i];
@@ -1579,6 +1581,7 @@ public class TradeTools
 
             // The list runs from near to far, so the last one placed is the extreme
             extremeDcaPrice = dcaPrice;
+            placedDcas.Add((dcaPrice, dcaQuantity));
         }
 
 
@@ -1612,6 +1615,24 @@ public class TradeTools
             slResult = StopLossCalculator.Calculate(slInput);
         }
 
+        // The quantity the stop loss closes (12-12-2026). The stop was weighed on the entry quantity alone,
+        // but a stop that lies beyond the DCA's is only reached after the price went through all of them,
+        // and the paper trader fills a limit DCA the price goes through. With a stop at 4 band widths and
+        // DCA's at 1 and 2, a wide band put the stop of the entry alone under the minimum order value
+        // (DYMUSDC.PERP: 4.93 USDC against 10) while the real stop order carries about four times as much.
+        // A DCA that is not placed for lack of cash cannot be seen here; that rare case stays unweighed.
+        decimal stopQuantity = entryQuantity;
+        if (slResult.Stop.HasValue)
+        {
+            foreach ((decimal dcaPrice, decimal dcaQuantity) in placedDcas)
+            {
+                bool beforeStop = side == CryptoTradeSide.Long ? dcaPrice > slResult.Stop.Value : dcaPrice < slResult.Stop.Value;
+                if (beforeStop)
+                    stopQuantity += dcaQuantity;
+            }
+        }
+        decimal stopAllocated = 0;
+
         var tpList = GlobalData.Settings.Trading.TpList;
         decimal factorSum = 0;
         foreach (var tpEntry in tpList)
@@ -1623,13 +1644,20 @@ public class TradeTools
             // The same split PositionMonitor.ComputeTargets makes: every level but the last takes its
             // weighted share, the last one absorbs whatever is left over.
             decimal tpQuantity;
+            // The same split of the quantity at the stop (see stopQuantity above)
+            decimal slQuantity;
             if (i == tpList.Count - 1)
+            {
                 tpQuantity = entryQuantity - allocated;
+                slQuantity = stopQuantity - stopAllocated;
+            }
             else
             {
                 decimal fraction = factorSum > 0 ? tpList[i].Factor / factorSum : 0;
                 tpQuantity = (entryQuantity * fraction).Clamp(symbol.QuantityMinimum, symbol.QuantityMaximum, symbol.QuantityTickSize);
                 allocated += tpQuantity;
+                slQuantity = (stopQuantity * fraction).Clamp(symbol.QuantityMinimum, symbol.QuantityMaximum, symbol.QuantityTickSize);
+                stopAllocated += slQuantity;
             }
 
             //decimal tpPrice = PricePlacement.Favorable(side, entryPrice, tpList[i].Percentage);
@@ -1648,7 +1676,8 @@ public class TradeTools
             {
                 if (!CheckPrice($"stop loss {i + 1} limit", slResult.Limit.Value, out decimal slLimit, out reason))
                     return false;
-                if (slLimit > 0 && !CheckOrder($"stop loss {i + 1}", tpQuantity, slLimit, out reason))
+                //if (slLimit > 0 && !CheckOrder($"stop loss {i + 1}", tpQuantity, slLimit, out reason))
+                if (slLimit > 0 && !CheckOrder($"stop loss {i + 1}", slQuantity, slLimit, out reason))
                     return false;
             }
         }

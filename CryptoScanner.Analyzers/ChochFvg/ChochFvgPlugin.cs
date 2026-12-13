@@ -49,6 +49,11 @@ public class ChochFvgPlugin : IStrategyPlugin
     /// <summary>The targets of waiting orders it remembers, so a next emulator run starts empty.</summary>
     public void ResetRunState() => ChochFvgBase.Reset();
 
+    /// <summary>The targets of the waiting orders, for an emulator run that is extended.</summary>
+    public string? CaptureRunState() => ChochFvgBase.CaptureState();
+
+    public void RestoreRunState(string state) => ChochFvgBase.RestoreState(state);
+
     public IChartOverlay? ChartOverlay { get; } = null;
     public IConfigView? ConfigView { get; } = new ChochFvgConfigView();
 }

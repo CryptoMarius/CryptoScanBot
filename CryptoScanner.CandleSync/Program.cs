@@ -320,6 +320,23 @@ internal static partial class Program
         countDb.Open();
         _countConnection = countDb.Connection;
 
+        // Since 12-12-2026: an exchange that revises its candles afterwards (Coinbase) gets its last days
+        // asked again, before ReadSyncState below, so the DeriveFrom it sets is derived in this same run
+        if (RevisedCandles.DaysFor(exchangeName) > 0 && !cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                RevisedCandles.Status = Status;
+                string? revised = await RevisedCandles.RunAsync(exchangeName, countDb.Connection, symbols, DateTime.UtcNow, cancellationToken);
+                if (revised != null)
+                    WriteLine(revised);
+            }
+            catch (Exception ex)
+            {
+                WriteLine($"Revised candles FAILED: {ex.Message}");
+            }
+        }
+
         // Where the derivation of the higher intervals starts, per symbol. Until 25-10-2026 every
         // LastCandleSynchronized was cleared here, so that 1m arriving later in older history (Altrady's
         // fill, a scanner copy) would be turned into higher intervals as well - and every run read the

@@ -34,28 +34,30 @@ public static class PositionDigest
     // join finds no price and the value stays null. The prices of the last day are grouped per coin
     // first, so a second snapshot row for the same coin can never put a position in the digest twice
     // (a correlated subquery per position did the same but took 5 seconds on 3.800 positions, this 0.02).
-    private const string SelectColumns =
-        "select q.*, " +
-        "       case when q.CloseTime is null and CAST(q.Invested as REAL) > 0 and q.EndPrice is not null then " +
-        "         (case when q.Side = @longSide " +
-        "            then CAST(q.Returned as REAL) + CAST(q.Quantity as REAL) * q.EndPrice - CAST(q.Invested as REAL) - CAST(q.Commission as REAL) " +
-        "            else CAST(q.Invested as REAL) - CAST(q.Returned as REAL) - CAST(q.Commission as REAL) - CAST(q.Quantity as REAL) * q.EndPrice " +
-        "          end) + coalesce(CAST(q.Funding as REAL), 0) " +
-        "       end as OpenPnl " +
-        "from (" +
-        "  select p.Id, p.SymbolId, p.Side, p.CreateTime, p.CloseTime, p.Profit, p.Invested, p.PartCount, p.Status, " +
-        "         p.Strategy, p.IntervalId, p.TrendPercentagePrimary, p.TrendPercentageSecondary, " +
-        "         p.StochOscillator, p.StochSignal, p.Rsi, p.BollingerBandsPercentage, p.MacdHistogram, " +
-        "         p.Barometer1h, p.Trend1h, p.EventText, p.PriceMinPerc, p.PriceMaxPerc, p.Funding, " +
-        "         p.SignalPrice, p.SlPercentage, p.Returned, p.Quantity, p.Commission, a.Price as EndPrice " +
-        "  from position p " +
-        "  left join symbol s on s.Id = p.SymbolId " +
-        "  left join (select Name, max(CAST(Price as REAL)) as Price from AssetSnapshot " +
-        "             where EmulatorRunId = @id " +
-        "               and SnapshotDate = (select max(SnapshotDate) from AssetSnapshot where EmulatorRunId = @id) " +
-        "             group by Name) a on a.Name = s.Base " +
-        "  where p.EmulatorRunId = @id" +
-        ") q order by q.Id";
+    // Since 11-12-2026 the rows come from RunPosition (memory or the Position table), so the query
+    // below is no longer used; RunStatisticsEquivalenceTests keeps it as the reference.
+    //private const string SelectColumns =
+    //    "select q.*, " +
+    //    "       case when q.CloseTime is null and CAST(q.Invested as REAL) > 0 and q.EndPrice is not null then " +
+    //    "         (case when q.Side = @longSide " +
+    //    "            then CAST(q.Returned as REAL) + CAST(q.Quantity as REAL) * q.EndPrice - CAST(q.Invested as REAL) - CAST(q.Commission as REAL) " +
+    //    "            else CAST(q.Invested as REAL) - CAST(q.Returned as REAL) - CAST(q.Commission as REAL) - CAST(q.Quantity as REAL) * q.EndPrice " +
+    //    "          end) + coalesce(CAST(q.Funding as REAL), 0) " +
+    //    "       end as OpenPnl " +
+    //    "from (" +
+    //    "  select p.Id, p.SymbolId, p.Side, p.CreateTime, p.CloseTime, p.Profit, p.Invested, p.PartCount, p.Status, " +
+    //    "         p.Strategy, p.IntervalId, p.TrendPercentagePrimary, p.TrendPercentageSecondary, " +
+    //    "         p.StochOscillator, p.StochSignal, p.Rsi, p.BollingerBandsPercentage, p.MacdHistogram, " +
+    //    "         p.Barometer1h, p.Trend1h, p.EventText, p.PriceMinPerc, p.PriceMaxPerc, p.Funding, " +
+    //    "         p.SignalPrice, p.SlPercentage, p.Returned, p.Quantity, p.Commission, a.Price as EndPrice " +
+    //    "  from position p " +
+    //    "  left join symbol s on s.Id = p.SymbolId " +
+    //    "  left join (select Name, max(CAST(Price as REAL)) as Price from AssetSnapshot " +
+    //    "             where EmulatorRunId = @id " +
+    //    "               and SnapshotDate = (select max(SnapshotDate) from AssetSnapshot where EmulatorRunId = @id) " +
+    //    "             group by Name) a on a.Name = s.Base " +
+    //    "  where p.EmulatorRunId = @id" +
+    //    ") q order by q.Id";
 
 
     /// <summary>
@@ -69,40 +71,24 @@ public static class PositionDigest
     /// symbol or which moment that was.
     /// </para>
     /// </summary>
-    public static string? Build(CryptoDatabase database, int runId)
+    public static string? Build(CryptoDatabase database, int runId) => Build(RunPosition.Load(database, runId));
+
+
+    /// <summary>
+    /// The digest of the positions of one run, in Id order (see <see cref="Build(CryptoDatabase, int)"/>);
+    /// null when there are none.
+    /// </summary>
+    public static string? Build(IReadOnlyList<RunPosition> positions)
     {
         //var rows = database.Connection.Query<DigestRow>(SelectColumns, new { id = runId }).AsList();
-        var rows = database.Connection.Query<DigestRow>(SelectColumns,
-            new { id = runId, longSide = (int)Enums.CryptoTradeSide.Long }).AsList();
-        if (rows.Count == 0)
+        //var rows = database.Connection.Query<DigestRow>(SelectColumns,
+        //    new { id = runId, longSide = (int)Enums.CryptoTradeSide.Long }).AsList();
+        if (positions.Count == 0)
             return null;
 
-        List<object?[]> values = new(rows.Count);
-        foreach (DigestRow r in rows)
-        {
-            values.Add(
-            [
-                r.SymbolId, r.Side, Minutes(r.CreateTime), Minutes(r.CloseTime),
-                //Number(r.Profit, 4), Number(r.Invested, 2), r.PartCount, r.Status,
-                // No profit for a position still open: the stored value is its cash flow so far
-                // (Returned - Invested for a long, about minus the stake; the other way round for a
-                // short, about plus the stake), not a result (23-11-2026)
-                r.CloseTime == null ? null : Number(r.Profit, 4), Number(r.Invested, 2), r.PartCount, r.Status,
-                r.Strategy, r.IntervalId,
-                Number(r.TrendPercentagePrimary, 3), Number(r.TrendPercentageSecondary, 3),
-                Number(r.StochOscillator, 3), Number(r.StochSignal, 3), Number(r.Rsi, 3),
-                Number(r.BollingerBandsPercentage, 3), Number(r.MacdHistogram, 6),
-                Number(r.Barometer1h, 3), Number(r.Trend1h, 3),
-                string.IsNullOrEmpty(r.EventText) ? null : r.EventText,
-                Adverse(r),
-                Number(r.Funding, 4) is double funding && funding != 0 ? funding : null,
-                // Full precision for the price: a coin of 0.0000123 would round to nothing on a fixed
-                // number of decimals.
-                Number(r.SignalPrice, 12),
-                Number(r.SlPercentage, 2),
-                r.OpenPnl is double openPnl ? Math.Round(openPnl, 4) : null,
-            ]);
-        }
+        List<object?[]> values = new(positions.Count);
+        foreach (RunPosition r in positions.OrderBy(p => p.Id))
+            values.Add(Row(r));
 
         return JsonSerializer.Serialize(new
         {
@@ -110,6 +96,37 @@ public static class PositionDigest
             cols = CryptoPositionDigest.Columns,
             rows = values,
         });
+    }
+
+
+    /// <summary>
+    /// The row of one position in the digest (the columns of CryptoPositionDigest.Columns). Since
+    /// 12-12-2026 the emulator makes it the moment a position has closed (RunTally), not at the end.
+    /// </summary>
+    public static object?[] Row(RunPosition r)
+    {
+        return
+        [
+            r.SymbolId, r.Side, Minutes(r.CreateTime), Minutes(r.CloseTime),
+            //Number(r.Profit, 4), Number(r.Invested, 2), r.PartCount, r.Status,
+            // No profit for a position still open: the stored value is its cash flow so far
+            // (Returned - Invested for a long, about minus the stake; the other way round for a
+            // short, about plus the stake), not a result (23-11-2026)
+            r.CloseTime == null ? null : Number(r.Profit, 4), Number(r.Invested, 2), r.PartCount, r.Status,
+            r.Strategy, r.IntervalId,
+            Number(r.TrendPercentagePrimary, 3), Number(r.TrendPercentageSecondary, 3),
+            Number(r.StochOscillator, 3), Number(r.StochSignal, 3), Number(r.Rsi, 3),
+            Number(r.BollingerBandsPercentage, 3), Number(r.MacdHistogram, 6),
+            Number(r.Barometer1h, 3), Number(r.Trend1h, 3),
+            string.IsNullOrEmpty(r.EventText) ? null : r.EventText,
+            Adverse(r.Side, r.PriceMinPerc, r.PriceMaxPerc),
+            Number(r.Funding, 4) is double funding && funding != 0 ? funding : null,
+            // Full precision for the price: a coin of 0.0000123 would round to nothing on a fixed
+            // number of decimals.
+            Number(r.SignalPrice, 12),
+            Number(r.SlPercentage, 2),
+            Number(r.OpenPnl, 4),
+        ];
     }
 
 
@@ -122,11 +139,10 @@ public static class PositionDigest
     public static Dictionary<int, decimal> OpenPnlByPosition(CryptoDatabase database, int runId)
     {
         Dictionary<int, decimal> result = [];
-        foreach (DigestRow r in database.Connection.Query<DigestRow>(SelectColumns,
-            new { id = runId, longSide = (int)Enums.CryptoTradeSide.Long }))
+        foreach (RunPosition r in RunPosition.Load(database, runId))
         {
-            if (r.OpenPnl is double openPnl)
-                result[r.Id] = (decimal)openPnl;
+            if (r.OpenPnl is decimal openPnl)
+                result[r.Id] = openPnl;
         }
         return result;
     }
@@ -137,12 +153,12 @@ public static class PositionDigest
     /// negative when it went against it: the lowest low for a long, the highest high (sign flipped)
     /// for a short. Null when the extremes were never measured.
     /// </summary>
-    internal static double? Adverse(DigestRow r)
+    internal static double? Adverse(int side, double? priceMinPerc, double? priceMaxPerc)
     {
-        double? perc = Number(r.Side == (int)Enums.CryptoTradeSide.Long ? r.PriceMinPerc : r.PriceMaxPerc, 2);
+        double? perc = Number(side == (int)Enums.CryptoTradeSide.Long ? priceMinPerc : priceMaxPerc, 2);
         if (perc == null)
             return null;
-        return r.Side == (int)Enums.CryptoTradeSide.Long ? perc : -perc;
+        return side == (int)Enums.CryptoTradeSide.Long ? perc : -perc;
     }
 
 
@@ -194,50 +210,17 @@ public static class PositionDigest
 
 
     /// <summary>
-    /// The Position columns are TEXT, so a value arrives as a string and an empty one is not a zero
-    /// but an absent measurement - rounding it to 0 would put a symbol at RSI 0 in every analysis
-    /// that reads the digest.
+    /// A measured value rounded for the digest; an absent one stays absent (null), it is not a zero -
+    /// rounding it to 0 would put a symbol at RSI 0 in every analysis that reads the digest.
     /// </summary>
-    private static double? Number(string? value, int decimals)
-    {
-        if (string.IsNullOrEmpty(value))
-            return null;
-        return double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out double parsed)
-            ? Math.Round(parsed, decimals)
-            : null;
-    }
+    private static double? Number(double? value, int decimals) =>
+        value == null ? null : Math.Round(value.Value, decimals);
 
 
-    internal sealed class DigestRow
-    {
-        // Only read by OpenPnlByPosition; the digest keeps no position id
-        public int Id { get; set; }
-        public int SymbolId { get; set; }
-        public int Side { get; set; }
-        public DateTime? CreateTime { get; set; }
-        public DateTime? CloseTime { get; set; }
-        public string? Profit { get; set; }
-        public string? Invested { get; set; }
-        public int PartCount { get; set; }
-        public int Status { get; set; }
-        public string? Strategy { get; set; }
-        public int IntervalId { get; set; }
-        public string? TrendPercentagePrimary { get; set; }
-        public string? TrendPercentageSecondary { get; set; }
-        public string? StochOscillator { get; set; }
-        public string? StochSignal { get; set; }
-        public string? Rsi { get; set; }
-        public string? BollingerBandsPercentage { get; set; }
-        public string? MacdHistogram { get; set; }
-        public string? Barometer1h { get; set; }
-        public string? Trend1h { get; set; }
-        public string? EventText { get; set; }
-        public string? PriceMinPerc { get; set; }
-        public string? PriceMaxPerc { get; set; }
-        public string? Funding { get; set; }
-        public string? SignalPrice { get; set; }
-        public string? SlPercentage { get; set; }
-        // Computed by the query, a REAL; null when the position is closed or no end price was found
-        public double? OpenPnl { get; set; }
-    }
+    /// <summary>
+    /// A decimal through its invariant text, as the TEXT column of the table handed it over before
+    /// (11-12-2026), so the digest of a run is the same to the last digit.
+    /// </summary>
+    private static double? Number(decimal? value, int decimals) =>
+        value == null ? null : Math.Round(double.Parse(value.Value.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture), decimals);
 }

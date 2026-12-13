@@ -261,8 +261,7 @@ public partial class CapitalCurveViewModel : ObservableObject
 
         using var database = new CryptoDatabase();
         database.Open();
-        string? json = database.Connection.QueryFirstOrDefault<string?>(
-            "select EquityCurveJson from EmulatorRun where Id = @runId", new { runId });
+        string? json = CryptoScanner.Emulator.Engine.EmulatorDb.QueryRun<string?>(database, "select EquityCurveJson", runId);
         if (string.IsNullOrEmpty(json))
             return days;
 
@@ -290,8 +289,7 @@ public partial class CapitalCurveViewModel : ObservableObject
         List<(DateTime Time, decimal Profit)> result = [];
         using var database = new CryptoDatabase();
         database.Open();
-        string? json = PositionDigest.Unpack(database.Connection.QueryFirstOrDefault<string?>(
-            "select PositionDigestJson from EmulatorRun where Id = @runId", new { runId }));
+        string? json = PositionDigest.Unpack(CryptoScanner.Emulator.Engine.EmulatorDb.QueryRun<string?>(database, "select PositionDigestJson", runId));
         if (string.IsNullOrEmpty(json))
             return result;
 
@@ -328,8 +326,7 @@ public partial class CapitalCurveViewModel : ObservableObject
     {
         using var database = new CryptoDatabase();
         database.Open();
-        string? json = PositionDigest.Unpack(database.Connection.QueryFirstOrDefault<string?>(
-            "select MarketStateJson from EmulatorRun where Id = @runId", new { runId }));
+        string? json = PositionDigest.Unpack(CryptoScanner.Emulator.Engine.EmulatorDb.QueryRun<string?>(database, "select MarketStateJson", runId));
         if (string.IsNullOrEmpty(json))
             return null;
 

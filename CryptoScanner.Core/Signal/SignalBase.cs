@@ -207,8 +207,10 @@ public class SignalCreateBase
 
         signal.TpPercentage = takeProfit;
         // Altrady cannot move a take profit: with a moving one it gets the opposite band as a safety net
+        // (the band itself, the maximum take profit does not apply to it)
         if (trading.TakeProfitMoving)
-            signal.TpSafetyNetPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, price, CandleLast.CandleData, 100m);
+            //signal.TpSafetyNetPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, price, CandleLast.CandleData, 100m);
+            signal.TpSafetyNetPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, price, CandleLast.CandleData, 100m, withMaximum: false);
         ExtraText = $" (take profit {takeProfit:N4}% from {price} on the band of {CandleLast.Candle.OpenTime.ToDateTime():HH:mm})";
         return true;
     }
@@ -274,8 +276,10 @@ public class SignalCreateBase
             signal.TpPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, signal.SignalPrice, data,
                 trading.TakeProfitBandPercentage);
             // Altrady cannot move a take profit: with a moving one it gets the opposite band as a safety net
+            // (the band itself, the maximum take profit does not apply to it)
             if (signal.TpPercentage != null && trading.TakeProfitMoving)
-                signal.TpSafetyNetPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, signal.SignalPrice, data, 100m);
+                //signal.TpSafetyNetPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, signal.SignalPrice, data, 100m);
+                signal.TpSafetyNetPercentage = BandLevels.TakeProfitPercentage(trading, signal.Side, signal.SignalPrice, data, 100m, withMaximum: false);
         }
     }
 
@@ -310,7 +314,8 @@ public class SignalCreateBase
     /// </summary>
     //public virtual decimal? MovingTakeProfitPercentage(decimal breakEvenPrice) => null;
     // By default the take profit of the trading settings on the band of that candle, never closer
-    // than Trading.TakeProfitMinimumPercentage to the break-even price.
+    // than Trading.TakeProfitMinimumPercentage to the break-even price (and never further than
+    // Trading.TakeProfitMaximumPercentage when that is set).
     public virtual decimal? MovingTakeProfitPercentage(decimal breakEvenPrice)
     {
         if (!HasMovingTakeProfit || breakEvenPrice <= 0)

@@ -200,6 +200,10 @@ public class ThreadSaveObjects
     /// </summary>
     public void Flush()
     {
+        // The positions of an emulator run that are closed and gone from the position list are reduced
+        // to their line for the totals (RunStore); cheap when there is nothing to do.
+        RunStore.ReduceClosed();
+
         if (Queue.Count == 0)
             return;
 
@@ -208,6 +212,21 @@ public class ThreadSaveObjects
             list.Add(x);
         // Taken out of the queue, so a change from now on has to queue the object again.
         deferred.Clear();
+
+        // The rows an emulator run keeps in memory get here what the write would have given them (an
+        // Id for a new row); only the rest - symbols, the exchange - still goes to the database.
+        if (RunStore.Active)
+        {
+            List<object> toDatabase = [];
+            foreach (object o in list)
+            {
+                if (RunStore.Holds(o))
+                    RunStore.Save(o);
+                else
+                    toDatabase.Add(o);
+            }
+            list = toDatabase;
+        }
         if (list.Count == 0)
             return;
 

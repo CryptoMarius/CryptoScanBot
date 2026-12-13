@@ -13,22 +13,19 @@
     <TabControl Grid.Row="2" Margin="0">
         <TabItem Header="Trader common" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <!-- Three columns in the order of a trade: the common settings, the entry conditions, and
+                <!-- In the order of a trade: the common settings, the entry conditions, and
                      then the order with everything that happens to the position (entry, DCA, take profit,
                      stop loss). Loose in the WrapPanel the take profit, stop loss and DCA were scattered over the
-                     rows; the ColumnFlowPanel fills the columns like a newspaper page, so with less width the
-                     order stays the same and only the number of columns changes (3, 2 or 1). The order and
-                     position boxes stay together in one StackPanel. -->
-                <flow:ColumnFlowPanel MaxColumns="3" VerticalAlignment="Top">
+                     rows; the ColumnFlowPanel places them
+                     next to and under each other in this order. -->
+                <flow:ColumnFlowPanel VerticalAlignment="Top">
                     <settings:TraderMiscSettingsView DataContext="{Binding TraderMiscSettingsViewModel}" />
                     <settings:TraderFuturesView DataContext="{Binding TraderFuturesViewModel}" />
                     <settings:TraderEntryConditionsView DataContext="{Binding TraderEntryConditionsViewModel}" />
-                    <StackPanel VerticalAlignment="Top">
-                        <settings:TraderEntryView DataContext="{Binding TraderEntryViewModel}" />
-                        <settings:TraderDcaView DataContext="{Binding TraderDcaViewModel}" />
-                        <settings:TraderTakeProfitView DataContext="{Binding TraderTakeProfitViewModel}" />
-                        <settings:TraderStopLossView DataContext="{Binding TraderStopLossViewModel}" />
-                    </StackPanel>
+                    <settings:TraderEntryView DataContext="{Binding TraderEntryViewModel}" />
+                    <settings:TraderDcaView DataContext="{Binding TraderDcaViewModel}" />
+                    <settings:TraderTakeProfitView DataContext="{Binding TraderTakeProfitViewModel}" />
+                    <settings:TraderStopLossView DataContext="{Binding TraderStopLossViewModel}" />
                 </flow:ColumnFlowPanel>
             </ScrollViewer>
         </TabItem>
@@ -36,9 +33,9 @@
         <TabItem Header="Trader long" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <!-- In their logical order: what and when, the trend of the coin, the market filters, the entry
-                     filters and the market exit. The ColumnFlowPanel fills the columns like a newspaper page,
-                     so with less width only the number of columns changes, never the order. -->
-                <flow:ColumnFlowPanel MaxColumns="3" ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
+                     filters and the market exit. The ColumnFlowPanel places them next to and under each other in
+     this order. -->
+                <flow:ColumnFlowPanel ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
                     <!-- Col 0: Strategies -->
                     <!-- Col 0: Strategies with the intervals underneath; both are chip boxes now,
                          so they fit in one column and leave room for the barometer. -->
@@ -65,9 +62,9 @@
         <TabItem Header="Trader short" FontSize="15" FontWeight="Bold" Margin="0,0,0,2">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <!-- In their logical order: what and when, the trend of the coin, the market filters, the entry
-                     filters and the market exit. The ColumnFlowPanel fills the columns like a newspaper page,
-                     so with less width only the number of columns changes, never the order. -->
-                <flow:ColumnFlowPanel MaxColumns="3" ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
+                     filters and the market exit. The ColumnFlowPanel places them next to and under each other in
+     this order. -->
+                <flow:ColumnFlowPanel ColumnSpacing="4" RowSpacing="8" VerticalAlignment="Top">
                     <!-- Col 0: Strategies -->
                     <!-- Col 0: Strategies with the intervals underneath; both are chip boxes now,
                          so they fit in one column and leave room for the barometer. -->

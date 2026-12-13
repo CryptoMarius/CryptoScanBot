@@ -35,6 +35,30 @@ public class ChochFvgBase : SignalCreateBase
     /// <summary>Clears the remembered targets, so a next emulator run starts empty.</summary>
     public static void Reset() => WaitingTargets.Clear();
 
+    private sealed class WaitingTarget
+    {
+        public string Symbol { get; set; } = "";
+        public int Side { get; set; }
+        public decimal Target { get; set; }
+    }
+
+    /// <summary>The remembered targets as JSON, for an emulator run that is extended; null when there are none.</summary>
+    public static string? CaptureState()
+    {
+        List<WaitingTarget> list = WaitingTargets
+            .OrderBy(kv => kv.Key.Symbol, StringComparer.Ordinal).ThenBy(kv => kv.Key.Side)
+            .Select(kv => new WaitingTarget { Symbol = kv.Key.Symbol, Side = (int)kv.Key.Side, Target = kv.Value })
+            .ToList();
+        return list.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(list);
+    }
+
+    /// <summary>Put the targets of <see cref="CaptureState"/> back.</summary>
+    public static void RestoreState(string state)
+    {
+        foreach (WaitingTarget item in System.Text.Json.JsonSerializer.Deserialize<List<WaitingTarget>>(state) ?? [])
+            WaitingTargets[(item.Symbol, (CryptoTradeSide)item.Side)] = item.Target;
+    }
+
     private static readonly TimeZoneInfo? NewYork = FindNewYork();
 
     private static TimeZoneInfo? FindNewYork()

@@ -118,6 +118,88 @@ public static class MarketMove
     public static void Reset() => Caches.Clear();
 
 
+    /// <summary>One remembered entry hour, for the stored state of an emulator run. Times in minutes.</summary>
+    public sealed class RememberedHourState
+    {
+        public uint Hour { get; set; }
+        public uint LastUsed { get; set; }
+        public Dictionary<string, double> Closes { get; set; } = [];
+    }
+
+
+    /// <summary>The remembered entry hours of one quote, for the stored state of an emulator run.</summary>
+    public sealed class QuoteState
+    {
+        public string Quote { get; set; } = "";
+        public List<RememberedHourState> EntryHours { get; set; } = [];
+        public List<RememberedHourState> BtcEntryHours { get; set; } = [];
+    }
+
+
+    /// <summary>
+    /// The remembered entry hours of every quote. A run that is extended gets them back
+    /// (<see cref="RestoreState"/>): the candle lists of the warmup do not reach back to the entry hour
+    /// of a position that has been open for longer than about eleven days, and without them that
+    /// position has no market exit any more (12-12-2026). The cache per hour is left out: it is
+    /// measured again from the candles and these closes.
+    /// </summary>
+    public static List<QuoteState> CaptureState()
+    {
+        List<QuoteState> result = [];
+        foreach (var (quote, cache) in Caches.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            lock (cache.Gate)
+            {
+                QuoteState state = new()
+                {
+                    Quote = quote,
+                    EntryHours = Hours(cache.EntryHours),
+                    BtcEntryHours = Hours(cache.BtcEntryHours),
+                };
+                if (state.EntryHours.Count > 0 || state.BtcEntryHours.Count > 0)
+                    result.Add(state);
+            }
+        }
+        return result;
+
+        static List<RememberedHourState> Hours(Dictionary<CandleTime, RememberedHour> hours) => hours
+            .OrderBy(kv => kv.Key)
+            .Select(kv => new RememberedHourState
+            {
+                Hour = kv.Key.Minutes,
+                LastUsed = kv.Value.LastUsed.Minutes,
+                Closes = new Dictionary<string, double>(kv.Value.Closes),
+            })
+            .ToList();
+    }
+
+
+    /// <summary>Put the remembered entry hours of <see cref="CaptureState"/> back, after <see cref="Reset"/>.</summary>
+    public static void RestoreState(IEnumerable<QuoteState> states)
+    {
+        foreach (QuoteState state in states)
+        {
+            QuoteCache cache = Caches.GetOrAdd(state.Quote, _ => new QuoteCache());
+            lock (cache.Gate)
+            {
+                Fill(cache.EntryHours, state.EntryHours);
+                Fill(cache.BtcEntryHours, state.BtcEntryHours);
+            }
+        }
+
+        static void Fill(Dictionary<CandleTime, RememberedHour> hours, List<RememberedHourState> items)
+        {
+            foreach (RememberedHourState item in items)
+            {
+                RememberedHour remembered = new() { LastUsed = new CandleTime(item.LastUsed) };
+                foreach (var (symbol, close) in item.Closes)
+                    remembered.Closes[symbol] = close;
+                hours[new CandleTime(item.Hour)] = remembered;
+            }
+        }
+    }
+
+
     /// <summary>The open time of the last whole hour that had closed at the minute before <paramref name="moment"/>.</summary>
     public static CandleTime LastHourOpen(CandleTime moment) => (moment - 1u).AlignToIntervalMinutes(60) - 60u;
 

@@ -88,6 +88,21 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     private bool _isRunning;
 
+    // What Stop or "Stop after this run" asked for, shown next to the buttons until the emulator has
+    // really stopped (12-12-2026): Status is overwritten by the progress of the run, so the request
+    // was gone from the screen within a second.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStopNotice))]
+    private string _stopNotice = "";
+
+    public bool HasStopNotice => StopNotice.Length > 0;
+
+    partial void OnIsRunningChanged(bool value)
+    {
+        if (!value)
+            StopNotice = "";
+    }
+
     /// <summary>
     /// Single LogTab VM lives for the whole MainWindow lifetime so it can keep accumulating
     /// log lines across runs. The Log tab's DataContext is bound to this property.
@@ -215,6 +230,36 @@ public partial class MainWindowViewModel : ObservableObject
     /// Mirrors what ThreadLoadData does at scanner startup; needed before Configure can show
     /// quotes and before TickRunner has any symbols to drive.
     /// </summary>
+    /// <summary>
+    /// Rewrites the session database without its free pages (VACUUM), from the menu (12-12-2026).
+    /// Worth it after deleting many runs; it used to run after every queue file.
+    /// </summary>
+    [RelayCommand]
+    private async Task CompactDatabaseAsync()
+    {
+        _stopAfterRun = false;
+        IsRunning = true;
+        try
+        {
+            Status = "Compacting the database…";
+            GlobalData.AddTextToLogTab("Compact database: started");
+            var result = await Task.Run(() => StepTiming.Measure("compact database", EmulatorDb.Compact));
+            string line = $"Compact database: {result.Before / 1048576.0:N0} MB → {result.After / 1048576.0:N0} MB";
+            GlobalData.AddTextToLogTab(line);
+            Status = line;
+        }
+        catch (Exception ex)
+        {
+            Status = $"Compact database failed: {ex.Message}";
+            GlobalData.AddErrorToLogTab($"Compact database: FAILED — {ex.Message}");
+        }
+        finally
+        {
+            IsRunning = false;
+        }
+    }
+
+
     [RelayCommand]
     private async Task FetchSymbolsAsync()
     {
@@ -404,8 +449,9 @@ public partial class MainWindowViewModel : ObservableObject
             // force: a run started by hand is an explicit instruction — the duplicate check belongs
             // to the queue, where entries pile up unattended.
             await RunOnceAsync(config, force: true);
-            try { EmulatorDb.Vacuum(); }
-            catch { /* best-effort */ }
+            // On the menu since 12-12-2026 (Compact database), see the queue
+            //try { EmulatorDb.Vacuum(); }
+            //catch { /* best-effort */ }
         }
         finally
         {
@@ -539,8 +585,9 @@ public partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
-            try { EmulatorDb.Vacuum(); }
-            catch { /* best-effort */ }
+            // On the menu since 12-12-2026 (Compact database), see the queue
+            //try { EmulatorDb.Vacuum(); }
+            //catch { /* best-effort */ }
 
             // Restore the user's configured strategy lists — the per-algorithm overrides were transient.
             GlobalData.Settings.Signal.Long.Strategy = savedSignalLongStrategy;
@@ -881,7 +928,23 @@ public partial class MainWindowViewModel : ObservableObject
         Dictionary<int, string> runSnapshots = [];
         for (int i = 0; i < queue.Count; i++)
         {
-            string? reason = SignalGridExpander.Validate(queue[i]);
+            // An extension names only its run and end date; the rest comes from that run (12-12-2026)
+            string? extendReason = null;
+            if (queue[i].Extend != null)
+            {
+                try
+                {
+                    if (EmulatorRerunQueue.ExpandExtend(queue[i], out extendReason) is EmulatorQueueEntry full)
+                        queue[i] = full;
+                }
+                catch (Exception ex)
+                {
+                    extendReason = $"{ex.GetType().Name}: {ex.Message}";
+                }
+            }
+
+            //string? reason = SignalGridExpander.Validate(queue[i]);
+            string? reason = extendReason != null ? $"extend run {queue[i].Extend}: {extendReason}" : SignalGridExpander.Validate(queue[i]);
 
             if (reason == null && !string.IsNullOrWhiteSpace(queue[i].SettingsFromRun))
             {
@@ -940,7 +1003,9 @@ public partial class MainWindowViewModel : ObservableObject
             .ToList();
 
         List<string> selectedNames;
-        if (queueAlgorithmNames.Count > 0 && queue.All(e => !string.IsNullOrEmpty(e.Algorithm)))
+        //if (queueAlgorithmNames.Count > 0 && queue.All(e => !string.IsNullOrEmpty(e.Algorithm)))
+        // An unusable entry does not count: an extension whose run could not be read has no algorithm
+        if (queueAlgorithmNames.Count > 0 && queue.Where((e, i) => !blockedEntries.Contains(i)).All(e => !string.IsNullOrEmpty(e.Algorithm)))
         {
             // Every entry has an Algorithm — no need for the selection dialog, just use the
             // algorithms present in the queue.
@@ -1236,7 +1301,8 @@ public partial class MainWindowViewModel : ObservableObject
                         // counters, the summary and the position digest.
                         try
                         {
-                            var purge = EmulatorDb.PurgeBeforeRun();
+                            //var purge = EmulatorDb.PurgeBeforeRun();
+                            var purge = StepTiming.Measure("purge before the run", EmulatorDb.PurgeBeforeRun);
                             if (!purge.Purged)
                                 GlobalData.AddTextToLogTab(
                                     $"Queue: NOTHING cleared — {purge.Unprotected} run(s) still hold positions "
@@ -1247,7 +1313,8 @@ public partial class MainWindowViewModel : ObservableObject
                             GlobalData.AddTextToLogTab($"Queue: purge before run failed — {px.Message}");
                         }
 
-                        bool completed = await RunOnceAsync(runConfig, entry.Force);
+                        //bool completed = await RunOnceAsync(runConfig, entry.Force);
+                        bool completed = await RunOnceAsync(runConfig, entry.Force, entry.Extend);
 
                         // Force has done its work once the replay is in the database. Left in the
                         // file it would replay the entry on every restart of the batch, so the flag
@@ -1365,14 +1432,18 @@ public partial class MainWindowViewModel : ObservableObject
                     $"Queue: finished with {blockedEntries.Count} unusable entry(s) and "
                     + $"{failedRuns} failed run(s) — see the lines above");
 
-            try
-            {
-                EmulatorDb.Vacuum();
-            }
-            catch (Exception vx)
-            {
-                GlobalData.AddTextToLogTab($"Queue: VACUUM failed — {vx.Message}");
-            }
+            // No VACUUM after every queue file any more (12-12-2026): since a run stays in memory
+            // (RunStore) nothing is left in the tables to reclaim, and rewriting the whole session
+            // database took most of the wait between two queue files. It is on the menu now
+            // (Compact database).
+            //try
+            //{
+            //    EmulatorDb.Vacuum();
+            //}
+            //catch (Exception vx)
+            //{
+            //    GlobalData.AddTextToLogTab($"Queue: VACUUM failed — {vx.Message}");
+            //}
 
             _queueProgress = "";
             OnPropertyChanged(nameof(ProgressLabel));
@@ -1464,7 +1535,12 @@ public partial class MainWindowViewModel : ObservableObject
     /// keep it true across multiple calls.
     /// </summary>
     /// <returns>True if the run completed normally; false if it was cancelled or failed.</returns>
-    private async Task<bool> RunOnceAsync(EmulatorRunConfig config, bool force = false)
+    /// <para>
+    /// <paramref name="extendRunId"/> extends that run instead of making a new one (EmulatorQueueEntry.Extend).
+    /// A new run whose run configuration and settings match a run that was interrupted after an interim
+    /// state goes on from that state instead of starting anew (12-12-2026).
+    /// </para>
+    private async Task<bool> RunOnceAsync(EmulatorRunConfig config, bool force = false, int? extendRunId = null)
     {
         ProgressValue = 0;
         Status = $"Starting run \"{config.Label}\"";
@@ -1477,7 +1553,8 @@ public partial class MainWindowViewModel : ObservableObject
         Dictionary<string, bool> savedFetchCandles =
             GlobalData.Settings.QuoteCoins.Values.ToDictionary(q => q.Name, q => q.FetchCandles);
 
-        ApplyRunOverrides(config);
+        //ApplyRunOverrides(config);
+        StepTiming.Measure("run overrides and symbols", () => ApplyRunOverrides(config));
 
         // Put the DB into WAL mode so the per-tick Flush transactions don't each fsync a
         // freshly created/deleted rollback journal. Persistent in the DB file, so it covers
@@ -1518,6 +1595,12 @@ public partial class MainWindowViewModel : ObservableObject
             // queue that is restarted a few times those rows are the majority of the grid and they
             // carry no numbers - the run they point at already says everything. The log line below
             // is what remains, and that is the right place for "asked for, not replayed".
+            // An extension, or a run that was interrupted after an interim state: it goes on from its
+            // stored state, on its own row (12-12-2026)
+            int? continueRunId = extendRunId ?? EmulatorDb.FindResumable(EmulatorRunFingerprint.Compute(configJson, settingsJson));
+            if (continueRunId is int continueId)
+                return await ContinueRunAsync(config, continueId, extension: extendRunId != null, settingsJson);
+
             if (duplicateOf != null)
             {
                 string result = $"duplicate of run {duplicateOf.Id}";
@@ -1554,13 +1637,13 @@ public partial class MainWindowViewModel : ObservableObject
             // the warmup phase still throws and is handled by the catch.)
             if (_cts.IsCancellationRequested)
             {
-                EmulatorDb.FinishRun("cancelled");
+                StepTiming.Measure("finish run", () => EmulatorDb.FinishRun("cancelled"));
                 Status = $"Run \"{config.Label}\" cancelled.";
                 GlobalData.AddTextToLogTab($"Run #{run.Id} cancelled");
             }
             else
             {
-                EmulatorDb.FinishRun("completed");
+                StepTiming.Measure("finish run", () => EmulatorDb.FinishRun("completed"));
                 Status = $"Run \"{config.Label}\" completed.";
                 GlobalData.AddTextToLogTab($"Run #{run.Id} completed");
                 completed = true;
@@ -1607,8 +1690,13 @@ public partial class MainWindowViewModel : ObservableObject
 
             // The run just added/updated its EmulatorRun row (and its signals/positions); pull
             // the fresh numbers into the Results tab so it reflects this run immediately.
-            RunResults.Refresh();
-            CapitalCurve.ShowLatest();
+            //RunResults.Refresh();
+            //CapitalCurve.ShowLatest();
+            StepTiming.Measure("Results grid and capital curve", () =>
+            {
+                RunResults.Refresh();
+                CapitalCurve.ShowLatest();
+            });
 
             foreach (CryptoQuoteData quote in GlobalData.Settings.QuoteCoins.Values)
             {
@@ -1621,6 +1709,135 @@ public partial class MainWindowViewModel : ObservableObject
         }
 
         return completed;
+    }
+
+
+    /// <summary>
+    /// Takes up run <paramref name="runId"/> again from the state it stored: an extension to the end date
+    /// of <paramref name="config"/>, or a resume after an interruption. The run row is only written when
+    /// the replay completed (EmulatorDb.FinishRun), so a crash or a Stop leaves the run as it was.
+    /// The caller has applied the run overrides and opened the token source.
+    /// </summary>
+    private async Task<bool> ContinueRunAsync(EmulatorRunConfig config, int runId, bool extension, string settingsJson)
+    {
+        RunStateRestore? state;
+        string? storedSettings;
+        try
+        {
+            using var database = new CryptoDatabase();
+            database.Open();
+            state = RunStateRestore.Load(database, runId);
+            storedSettings = Dapper.SqlMapper.QueryFirstOrDefault<string?>(database.Connection,
+                "select SettingsJson from EmulatorRun where Id = @runId", new { runId });
+        }
+        catch (Exception ex)
+        {
+            Status = $"Run #{runId} cannot go on: {ex.Message}";
+            GlobalData.AddErrorToLogTab($"Run #{runId} cannot go on — the stored state cannot be read: {ex.Message}");
+            return false;
+        }
+
+        using (state)
+        {
+            // An extension that is already done (the queue file started again after a Stop, so its
+            // first entries come round once more): nothing to do, and no failure either (12-12-2026)
+            if (extension && state != null && config.ToDate <= state.Time)
+            {
+                GlobalData.AddTextToLogTab($"Run #{runId} already goes up to {state.Time:yyyy-MM-dd HH:mm}: the extension to {config.ToDate:yyyy-MM-dd} is skipped");
+                return true;
+            }
+
+            if (state == null || state.Stopped || config.ToDate <= state.Time)
+            {
+                string reason = state == null ? "it has no stored state"
+                    : state.Stopped ? "it ended on a Stop"
+                    : $"it already goes up to {state.Time:yyyy-MM-dd}";
+                Status = $"Run #{runId} cannot go on: {reason}";
+                GlobalData.AddErrorToLogTab($"Run #{runId} cannot go on: {reason}");
+                return false;
+            }
+
+            // A setting that is gone, or new, is only reported: unused settings disappear all the time
+            foreach (string line in SettingsDifferences(storedSettings, settingsJson))
+                GlobalData.AddTextToLogTab($"Run #{runId}: setting differs from the stored run — {line}");
+
+            EmulatorDb.ContinueRun(runId, state.Time, config.ToDate, extension);
+            _lastStartedRunId = runId;
+            Status = $"Run #{runId} goes on from {state.Time:yyyy-MM-dd} to {config.ToDate:yyyy-MM-dd}";
+
+            ReplayRunner runner = new()
+            {
+                Progress = new Progress<ReplayProgress>(OnTickProgress),
+                Resume = state,
+            };
+
+            bool completed = false;
+            try
+            {
+                await Task.Run(() => runner.RunAsync(config, _cts!.Token), _cts!.Token);
+                completed = !_cts.IsCancellationRequested;
+                StepTiming.Measure("finish run", () => EmulatorDb.FinishRun(completed ? "completed" : "cancelled"));
+                GlobalData.AddTextToLogTab($"Run #{runId} " + (completed ? $"extended to {config.ToDate:yyyy-MM-dd}" : "stopped"));
+                Status = completed ? $"Run #{runId} extended to {config.ToDate:yyyy-MM-dd}." : $"Run #{runId} stopped.";
+            }
+            catch (OperationCanceledException)
+            {
+                EmulatorDb.FinishRun("cancelled");
+                Status = $"Run #{runId} stopped.";
+            }
+            catch (Exception ex)
+            {
+                EmulatorDb.FinishRun($"failed: {ex.GetType().Name}");
+                Status = $"Run #{runId} failed: {ex.Message}";
+                GlobalData.AddTextToLogTab($"Run #{runId} going on FAILED — {ex.GetType().Name}: {ex.Message}");
+            }
+            return completed;
+        }
+    }
+
+
+    /// <summary>
+    /// The settings that differ between the run as stored and as it goes on now, as "path: old → new",
+    /// at most 25 of them. Only for the log.
+    /// </summary>
+    internal static List<string> SettingsDifferences(string? stored, string? current)
+    {
+        Dictionary<string, string> before = [], after = [];
+        try
+        {
+            Flatten(string.IsNullOrEmpty(stored) ? null : System.Text.Json.Nodes.JsonNode.Parse(stored), "", before);
+            Flatten(string.IsNullOrEmpty(current) ? null : System.Text.Json.Nodes.JsonNode.Parse(current), "", after);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return ["the stored settings cannot be read"];
+        }
+
+        List<string> lines = [];
+        foreach (string path in before.Keys.Union(after.Keys).Order(StringComparer.Ordinal))
+        {
+            string? old = before.GetValueOrDefault(path), now = after.GetValueOrDefault(path);
+            if (old == now)
+                continue;
+            lines.Add(old == null ? $"{path}: new ({now})" : now == null ? $"{path}: gone (was {old})" : $"{path}: {old} → {now}");
+        }
+        if (lines.Count > 25)
+            lines = [.. lines.Take(25), $"and {lines.Count - 25} more"];
+        return lines;
+
+        static void Flatten(System.Text.Json.Nodes.JsonNode? node, string path, Dictionary<string, string> into)
+        {
+            switch (node)
+            {
+                case System.Text.Json.Nodes.JsonObject obj:
+                    foreach (var (key, value) in obj)
+                        Flatten(value, path.Length == 0 ? key : $"{path}.{key}", into);
+                    break;
+                default:
+                    into[path] = node?.ToJsonString() ?? "null";
+                    break;
+            }
+        }
     }
 
 
@@ -1658,6 +1875,7 @@ public partial class MainWindowViewModel : ObservableObject
         _stopAfterRun = true;
         _waitCts?.Cancel();
         Status = "Stopping after the run in progress…";
+        StopNotice = "Stops after the run in progress";
         GlobalData.AddTextToLogTab("Stop after the run in progress requested");
     }
 
@@ -1669,6 +1887,7 @@ public partial class MainWindowViewModel : ObservableObject
         _cts?.Cancel();
         _waitCts?.Cancel();
         Status = "Cancelling…";
+        StopNotice = "Stopping, the run in progress is cancelled";
     }
 
 
@@ -1821,6 +2040,15 @@ public partial class MainWindowViewModel : ObservableObject
 
     private static string? GetGitShortSha()
     {
+        // The commit the binary was BUILT from, as Directory.Build.props stamps it into every assembly
+        // ("972a0555", or "972a0555-dirty" when the build had uncommitted changes). The emulator runs
+        // from a copied bin folder outside the working copy, where the git call below finds nothing, so
+        // GitSha stayed empty for every Session2 run. The git call stays as the fallback for a build
+        // without the stamp (DisableGitStamp, or git missing at build time).
+        string? stamped = GetBuildGitCommit();
+        if (!string.IsNullOrEmpty(stamped))
+            return stamped;
+
         try
         {
             var psi = new ProcessStartInfo("git", "rev-parse --short HEAD")
@@ -1835,6 +2063,30 @@ public partial class MainWindowViewModel : ObservableObject
             string output = proc.StandardOutput.ReadToEnd().Trim();
             proc.WaitForExit(3000);
             return string.IsNullOrEmpty(output) ? null : output;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+
+    /// <summary>
+    /// The "GitCommit" assembly metadata of the emulator itself, written at build time by the
+    /// StampGitCommit target in Directory.Build.props; null when the build carries no stamp.
+    /// </summary>
+    internal static string? GetBuildGitCommit()
+    {
+        try
+        {
+            var assembly = typeof(MainWindowViewModel).Assembly;
+            foreach (var attribute in assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false))
+            {
+                if (attribute is System.Reflection.AssemblyMetadataAttribute metadata
+                    && metadata.Key == "GitCommit" && !string.IsNullOrWhiteSpace(metadata.Value))
+                    return metadata.Value.Trim();
+            }
+            return null;
         }
         catch
         {

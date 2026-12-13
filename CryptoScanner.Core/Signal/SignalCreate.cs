@@ -177,6 +177,8 @@ public class SignalCreate
     /// Returns null when that candle is missing, or when the interval does not divide into 24 hours:
     /// until 26-09-2026 that was a 0, which always sat inside the limits and passed the check
     /// without a measurement (open point 115).
+    /// Since 12-12-2026 the close 24 hours back comes from the 1m list again (see the method body):
+    /// the own interval did not hold a day of history on the short intervals.
     /// </summary>
     private float? CalculateLast24HoursChange()
     {
@@ -185,8 +187,26 @@ public class SignalCreate
             return null;
 
         CandleTime openTime = Candle.OpenTime; // Note: backtest, alway's take the signal candle
-        CryptoSymbolInterval symbolInterval = Symbol.GetSymbolInterval(Interval.IntervalPeriod);
-        if (!symbolInterval.CandleList.TryGetValue(openTime - periodInMinutes, out CryptoCandle candlePrev))
+        //CryptoSymbolInterval symbolInterval = Symbol.GetSymbolInterval(Interval.IntervalPeriod);
+        //if (!symbolInterval.CandleList.TryGetValue(openTime - periodInMinutes, out CryptoCandle candlePrev))
+        //    return null;
+
+        // 12-12-2026: the close 24 hours back is read from the 1m list. The own interval kept too little
+        // history for it: 270 candles in the emulator, 500 in the scanner, so 9 and 16.7 hours on 2m.
+        // The lookup failed in the scanner on every 2m signal, and in the emulator during the first
+        // hours after every chunk boundary and after the start of an extension - the check was then
+        // skipped and signals outside the limits went through. The 1m list always holds a day plus the
+        // barometer hours. The close of an interval candle is the close of its last minute, so the
+        // minute that closes exactly 24 hours before the signal candle gives the same value. A missing
+        // minute falls back to the previous one, at most one interval long - the minutes of that one
+        // interval candle, exactly what its own close was made of.
+        CryptoCandleList minuteCandles = Symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m).CandleList;
+        CandleTime minutePrev = openTime + (long)Interval.Duration - 1L - periodInMinutes;
+        CryptoCandle candlePrev = default;
+        bool found = false;
+        for (uint back = 0; back < Interval.Duration && !found; back++)
+            found = minuteCandles.TryGetValue(minutePrev - back, out candlePrev);
+        if (!found)
             return null;
 
         double closeLast = (double)Candle.Close;

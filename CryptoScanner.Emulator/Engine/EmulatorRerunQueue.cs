@@ -1,5 +1,7 @@
 using CryptoScanner.Core.Context;
 using CryptoScanner.Core.Contracts;
+using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Signal;
 
 using Dapper;
@@ -93,6 +95,189 @@ public static class EmulatorRerunQueue
         if (entries.Count == 0)
             return result;
 
+        string ids = string.Join("-", result.Queued.Take(5)) + (result.Queued.Count > 5 ? "-etc" : "");
+        result.FilePath = WriteFile(entries, $"{EmulatorQueueFolder.PriorityPrefix}rmk-{DateTime.Now:yyyyMMdd-HHmmss}-{ids}");
+        return result;
+    }
+
+
+    /// <summary>
+    /// Builds the entries that EXTEND <paramref name="runIds"/> to <paramref name="toDate"/>
+    /// (<see cref="EmulatorQueueEntry.Extend"/>) and writes them to the Queue folder: first in the queue
+    /// (a priority file, like "Run again") or last (a name that sorts after every other file). A run
+    /// that cannot be extended is left out with the reason (<see cref="ExtendReason"/>).
+    /// </summary>
+    public static Result WriteExtend(IReadOnlyList<int> runIds, DateTime toDate, bool first)
+    {
+        Result result = new();
+        List<EmulatorQueueEntry> entries = [];
+
+        foreach (int runId in runIds)
+        {
+            string? cannot = ExtendReason(runId, toDate);
+            RunData? run = cannot == null ? Load(runId) : null;
+            if (cannot != null || run == null)
+            {
+                result.Skipped.Add($"#{runId}: {cannot ?? "not found"}");
+                continue;
+            }
+
+            //string? reason = BuildEntry(run, out EmulatorQueueEntry? entry);
+            //if (entry == null)
+            //{
+            //    result.Skipped.Add($"#{runId}: {reason}");
+            //    continue;
+            //}
+            //string label = string.IsNullOrWhiteSpace(run.Label) ? entry.Algorithm ?? "" : run.Label.Trim();
+            //entry.Label = $"{label} (extended to {toDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, #{run.Id.ToString(CultureInfo.InvariantCulture)})";
+            //entry.Extend = run.Id;
+            //entry.ToDate = toDate;
+            //entry.ReplacesRun = null;
+            //entries.Add(entry);
+            // Only the run, the end date and a label: the rest comes from the run itself when the
+            // queue reads the entry (ExpandExtend)
+            string? reason = BuildEntry(run, out EmulatorQueueEntry? check);
+            if (check == null)
+            {
+                result.Skipped.Add($"#{runId}: {reason}");
+                continue;
+            }
+            entries.Add(new EmulatorQueueEntry
+            {
+                Label = $"run #{run.Id.ToString(CultureInfo.InvariantCulture)} extended to {toDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}",
+                Extend = run.Id,
+                ToDate = toDate,
+            });
+            result.Queued.Add(runId);
+        }
+
+        if (entries.Count == 0)
+            return result;
+
+        string ids = string.Join("-", result.Queued.Take(5)) + (result.Queued.Count > 5 ? "-etc" : "");
+        // "zz-" sorts after every numbered file and after the z1-/z2- bulk files
+        string prefix = first ? EmulatorQueueFolder.PriorityPrefix : "zz-";
+        result.FilePath = WriteFile(entries, $"{prefix}verlengen-tot-{toDate:yyyyMMdd}-{DateTime.Now:yyyyMMdd-HHmmss}-{ids}");
+        return result;
+    }
+
+
+    /// <summary>
+    /// The full entry for an <see cref="EmulatorQueueEntry.Extend"/> entry: the strategy, the settings,
+    /// the coins, the base interval, the barometer and the funding all from the run it extends, so the
+    /// queue file only needs the run, the end date and a label. Null with the reason when the run
+    /// cannot be read; an entry that is not an extension is returned as it is.
+    /// </summary>
+    public static EmulatorQueueEntry? ExpandExtend(EmulatorQueueEntry entry, out string? reason)
+    {
+        reason = null;
+        if (entry.Extend is not int runId)
+            return entry;
+        if (entry.ToDate == null)
+        {
+            reason = "an extension needs a ToDate";
+            return null;
+        }
+        RunData? run = Load(runId);
+        if (run == null)
+        {
+            reason = $"run #{runId} does not exist";
+            return null;
+        }
+        reason = BuildEntry(run, out EmulatorQueueEntry? full);
+        if (full == null)
+            return null;
+        full.Label = string.IsNullOrWhiteSpace(entry.Label)
+            ? $"run #{runId.ToString(CultureInfo.InvariantCulture)} extended to {entry.ToDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}"
+            : entry.Label;
+        full.Extend = runId;
+        full.ToDate = entry.ToDate;
+        // Not a repeat: no replacing, and nothing to turn off in the file afterwards
+        full.ReplacesRun = null;
+        full.Force = false;
+        return full;
+    }
+
+
+    /// <summary>
+    /// Why run <paramref name="runId"/> cannot be extended to <paramref name="toDate"/>, or null when it
+    /// can: it needs a state stored at its end by a build from 12-12-2026 on, and must not have ended on
+    /// a Stop.
+    /// </summary>
+    public static string? ExtendReason(int runId, DateTime toDate)
+    {
+        try
+        {
+            using var database = new CryptoDatabase();
+            database.Open();
+            var row = database.Connection.QueryFirstOrDefault<(string? Result, DateTime? FinishedAt, string? State)>(
+                "select Result, FinishedAt, RunStateJson from EmulatorRun where Id = @runId", new { runId });
+            if (row == default)
+                return "not found";
+            if (row.FinishedAt == null)
+                return "the run is still going";
+            bool interrupted = row.Result != null && row.Result.StartsWith(EmulatorDb.InterruptedSavedPrefix, StringComparison.Ordinal);
+            if (row.Result != "completed" && !interrupted)
+                return $"the run did not complete ({row.Result})";
+            if (string.IsNullOrEmpty(row.State))
+                return "no stored state (a run from before 12-12-2026): run it again once, after that it can be extended";
+
+            using RunStateRestore state = RunStateRestore.Parse(row.State);
+            if (state.Stopped)
+                return "the run ended on a Stop";
+            if (toDate <= state.Time)
+                return $"the run already goes up to {state.Time:yyyy-MM-dd}";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return $"the stored state cannot be read: {ex.Message}";
+        }
+    }
+
+
+    /// <summary>
+    /// The default end date of an extension: the day after the last whole day of the stored 1h candles of
+    /// BTC (USDT, else USDC) on the active exchange - the end of the candles that are in. The end date of
+    /// a run is exclusive, so that day itself is not replayed. Null when nothing can be read.
+    /// </summary>
+    public static DateTime? CandlesEnd()
+    {
+        try
+        {
+            Core.Model.CryptoExchange? exchange = GlobalData.ActiveExchange;
+            if (exchange == null || !GlobalData.IntervalListPeriodName.TryGetValue("1h", out CryptoInterval? hour))
+                return null;
+            CryptoSymbol? btc = null;
+            foreach (string quote in new[] { "USDT", "USDC" })
+            {
+                if (exchange.TryGetSymbolByPair("BTC" + quote, out btc))
+                    break;
+            }
+            if (btc == null)
+                return null;
+
+            uint to = CandleTime.FromDateTime(DateTime.UtcNow).Minutes;
+            uint from = to - 60u * 24 * 400;
+            using CandleDatabase candles = new(exchange);
+            candles.Open();
+            List<CryptoCandle> found = CandleDatabase.LoadStoredCandlesInRange(candles.Connection, btc, hour, from, to);
+            if (found.Count == 0)
+                return null;
+            // The close of the last hour, back to the start of that day: the days before it are whole
+            DateTime lastClose = CandleTime.Epoch.AddMinutes(found[^1].OpenTime.Minutes + hour.Duration);
+            return lastClose.Date;
+        }
+        catch (Exception ex)
+        {
+            GlobalData.AddTextToLogTab($"Extend: the end of the candles could not be read ({ex.Message})");
+            return null;
+        }
+    }
+
+
+    private static string WriteFile(List<EmulatorQueueEntry> entries, string baseName)
+    {
         string folder = EmulatorQueueFolder.Folder;
         Directory.CreateDirectory(folder);
 
@@ -102,8 +287,8 @@ public static class EmulatorRerunQueue
 #else
         string suffix = ".json";
 #endif
-        string ids = string.Join("-", result.Queued.Take(5)) + (result.Queued.Count > 5 ? "-etc" : "");
-        string baseName = $"{EmulatorQueueFolder.PriorityPrefix}rmk-{DateTime.Now:yyyyMMdd-HHmmss}-{ids}";
+        //string ids = string.Join("-", result.Queued.Take(5)) + (result.Queued.Count > 5 ? "-etc" : "");
+        //string baseName = $"{EmulatorQueueFolder.PriorityPrefix}rmk-{DateTime.Now:yyyyMMdd-HHmmss}-{ids}";
         string target = Path.Combine(folder, baseName + suffix);
         for (int i = 1; File.Exists(target); i++)
             target = Path.Combine(folder, $"{baseName}-{i}{suffix}");
@@ -117,8 +302,9 @@ public static class EmulatorRerunQueue
         // being edited by hand. This one is complete, so it may be picked up right away.
         File.SetLastWriteTimeUtc(target, DateTime.UtcNow - EmulatorQueueFolder.SettleTime - TimeSpan.FromSeconds(1));
 
-        result.FilePath = target;
-        return result;
+        //result.FilePath = target;
+        //return result;
+        return target;
     }
 
 

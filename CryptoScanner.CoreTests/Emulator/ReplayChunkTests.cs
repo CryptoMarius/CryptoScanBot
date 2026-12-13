@@ -413,4 +413,47 @@ public class ReplayChunkTests
         Assert.AreEqual(1, chunks.Count);
         Assert.AreEqual(replayTo, chunks[0].End);
     }
+
+
+    /// <summary>
+    /// A run that goes on from a stored state counts its chunks from the start of the run, so it
+    /// prunes its memory on the same boundaries as the run in one go (12-12-2026). Without the origin
+    /// a run going on from 1 February pruned on 8, 15 and 22 February where the run in one go pruned on
+    /// 5, 12, 19 and 26 February.
+    /// </summary>
+    [TestMethod]
+    [DataRow(1u)]
+    [DataRow(5u)]
+    [DataRow(15u)]
+    public void RunThatGoesOnKeepsTheChunkBoundariesOfTheRunInOneGo(uint baseDuration)
+    {
+        CandleTime origin = T(0);
+        CandleTime replayTo = T(9 * Week + 3 * 24 * 60);
+        HashSet<CandleTime> inOneGo = [.. WalkChunks(origin, replayTo, Week, baseDuration).Select(c => c.End)];
+
+        // Resumed on a boundary, and in the middle of a chunk (a month start is rarely a week boundary)
+        foreach (uint resumeAt in new[] { 2 * Week, 4 * Week + 3 * 24 * 60 })
+        {
+            List<ReplayChunk> chunks = [];
+            CandleTime cursor = T(resumeAt);
+            while (cursor < replayTo && chunks.Count < 1000)
+            {
+                ReplayChunk chunk = ReplayChunk.Resolve(cursor, replayTo, Week, baseDuration, origin);
+                chunks.Add(chunk);
+                cursor = chunk.NextFrom;
+            }
+            foreach (ReplayChunk chunk in chunks)
+                Assert.IsTrue(inOneGo.Contains(chunk.End), $"resumed at {resumeAt}: chunk end {chunk.End.Minutes} is not a boundary of the run in one go");
+            Assert.AreEqual(replayTo, chunks[^1].End);
+        }
+    }
+
+
+    [TestMethod]
+    public void WithoutOriginNothingChanges()
+    {
+        CandleTime replayTo = T(5 * Week);
+        foreach (uint from in new[] { 0u, 3u * 24 * 60, Week })
+            Assert.AreEqual(ReplayChunk.Resolve(T(from), replayTo, Week, 5), ReplayChunk.Resolve(T(from), replayTo, Week, 5, T(from)));
+    }
 }

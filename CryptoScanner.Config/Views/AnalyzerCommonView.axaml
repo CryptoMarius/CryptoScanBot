@@ -11,8 +11,8 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="4" Spacing="4">
 
-            <!-- The group boxes in their logical order; the ColumnFlowPanel fills the columns like a newspaper
-                 page, so with less width only the number of columns changes, never the order. -->
+            <!-- The group boxes in their logical order; the ColumnFlowPanel places them next to and under each other in
+     this order. -->
             <flow:ColumnFlowPanel>
 				
                 <!-- Check relative change% 24 hours -->

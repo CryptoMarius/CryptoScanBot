@@ -1079,63 +1079,66 @@ public class CryptoDatabase : IDisposable
     {
         if (MissingTable(connection, "EmulatorRun"))
         {
-            connection.Connection.Execute("CREATE TABLE [EmulatorRun] (" +
-                "Id INTEGER primary key autoincrement not null," +
-                "StartedAt TEXT NOT NULL," +
-                "FinishedAt TEXT NULL," +
-                "Label TEXT NULL," +
-                "FromDate TEXT NULL," +
-                "ToDate TEXT NULL," +
-                "ConfigJson TEXT NOT NULL," +
-                "SettingsJson TEXT NULL," +
-                "GitSha TEXT NULL," +
-                // Added by a migration only until 04-10-2026, so a fresh database had no column for
-                // it and the first run of a new session failed on its insert.
-                "BuildStamp TEXT NULL," +
-                "Result TEXT NULL," +
-                "SignalCount INTEGER NOT NULL DEFAULT 0," +
-                "PositionCount INTEGER NOT NULL DEFAULT 0," +
-                "PositionsOpen INTEGER NOT NULL DEFAULT 0," +
-                "PositionsWon INTEGER NOT NULL DEFAULT 0," +
-                "PositionsLost INTEGER NOT NULL DEFAULT 0," +
-                "PositionsTimeout INTEGER NOT NULL DEFAULT 0," +
-                "PositionsCancelled INTEGER NOT NULL DEFAULT 0," +
-                "PositionsExpired INTEGER NOT NULL DEFAULT 0," +
-                "Profit TEXT NULL," +
-                "Invested TEXT NULL," +
-                // Run summary, derived from the positions at run end so it outlives them (see
-                // CryptoEmulatorRun for why). Decimals are TEXT like Profit/Invested above.
-                "PeakInvested TEXT NULL," +
-                "PeakPositions INTEGER NOT NULL DEFAULT 0," +
-                "MaxDrawdownPercentage TEXT NULL," +
-                "OpenDrawdown TEXT NULL," +
-                "OpenDrawdownDate TEXT NULL," +
-                "UlcerIndex TEXT NULL," +
-                "MonthsInProfit INTEGER NULL," +
-                "MonthsTotal INTEGER NULL," +
-                "LongestLoserDays TEXT NULL," +
-                "WorstPositionPercentage TEXT NULL," +
-                "ProfitWithoutBestTen TEXT NULL," +
-                "AvgInvested TEXT NULL," +
-                "ExposurePercentage TEXT NULL," +
-                "TimeInMarketPercentage TEXT NULL," +
-                "CapitalUseEstimated INTEGER NULL," +
-                "EquityCurveJson TEXT NULL," +
-                "PositionsLong INTEGER NOT NULL DEFAULT 0," +
-                "PositionsShort INTEGER NOT NULL DEFAULT 0," +
-                "ProfitLong TEXT NULL," +
-                "ProfitShort TEXT NULL," +
-                "UnrealizedPnlLong TEXT NULL," +
-                "UnrealizedPnlShort TEXT NULL," +
-                "AverageWin TEXT NULL," +
-                "AverageLoss TEXT NULL," +
-                "AvgDurationSec REAL NULL," +
-                "MinDurationSec REAL NULL," +
-                "MaxDurationSec REAL NULL," +
-                "DcaBreakdownJson TEXT NULL," +
-                "PositionDigestJson TEXT NULL," +
-                "MarketStateJson TEXT NULL" +
-            ")");
+            // Since 12-12-2026 the layout is in EmulatorRunTable: the large text columns last
+            //connection.Connection.Execute("CREATE TABLE [EmulatorRun] (" +
+            //    "Id INTEGER primary key autoincrement not null," +
+            //    "StartedAt TEXT NOT NULL," +
+            //    "FinishedAt TEXT NULL," +
+            //    "Label TEXT NULL," +
+            //    "FromDate TEXT NULL," +
+            //    "ToDate TEXT NULL," +
+            //    "ConfigJson TEXT NOT NULL," +
+            //    "SettingsJson TEXT NULL," +
+            //    "GitSha TEXT NULL," +
+            //    // Added by a migration only until 04-10-2026, so a fresh database had no column for
+            //    // it and the first run of a new session failed on its insert.
+            //    "BuildStamp TEXT NULL," +
+            //    "Result TEXT NULL," +
+            //    "SignalCount INTEGER NOT NULL DEFAULT 0," +
+            //    "PositionCount INTEGER NOT NULL DEFAULT 0," +
+            //    "PositionsOpen INTEGER NOT NULL DEFAULT 0," +
+            //    "PositionsWon INTEGER NOT NULL DEFAULT 0," +
+            //    "PositionsLost INTEGER NOT NULL DEFAULT 0," +
+            //    "PositionsTimeout INTEGER NOT NULL DEFAULT 0," +
+            //    "PositionsCancelled INTEGER NOT NULL DEFAULT 0," +
+            //    "PositionsExpired INTEGER NOT NULL DEFAULT 0," +
+            //    "Profit TEXT NULL," +
+            //    "Invested TEXT NULL," +
+            //    // Run summary, derived from the positions at run end so it outlives them (see
+            //    // CryptoEmulatorRun for why). Decimals are TEXT like Profit/Invested above.
+            //    "PeakInvested TEXT NULL," +
+            //    "PeakPositions INTEGER NOT NULL DEFAULT 0," +
+            //    "MaxDrawdownPercentage TEXT NULL," +
+            //    "OpenDrawdown TEXT NULL," +
+            //    "OpenDrawdownDate TEXT NULL," +
+            //    "UlcerIndex TEXT NULL," +
+            //    "MonthsInProfit INTEGER NULL," +
+            //    "MonthsTotal INTEGER NULL," +
+            //    "LongestLoserDays TEXT NULL," +
+            //    "WorstPositionPercentage TEXT NULL," +
+            //    "ProfitWithoutBestTen TEXT NULL," +
+            //    "AvgInvested TEXT NULL," +
+            //    "ExposurePercentage TEXT NULL," +
+            //    "TimeInMarketPercentage TEXT NULL," +
+            //    "CapitalUseEstimated INTEGER NULL," +
+            //    "EquityCurveJson TEXT NULL," +
+            //    "PositionsLong INTEGER NOT NULL DEFAULT 0," +
+            //    "PositionsShort INTEGER NOT NULL DEFAULT 0," +
+            //    "ProfitLong TEXT NULL," +
+            //    "ProfitShort TEXT NULL," +
+            //    "UnrealizedPnlLong TEXT NULL," +
+            //    "UnrealizedPnlShort TEXT NULL," +
+            //    "AverageWin TEXT NULL," +
+            //    "AverageLoss TEXT NULL," +
+            //    "AvgDurationSec REAL NULL," +
+            //    "MinDurationSec REAL NULL," +
+            //    "MaxDurationSec REAL NULL," +
+            //    "DcaBreakdownJson TEXT NULL," +
+            //    "PositionDigestJson TEXT NULL," +
+            //    "MarketStateJson TEXT NULL," +
+            //    "RunStateJson TEXT NULL" +
+            //")");
+            connection.Connection.Execute(EmulatorRunTable.CreateSql("EmulatorRun"));
             connection.Connection.Execute("CREATE INDEX IdxEmulatorRunId ON EmulatorRun(Id)");
         }
     }

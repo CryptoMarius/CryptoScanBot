@@ -35,39 +35,63 @@ namespace CryptoScanner.Core.Context;
 /// </summary>
 public readonly record struct RunCapitalUse(decimal AvgInvested, decimal? ExposurePercentage, decimal TimeInMarketPercentage, bool Estimated)
 {
+    // Since 11-12-2026 the fills come with the positions (RunPosition: from memory at the end of an
+    // emulator run, or from the PositionStep table), so the query below moved there.
+    ///// <summary>
+    ///// Every filled entry and DCA order of the traded positions of one run: the buys of a long, the
+    ///// sells of a short. Only the filled statuses - a cancelled DCA step can carry a
+    ///// QuoteQuantityFilled without ever having been bought.
+    ///// </summary>
+    //private const string FilledEntriesSql =
+    //    "select s.CloseTime as FilledAt, p.CloseTime as PositionClosedAt, CAST(s.QuoteQuantityFilled as REAL) as Quote " +
+    //    "from PositionStep s join Position p on p.Id = s.PositionId " +
+    //    "where p.EmulatorRunId = @id and CAST(p.Invested as REAL) > 0 " +
+    //    "  and s.Status in (@partiallyAndClosed, @filled) and CAST(s.QuoteQuantityFilled as REAL) > 0 " +
+    //    "  and ((p.Side = @longSide and s.Side = @buy) or (p.Side = @shortSide and s.Side = @sell))";
+
+
+    ///// <summary>The exact figures from the fills of a run that still has its positions.</summary>
+    //public static RunCapitalUse? FromFills(IDbConnection connection, int runId, DateTime fromDate, DateTime toDate, decimal? averageAccountValue)
+    //{
+    //    List<Piece> pieces = [];
+    //    foreach (FillRow row in connection.Query<FillRow>(FilledEntriesSql, new
+    //    {
+    //        id = runId,
+    //        partiallyAndClosed = (int)CryptoOrderStatus.PartiallyAndClosed,
+    //        filled = (int)CryptoOrderStatus.Filled,
+    //        longSide = (int)CryptoTradeSide.Long,
+    //        shortSide = (int)CryptoTradeSide.Short,
+    //        buy = (int)CryptoOrderSide.Buy,
+    //        sell = (int)CryptoOrderSide.Sell,
+    //    }))
+    //    {
+    //        if (row.FilledAt == null || row.Quote == null)
+    //            continue;
+    //        pieces.Add(new Piece(row.FilledAt.Value, row.PositionClosedAt ?? toDate, row.Quote.Value));
+    //    }
+
+    //    return Compute(pieces, fromDate, toDate, averageAccountValue, estimated: false);
+    //}
+
+
+    /// <summary>The exact figures from the fills of a run that still has its positions in the table.</summary>
+    public static RunCapitalUse? FromFills(IDbConnection connection, int runId, DateTime fromDate, DateTime toDate, decimal? averageAccountValue) =>
+        FromPositions(RunPosition.Load(connection, runId), fromDate, toDate, averageAccountValue);
+
+
     /// <summary>
-    /// Every filled entry and DCA order of the traded positions of one run: the buys of a long, the
-    /// sells of a short. Only the filled statuses - a cancelled DCA step can carry a
-    /// QuoteQuantityFilled without ever having been bought.
+    /// The exact figures from the fills of the positions of a run: every filled entry and DCA order of
+    /// a position that put money to work counts from its fill until the position closed (or the period
+    /// ended).
     /// </summary>
-    private const string FilledEntriesSql =
-        "select s.CloseTime as FilledAt, p.CloseTime as PositionClosedAt, CAST(s.QuoteQuantityFilled as REAL) as Quote " +
-        "from PositionStep s join Position p on p.Id = s.PositionId " +
-        "where p.EmulatorRunId = @id and CAST(p.Invested as REAL) > 0 " +
-        "  and s.Status in (@partiallyAndClosed, @filled) and CAST(s.QuoteQuantityFilled as REAL) > 0 " +
-        "  and ((p.Side = @longSide and s.Side = @buy) or (p.Side = @shortSide and s.Side = @sell))";
-
-
-    /// <summary>The exact figures from the fills of a run that still has its positions.</summary>
-    public static RunCapitalUse? FromFills(IDbConnection connection, int runId, DateTime fromDate, DateTime toDate, decimal? averageAccountValue)
+    public static RunCapitalUse? FromPositions(IEnumerable<RunPosition> positions, DateTime fromDate, DateTime toDate, decimal? averageAccountValue)
     {
         List<Piece> pieces = [];
-        foreach (FillRow row in connection.Query<FillRow>(FilledEntriesSql, new
+        foreach (RunPosition position in positions)
         {
-            id = runId,
-            partiallyAndClosed = (int)CryptoOrderStatus.PartiallyAndClosed,
-            filled = (int)CryptoOrderStatus.Filled,
-            longSide = (int)CryptoTradeSide.Long,
-            shortSide = (int)CryptoTradeSide.Short,
-            buy = (int)CryptoOrderSide.Buy,
-            sell = (int)CryptoOrderSide.Sell,
-        }))
-        {
-            if (row.FilledAt == null || row.Quote == null)
-                continue;
-            pieces.Add(new Piece(row.FilledAt.Value, row.PositionClosedAt ?? toDate, row.Quote.Value));
+            foreach (RunPosition.RunFill fill in position.Fills)
+                pieces.Add(new Piece(fill.FilledAt, position.CloseTime ?? toDate, RunPosition.ToDouble(fill.Quote)));
         }
-
         return Compute(pieces, fromDate, toDate, averageAccountValue, estimated: false);
     }
 
@@ -187,10 +211,10 @@ public readonly record struct RunCapitalUse(decimal AvgInvested, decimal? Exposu
     }
 
 
-    private sealed class FillRow
-    {
-        public DateTime? FilledAt { get; set; }
-        public DateTime? PositionClosedAt { get; set; }
-        public double? Quote { get; set; }
-    }
+    //private sealed class FillRow
+    //{
+    //    public DateTime? FilledAt { get; set; }
+    //    public DateTime? PositionClosedAt { get; set; }
+    //    public double? Quote { get; set; }
+    //}
 }

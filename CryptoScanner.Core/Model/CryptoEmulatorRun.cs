@@ -41,6 +41,9 @@ public class CryptoEmulatorRun
     // copy, as in a copied bin folder), so it names the commit checked out at that moment: changes
     // that were not committed, and commits made after the build, are not visible in it, and it can
     // name a code state that never ran. BuildStamp is the field that says which binary ran.
+    // Note 11-12-2026: now taken from the build after all - the "GitCommit" assembly metadata that
+    // Directory.Build.props stamps into every assembly ("972a0555", "-dirty" when the build had
+    // uncommitted changes). The git call is only the fallback for a build without that stamp.
     public string? GitSha { get; set; }
 
     // When the binary that ran this was built, as the write time of its own assembly file.
@@ -237,6 +240,11 @@ public class CryptoEmulatorRun
     /// Times are minutes since CandleTime.Epoch. Null for runs from before 05-12-2026 (database version 117).
     /// </summary>
     public string? MarketStateJson { get; set; }
+
+    // The table also has a column RunStateJson (database version 120): the state of the run at its end,
+    // written by the emulator (RunStateSnapshot) so a run can be extended later. Deliberately NOT a
+    // property here: Dapper.Contrib's Update writes every property back, and the code that updates a
+    // whole run row (FinishRun, the stats) would then overwrite it. Read and write it through SQL.
 }
 
 

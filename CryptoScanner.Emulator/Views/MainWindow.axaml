@@ -42,6 +42,9 @@
                             <MenuItem Header="Update candles to now"
                                       Command="{Binding UpdateCandlesCommand}"
                                       IsEnabled="{Binding !IsRunning}"/>
+                            <MenuItem Header="Compact database"
+                                      Command="{Binding CompactDatabaseCommand}"
+                                      IsEnabled="{Binding !IsRunning}"/>
                             <Separator/>
                             <MenuItem Header="Run parameters..."
                                       Command="{Binding EditRunConfigCommand}"
@@ -132,12 +135,19 @@
                         <Button Content="Stop after this run"
                                 Command="{Binding StopAfterRunCommand}"
                                 IsVisible="{Binding IsRunning}"
+                                IsEnabled="{Binding !HasStopNotice}"
                                 ToolTip.Tip="Lets the run in progress finish, then stops. No cancelled run."/>
                         <Button Content="Stop"
                                 Command="{Binding StopCommand}"
                                 IsVisible="{Binding IsRunning}"
                                 Background="#A03030" Foreground="White"
                                 ToolTip.Tip="Stops right away. The run in progress is cancelled."/>
+                        <!-- What Stop or "Stop after this run" asked for, until the emulator has stopped -->
+                        <Border IsVisible="{Binding HasStopNotice}" Background="#C07020" CornerRadius="3"
+                                Padding="8,2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding StopNotice}" Foreground="White" FontWeight="Bold"
+                                       VerticalAlignment="Center"/>
+                        </Border>
                     </StackPanel>
                 </Border>
 

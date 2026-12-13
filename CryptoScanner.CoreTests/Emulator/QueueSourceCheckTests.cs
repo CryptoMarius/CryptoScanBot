@@ -223,7 +223,14 @@ public class QueueSourceCheckTests : TestBase
         try
         {
             string queue = Path.Combine(folder, EmulatorQueueFolder.FolderName);
-            foreach (string file in Directory.GetFiles(queue, "*.json").OrderBy(Path.GetFileName, StringComparer.Ordinal))
+            // CRYPTOSCANBOT_QUEUE_CHECK_FILE: one file instead of the queue, so a parked file
+            // (.json.na-nieuwe-build) can be checked before it is released
+            string? single = Environment.GetEnvironmentVariable("CRYPTOSCANBOT_QUEUE_CHECK_FILE");
+            IEnumerable<string> files = !string.IsNullOrWhiteSpace(single)
+                ? [single]
+                : Directory.GetFiles(queue, "*.json").OrderBy(Path.GetFileName, StringComparer.Ordinal);
+            //foreach (string file in Directory.GetFiles(queue, "*.json").OrderBy(Path.GetFileName, StringComparer.Ordinal))
+            foreach (string file in files)
             {
                 List<EmulatorQueueEntry> entries = EmulatorQueueFile.LoadFrom(file);
                 for (int i = 0; i < entries.Count; i++)

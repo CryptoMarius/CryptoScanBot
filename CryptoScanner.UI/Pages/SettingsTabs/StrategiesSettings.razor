@@ -95,9 +95,8 @@
         @foreach (var group in FlowOrder(state.FieldGroups))
         {
             @* The Entry conditions box comes after the intervals and before the strategy's own boxes
-               (null marks its place, see FlowOrder), the same order as the Avalonia tabs. The column
-               flow fills the columns like a newspaper page, so the small boxes come first and the
-               strategy takes a column of its own. *@
+               (null marks its place, see FlowOrder), the same order as the Avalonia tabs. The small boxes
+               come first, the strategy follows. *@
             if (group == null)
             {
             @* Every strategy tab of the Avalonia window ends with this box (StrategyEntryConditionsView):

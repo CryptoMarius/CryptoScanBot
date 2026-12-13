@@ -27,14 +27,13 @@
     }
     else
     {
-<div class="column-flow" data-max-columns="3">
+<div class="column-flow">
 
-    @* Up to three columns in the order of a trade, the same as TraderTabView.axaml: the common
-       settings, the entry conditions, and then the order with everything that happens to the
-       position (entry, DCA, take profit, stop loss). In one flex-wrap row the take profit, stop loss
-       and DCA ended up scattered over the rows; column-flow.js fills the columns like a newspaper
-       page, so with less width the order stays the same and only the number of columns changes.
-       The order and position boxes stay together in one settings-column. *@
+    @* In the order of a trade, the same as TraderTabView.axaml: the common settings, the entry
+       conditions, and then the order with everything that happens to the position (entry, DCA,
+       take profit, stop loss). In one flex-wrap row the take profit, stop loss
+       and DCA ended up scattered over the rows; column-flow.js places them next
+       to and under each other in this order. *@
 
     @* Order, captions and grouping of TraderMiscSettingsView: the slot limits are a groupbox INSIDE
        Common, not one of their own. "Trading active" is not on the Avalonia view at all (it is the
@@ -147,8 +146,6 @@
         <div class="settings-group-header">Entry conditions</div>
         <EntryConditionsEditor Data="_entryConditions" />
     </div>
-
-    <div class="settings-column">
 
     <!-- Entry -->
     <div class="settings-group">
@@ -283,6 +280,13 @@
                 <label>Take profit at least %</label>
                 <span class="field-control">
                     <input type="number" class="input-number" step="0.1" min="0" disabled="@(!TpInBand)" @bind="_tpMinimumPct" />
+                    <span class="field-unit">%</span>
+                </span>
+            </div>
+            <div class="field @(TpInBand ? "" : "row-disabled")" title="The take profit is never further than this from the entry, and with a moving take profit never further than this from the break-even price. 0 = no maximum. A very wide band otherwise puts the take profit so far away that the time limit closes most positions first.">
+                <label>Take profit at most %</label>
+                <span class="field-control">
+                    <input type="number" class="input-number" step="0.1" min="0" disabled="@(!TpInBand)" @bind="_tpMaximumPct" />
                     <span class="field-unit">%</span>
                 </span>
             </div>
@@ -441,7 +445,6 @@
             }
         </div>
     </div>
-    </div>
 
 </div>
     }
@@ -493,6 +496,7 @@
     private CryptoTakeProfitUnit _tpUnit;
     private decimal _tpBandPct;
     private decimal _tpMinimumPct;
+    private decimal _tpMaximumPct;
     private bool _tpMoving;
     private bool TpInBand => _tpUnit == CryptoTakeProfitUnit.BandLevel;
     //private decimal _stopLossLimit;
@@ -646,6 +650,7 @@
         _tpUnit = t.TakeProfitUnit;
         _tpBandPct = t.TakeProfitBandPercentage;
         _tpMinimumPct = t.TakeProfitMinimumPercentage;
+        _tpMaximumPct = t.TakeProfitMaximumPercentage;
         _tpMoving = t.TakeProfitMoving;
         //_stopLossLimit = t.StopLossLimitPercentage;
         _moveSlBe = t.MoveSlToBreakEven;
@@ -702,6 +707,7 @@
         t.TakeProfitUnit = _tpUnit;
         t.TakeProfitBandPercentage = _tpBandPct;
         t.TakeProfitMinimumPercentage = _tpMinimumPct;
+        t.TakeProfitMaximumPercentage = _tpMaximumPct;
         t.TakeProfitMoving = _tpMoving;
         //t.StopLossLimitPercentage = _stopLossLimit;
         t.MoveSlToBreakEven = _moveSlBe;

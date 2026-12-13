@@ -15,8 +15,7 @@ public class PositionDigestAdverseTests
     [TestMethod]
     public void ALong_ReadsTheLowestLow()
     {
-        var row = new PositionDigest.DigestRow { Side = (int)CryptoTradeSide.Long, PriceMinPerc = "-12.346", PriceMaxPerc = "30" };
-        Assert.AreEqual(-12.35, PositionDigest.Adverse(row));
+        Assert.AreEqual(-12.35, PositionDigest.Adverse((int)CryptoTradeSide.Long, priceMinPerc: -12.346, priceMaxPerc: 30));
     }
 
 
@@ -24,16 +23,14 @@ public class PositionDigestAdverseTests
     [TestMethod]
     public void AShort_ReadsTheHighestHigh_AsANegativeNumber()
     {
-        var row = new PositionDigest.DigestRow { Side = (int)CryptoTradeSide.Short, PriceMinPerc = "-30", PriceMaxPerc = "149.2" };
-        Assert.AreEqual(-149.2, PositionDigest.Adverse(row));
+        Assert.AreEqual(-149.2, PositionDigest.Adverse((int)CryptoTradeSide.Short, priceMinPerc: -30, priceMaxPerc: 149.2));
     }
 
 
     [TestMethod]
     public void NothingMeasured_IsNull_NotZero()
     {
-        var row = new PositionDigest.DigestRow { Side = (int)CryptoTradeSide.Long, PriceMinPerc = null };
-        Assert.IsNull(PositionDigest.Adverse(row));
+        Assert.IsNull(PositionDigest.Adverse((int)CryptoTradeSide.Long, priceMinPerc: null, priceMaxPerc: null));
     }
 
 

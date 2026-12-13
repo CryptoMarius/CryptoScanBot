@@ -34,8 +34,18 @@ public class RunCapitalUseTests
     {
         var connection = new SqliteConnection("Data Source=:memory:");
         connection.Open();
+        //connection.Execute(
+        //    "create table Position (Id integer primary key, EmulatorRunId integer, Side integer, CloseTime text, Invested text)");
+        // Since 11-12-2026 the fills are read with the positions (RunPosition.Load), so the table has
+        // the columns of that query; the ones this test does not set stay empty.
         connection.Execute(
-            "create table Position (Id integer primary key, EmulatorRunId integer, Side integer, CloseTime text, Invested text)");
+            "create table Position (Id integer primary key, EmulatorRunId integer, Side integer, CloseTime text, Invested text, " +
+            "SymbolId integer default 0, Status integer default 0, Strategy text, IntervalId integer, CreateTime text default '2026-01-01 00:00:00', " +
+            "PartCount integer default 0, Profit text, Returned text, Quantity text, Commission text, Funding text, SignalPrice text, " +
+            "SlPercentage text, TrendPercentagePrimary text, TrendPercentageSecondary text, StochOscillator text, StochSignal text, Rsi text, " +
+            "BollingerBandsPercentage text, MacdHistogram text, Barometer1h text, Trend1h text, EventText text, PriceMinPerc text, PriceMaxPerc text)");
+        connection.Execute("create table Symbol (Id integer primary key, Quote text, Base text)");
+        connection.Execute("create table AssetSnapshot (Id integer primary key, EmulatorRunId integer, SnapshotDate text, Name text, Price text)");
         connection.Execute(
             "create table PositionStep (Id integer primary key, PositionId integer, CloseTime text, Status integer, " +
             "Side integer, QuoteQuantityFilled text)");

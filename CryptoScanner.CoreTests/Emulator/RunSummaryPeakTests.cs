@@ -1,3 +1,4 @@
+using CryptoScanner.Core.Context;
 using CryptoScanner.Emulator.Engine;
 
 using Dapper;
@@ -8,7 +9,7 @@ namespace CryptoScanner.CoreTests.Emulator;
 
 /// <summary>
 /// Peak capital and the peak number of simultaneously open positions, as computed by
-/// <see cref="EmulatorDb.PeakExposureSql"/> at the end of a run.
+/// EmulatorDb.PeakExposureSql at the end of a run (since 11-12-2026 <see cref="RunStatistics.Peak"/>).
 /// <para>
 /// This is the number that answers "could an account have run this", and it cannot be recovered
 /// afterwards: the paper Asset balance carries over between runs, so the only source is the open
@@ -22,32 +23,53 @@ public class RunSummaryPeakTests
 {
     private const int RunId = 7;
 
-    /// <summary>
-    /// A position table with only the columns the summary reads. Times are TEXT in the real schema
-    /// too ("yyyy-MM-dd HH:mm:ss"), which sorts correctly as text; Invested and Profit are TEXT
-    /// decimals that the query CASTs to REAL.
-    /// </summary>
-    private static SqliteConnection CreateDatabase()
+    //// <summary>
+    //// A position table with only the columns the summary reads. Times are TEXT in the real schema
+    //// too ("yyyy-MM-dd HH:mm:ss"), which sorts correctly as text; Invested and Profit are TEXT
+    //// decimals that the query CASTs to REAL.
+    //// </summary>
+    // Since 11-12-2026 the peak is RunStatistics.Peak on RunPosition lines (the positions of a run,
+    // from memory or from the table) instead of the query EmulatorDb.PeakExposureSql; the cases below
+    // stay the same. A "database" is now the list of positions per run.
+    private sealed class PositionSet : IDisposable
     {
-        var connection = new SqliteConnection("Data Source=:memory:");
-        connection.Open();
-        connection.Execute(
-            "create table position (Id integer primary key, EmulatorRunId integer, Side integer, " +
-            "CreateTime text, CloseTime text, Invested text, Profit text, PartCount integer)");
-        return connection;
+        public readonly Dictionary<int, List<RunPosition>> Runs = [];
+        public void Dispose()
+        {
+        }
     }
 
-    private static void AddPosition(SqliteConnection connection, string createTime, string? closeTime,
+    private static PositionSet CreateDatabase() => new();
+
+    private static void AddPosition(PositionSet connection, string createTime, string? closeTime,
         double invested, int runId = RunId)
     {
-        connection.Execute(
-            "insert into position (EmulatorRunId, Side, CreateTime, CloseTime, Invested, Profit, PartCount) " +
-            "values (@runId, 0, @createTime, @closeTime, @invested, '0', 0)",
-            new { runId, createTime, closeTime, invested = invested.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        if (!connection.Runs.TryGetValue(runId, out List<RunPosition>? positions))
+            connection.Runs[runId] = positions = [];
+        positions.Add(new RunPosition
+        {
+            Id = positions.Count + 1,
+            Side = 0,
+            CreateTime = DateTime.Parse(createTime, System.Globalization.CultureInfo.InvariantCulture),
+            CloseTime = closeTime == null ? null : DateTime.Parse(closeTime, System.Globalization.CultureInfo.InvariantCulture),
+            Invested = (decimal)invested,
+            Profit = 0m,
+            PartCount = 0,
+        });
     }
 
-    private static EmulatorDb.PeakRow Peak(SqliteConnection connection, int id = RunId) =>
-        connection.QueryFirst<EmulatorDb.PeakRow>(EmulatorDb.PeakExposureSql, new { id });
+    /// <summary>The peak of one run; both null when it has no traded positions, as the query gave.</summary>
+    private sealed record PeakRow(double? Money, double? Positions);
+
+    private static PeakRow Peak(PositionSet connection, int id = RunId)
+    {
+        List<RunPosition> traded = connection.Runs.TryGetValue(id, out List<RunPosition>? positions)
+            ? [.. positions.Where(p => p.IsTraded)] : [];
+        if (traded.Count == 0)
+            return new PeakRow(null, null);
+        (decimal money, int count) = RunStatistics.Peak(traded);
+        return new PeakRow((double)money, count);
+    }
 
 
     [TestMethod]

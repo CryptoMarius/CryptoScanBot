@@ -138,6 +138,20 @@ public partial class RunResultsView : UserControl
     {
         if (RunsGrid.SelectedItem is RunRow row && DataContext is RunResultsViewModel viewModel)
             viewModel.OnRunSelected(row.Id);
+        ShowSelectedRunLabel();
+    }
+
+
+    /// <summary>The label of the selected run in full above the grid, wrapped (12-12-2026).</summary>
+    private void ShowSelectedRunLabel()
+    {
+        if (RunsGrid.SelectedItem is RunRow row)
+        {
+            SelectedRunLabel.Text = string.IsNullOrWhiteSpace(row.Label) ? $"#{row.Id}" : $"#{row.Id}  {row.Label}";
+            SelectedRunLabel.IsVisible = true;
+        }
+        else
+            SelectedRunLabel.IsVisible = false;
     }
 
 
@@ -411,6 +425,7 @@ public partial class RunResultsView : UserControl
             return;
 
         viewModel.UpdateLabel(row.Id, newLabel.Trim());
+        ShowSelectedRunLabel();
     }
 
 
@@ -548,6 +563,155 @@ public partial class RunResultsView : UserControl
         if (!IsEmulatorBusy() && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel main
             && main.RunQueueFolderCommand.CanExecute(null))
             main.RunQueueFolderCommand.Execute(null);
+    }
+
+
+    /// <summary>
+    /// Extends the selected runs to a later end date: a dialog with the end date (by default the end of
+    /// the candles that are in), which runs can be extended and which not with the reason, and whether
+    /// the queue file goes last (default) or first in the queue (EmulatorRerunQueue.WriteExtend).
+    /// The run goes on from the state it stored at its end; its row is completed with the new period.
+    /// </summary>
+    private async void OnExtendClick(object? sender, RoutedEventArgs e)
+    {
+        List<RunRow> rows = RunsGrid.SelectedItems.OfType<RunRow>().ToList();
+        if (TopLevel.GetTopLevel(this) is not Window owner)
+            return;
+        if (DataContext is not RunResultsViewModel viewModel)
+            return;
+        if (rows.Count == 0)
+        {
+            viewModel.Status = "Select one or more runs to extend.";
+            return;
+        }
+
+        DateTime defaultEnd = EmulatorRerunQueue.CandlesEnd() ?? DateTime.UtcNow.Date;
+        (DateTime ToDate, bool First)? choice = await AskExtendAsync(owner, [.. rows.Select(r => r.Id)], defaultEnd);
+        if (choice == null)
+            return;
+
+        EmulatorRerunQueue.Result result;
+        try
+        {
+            result = EmulatorRerunQueue.WriteExtend([.. rows.Select(r => r.Id)], choice.Value.ToDate, choice.Value.First);
+        }
+        catch (Exception ex)
+        {
+            viewModel.Status = $"Extend failed: {ex.Message}";
+            GlobalData.AddErrorToLogTab($"Extend: the queue file could not be written — {ex.GetType().Name}: {ex.Message}");
+            return;
+        }
+
+        foreach (string skipped in result.Skipped)
+            GlobalData.AddErrorToLogTab($"Extend: {skipped}");
+        if (result.FilePath == null)
+        {
+            viewModel.Status = "Extend: none of the selected runs can be extended — see the log.";
+            return;
+        }
+
+        string name = Path.GetFileName(result.FilePath);
+        GlobalData.AddTextToLogTab($"Extend: {result.Queued.Count} run(s) to {choice.Value.ToDate:yyyy-MM-dd} in {name} ({string.Join(", ", result.Queued.Select(id => "#" + id))})");
+        viewModel.Status = $"Extend: {result.Queued.Count} run(s) queued {(choice.Value.First ? "first" : "last")} in {name}"
+            + (result.Skipped.Count > 0 ? $", {result.Skipped.Count} skipped (see the log)" : "");
+
+        // Idle: start the queue folder. A queue that is going picks the file up by itself.
+        if (!IsEmulatorBusy() && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel main
+            && main.RunQueueFolderCommand.CanExecute(null))
+            main.RunQueueFolderCommand.Execute(null);
+    }
+
+
+    /// <summary>The end date and the place in the queue for an extension, or null when cancelled.</summary>
+    private static async Task<(DateTime ToDate, bool First)?> AskExtendAsync(Window owner, List<int> runIds, DateTime defaultEnd)
+    {
+        (DateTime, bool)? result = null;
+
+        var dateBox = new TextBox { Text = defaultEnd.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), Width = 120 };
+        var lastButton = new RadioButton { Content = "Last in the queue", IsChecked = true, GroupName = "ExtendPlace" };
+        var firstButton = new RadioButton { Content = "First in the queue", GroupName = "ExtendPlace" };
+        var runsText = new TextBlock { MaxWidth = 520, TextWrapping = TextWrapping.Wrap };
+        var extendButton = new Button { Content = "Extend", MinWidth = 80 };
+        var cancelButton = new Button { Content = "Cancel", MinWidth = 80, IsCancel = true };
+
+        DateTime? Parse() => DateTime.TryParseExact(dateBox.Text?.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out DateTime date) ? date : null;
+
+        void Check()
+        {
+            DateTime? date = Parse();
+            if (date == null)
+            {
+                runsText.Text = "Give the end date as yyyy-MM-dd.";
+                extendButton.IsEnabled = false;
+                return;
+            }
+            List<string> lines = [];
+            int can = 0;
+            foreach (int id in runIds)
+            {
+                string? reason = EmulatorRerunQueue.ExtendReason(id, date.Value);
+                if (reason == null)
+                    can++;
+                lines.Add(reason == null ? $"#{id}: can be extended" : $"#{id}: cannot — {reason}");
+            }
+            runsText.Text = string.Join("\n", lines);
+            extendButton.IsEnabled = can > 0;
+        }
+        dateBox.TextChanged += (_, _) => Check();
+        Check();
+
+        var dialog = new Window
+        {
+            Title = "Extend to",
+            SizeToContent = SizeToContent.WidthAndHeight,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false,
+            ShowInTaskbar = false,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(16),
+                Spacing = 12,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = "The run goes on from the state it stored at its end, up to this date (the date itself is not replayed). "
+                            + $"The default is the end of the candles that are in ({defaultEnd:yyyy-MM-dd}).",
+                        MaxWidth = 520,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 8,
+                        Children = { new TextBlock { Text = "End date", VerticalAlignment = VerticalAlignment.Center }, dateBox },
+                    },
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { lastButton, firstButton } },
+                    runsText,
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { extendButton, cancelButton },
+                    },
+                },
+            },
+        };
+
+        extendButton.Click += (_, _) =>
+        {
+            if (Parse() is DateTime date)
+            {
+                result = (date, firstButton.IsChecked == true);
+                dialog.Close();
+            }
+        };
+        cancelButton.Click += (_, _) => dialog.Close();
+
+        await dialog.ShowDialog(owner);
+        return result;
     }
 
 

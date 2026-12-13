@@ -154,7 +154,7 @@ public static class PositionTools
             ManualOrder = manualOrder,
         };
 
-        database.Connection.Insert<CryptoPositionPart>(part);
+        TradeWrites.InsertPositionRow(database, part);
         AddPositionPart(position, part);
 
         if (purpose == CryptoPartPurpose.Dca)

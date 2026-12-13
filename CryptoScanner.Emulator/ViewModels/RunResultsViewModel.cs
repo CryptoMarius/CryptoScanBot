@@ -691,14 +691,17 @@ public partial class RunResultsViewModel : ObservableObject
         // Start capital and the asset-management switch live in the run configuration blob. SQLite's
         // json_extract reads them in the query, which keeps the grid fast (parsing ConfigJson per row
         // in C# is what once made this tab take ten seconds to open) and needs no new column.
-        "       json_extract(r.ConfigJson, '$.StartCapital') AS StartCapital, " +
+        //"       json_extract(r.ConfigJson, '$.StartCapital') AS StartCapital, " +
         // The switch moved to the settings on 26-10-2026; it was always in the settings snapshot too.
-        "       COALESCE(json_extract(r.ConfigJson, '$.UseAssetManagement'), " +
-        "                json_extract(r.SettingsJson, '$.Trading.UseAssetManagement')) AS UseAssetManagement, " +
+        //"       COALESCE(json_extract(r.ConfigJson, '$.UseAssetManagement'), " +
+        //"                json_extract(r.SettingsJson, '$.Trading.UseAssetManagement')) AS UseAssetManagement, " +
         // The start capital is handed out per quote coin, so the return needs to know how many the
         // run traded in. Through the Symbol.Name index this costs about 50 ms over 1.300 runs.
-        "       (SELECT COUNT(DISTINCT s.Quote) FROM json_each(r.ConfigJson, '$.Symbols') j " +
-        "        JOIN Symbol s ON s.Name = j.value) AS QuoteCoinCount " +
+        //"       (SELECT COUNT(DISTINCT s.Quote) FROM json_each(r.ConfigJson, '$.Symbols') j " +
+        //"        JOIN Symbol s ON s.Name = j.value) AS QuoteCoinCount " +
+        // Since 12-12-2026 (database version 121) columns of their own, filled when the run is made
+        // with the same expressions (EmulatorRunTable.FillDerivedSql)
+        "       r.StartCapital, r.UseAssetManagement, r.QuoteCoinCount " +
         "FROM EmulatorRun r ";
 
 
@@ -707,8 +710,13 @@ public partial class RunResultsViewModel : ObservableObject
     {
         using var database = new CryptoDatabase();
         database.Open();
+        //return database.Connection.QueryFirstOrDefault<RunRow>(
+        //    RunSelect + "WHERE r.Id = @runId", new { runId });
+        // The run that is going from its interim numbers in memory, since 12-12-2026 the row itself
+        // only changes at the end and at an interim state (EmulatorDb.RunTable)
+        (string table, DynamicParameters parameters) = EmulatorDb.RunTable(runId);
         return database.Connection.QueryFirstOrDefault<RunRow>(
-            RunSelect + "WHERE r.Id = @runId", new { runId });
+            RunSelect.Replace("FROM EmulatorRun r ", $"FROM {table} r ") + "WHERE r.Id = @runId", parameters);
     }
 
 
@@ -1042,7 +1050,12 @@ public partial class RunResultsViewModel : ObservableObject
         {
             // One transaction for the whole selection — all-or-nothing.
             EmulatorDb.DeleteRuns(rows.Select(r => r.Id));
-            Refresh();
+            //Refresh();
+            // Only the deleted rows out of the grid: reading every run again took seconds (12-12-2026)
+            foreach (RunRow row in rows.ToList())
+                Runs.Remove(row);
+            UpdateScores();
+            UpdateStatus();
             Status = rows.Count == 1
                 ? $"Run #{rows[0].Id} deleted."
                 : $"{rows.Count} runs deleted.";

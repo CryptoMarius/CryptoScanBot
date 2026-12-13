@@ -7,7 +7,8 @@
              x:Class="CryptoScanner.Emulator.Views.RunResultsView"
              x:DataType="vm:RunResultsViewModel">
 
-    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">
+    <!--<Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">-->
+    <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6">
 
         <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
             <!-- Refresh and "Delete all runs" moved into the context menu of the grid (04-10-2026). -->
@@ -25,7 +26,10 @@
              present, also when the columns happen to fit. -->
         <!-- The rows come through RunsView (the label filter), an untyped collection view, so the
              column bindings cannot be compiled against RunRow any more: x:CompileBindings off. -->
-        <DataGrid Grid.Row="1"
+        <!-- The label of the selected run in full, wrapped: in the grid a long label is cut off (12-12-2026) -->
+        <TextBlock Grid.Row="1" Name="SelectedRunLabel" TextWrapping="Wrap" FontSize="13" IsVisible="False"/>
+
+        <DataGrid Grid.Row="2"
                   Name="RunsGrid"
                   ItemsSource="{Binding RunsView}"
                   x:CompileBindings="False"
@@ -54,6 +58,7 @@
                     <MenuItem Header="Export scanner settings…" Click="OnExportSettingsClick"/>
                     <MenuItem Header="Take over these settings…" Click="OnTakeOverSettingsClick" Tag="DisabledWhileBusy"/>
                     <MenuItem Header="Run again (first in the queue)…" Click="OnRunAgainClick"/>
+                    <MenuItem Header="Extend to…" Click="OnExtendClick"/>
                     <Separator/>
                     <MenuItem Header="Copy selected rows (for Excel)" Click="OnCopyRowsClick"/>
                     <MenuItem Header="Copy all rows (for Excel)"      Click="OnCopyAllRowsClick"/>
@@ -357,7 +362,7 @@
 			</DataGrid.Columns>
         </DataGrid>
 
-        <TextBlock Grid.Row="2" Text="{Binding Status}" Foreground="Gray" FontSize="11"/>
+        <TextBlock Grid.Row="3" Text="{Binding Status}" Foreground="Gray" FontSize="11"/>
 
     </Grid>
 

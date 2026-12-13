@@ -25,7 +25,7 @@ namespace CryptoScanner.Emulator.Engine;
 /// candle files are therefore physically separate from the live scanner — this class only
 /// adds the run-bookkeeping on top of that isolation.
 /// </summary>
-public static class EmulatorDb
+public static partial class EmulatorDb
 {
     // Reset() - delete CryptoScanBot.db and rebuild it - was removed on 31-10-2026: nothing called it,
     // and an unused entry that deletes the whole run database is a risk without a purpose.
@@ -124,7 +124,10 @@ public static class EmulatorDb
             BuildStamp = buildStamp,
         };
         run.Id = (int)database.Connection.Insert(run);
+        // The start capital, the asset-management switch and the quote coins for the Results grid
+        database.Connection.Execute(EmulatorRunTable.FillDerivedSql + "where Id = @id", new { id = run.Id });
 
+        StartNewRun(toDate);
         GlobalData.CurrentEmulatorRunId = run.Id;
 
         // Open a dedicated log file named after this run id, so every line produced during the run
@@ -148,14 +151,42 @@ public static class EmulatorDb
         database.Open();
 
         var run = database.Connection.Get<CryptoEmulatorRun>(runId.Value);
-        if (run != null)
+        // A run that went on from its stored state (an extension, or a resume after a crash) has its
+        // own rules: its row only changes when it completed (12-12-2026)
+        if (run != null && Continuing is Continuation continuation && continuation.RunId == run.Id)
+            FinishContinuation(database, run, result, continuation);
+        // Stopped after an interim state: the interim state stays and the part after it goes, as after
+        // a crash, so the next start of the queue takes the run up again from there (12-12-2026)
+        else if (run != null && result == "cancelled"
+            && run.Result != null && run.Result.StartsWith(SavedUpToPrefix, StringComparison.Ordinal))
+        {
+            string savedUpTo = run.Result[SavedUpToPrefix.Length..];
+            database.Connection.Execute("update EmulatorRun set Result = @result, FinishedAt = @now where Id = @id",
+                new { result = InterruptedSavedPrefix + savedUpTo, now = DateTime.UtcNow, id = run.Id });
+            GlobalData.AddTextToLogTab($"Run #{run.Id} stopped: kept as saved up to {savedUpTo}, the next start of the queue takes it up again from there");
+        }
+        else if (run != null)
         {
             run.FinishedAt = DateTime.UtcNow;
             run.Result = result;
-            ComputeRunStats(database, run);
-            database.Connection.Update(run);
-            ReportCapitalCheck(database, run);
+            // An interim state put its date on the row; the run went to its own end date
+            if (runTarget is DateTime target)
+                run.ToDate = target;
+            //ComputeRunStats(database, run);
+            //database.Connection.Update(run);
+            //ReportCapitalCheck(database, run);
+            // The positions and the capital line of the run come from memory (RunStore) since 11-12-2026
+            RunData data = StepTiming.Measure("finish run, read the result", () => LoadRunData(database, run.Id));
+            StepTiming.Measure("finish run, totals", () => ComputeRunStats(run, data));
+            //StepTiming.Measure("finish run, write the run row", () => database.Connection.Update(run));
+            // With the market state and the stored state in one transaction since 12-12-2026
+            WriteRunRow(database, run);
+            //ReportCapitalCheck(data.Positions, run);
+            StepTiming.Measure("finish run, capital check", () => ReportCapitalCheck(data.Closed.CapitalCheckPositions(data.Open), run));
         }
+        // Whatever the run left in memory, also after a run that failed before its end
+        RunStore.Clear();
+        ClearContinuation();
 
         GlobalData.CurrentEmulatorRunId = null;
 
@@ -229,6 +260,19 @@ public static class EmulatorDb
                 var run = database.Connection.Get<CryptoEmulatorRun>(id);
                 if (run == null || run.FinishedAt != null)
                     continue;
+
+                // A run that had stored an interim state keeps its numbers up to there; the queue entry
+                // takes it up again from that state (12-12-2026)
+                if (run.Result != null && run.Result.StartsWith(SavedUpToPrefix, StringComparison.Ordinal))
+                {
+                    string savedUpTo = run.Result[SavedUpToPrefix.Length..];
+                    database.Connection.Execute("update EmulatorRun set Result = @result, FinishedAt = @now where Id = @id",
+                        new { result = InterruptedSavedPrefix + savedUpTo, now = DateTime.UtcNow, id });
+                    marked++;
+                    GlobalData.AddTextToLogTab($"Unfinished run #{id} \"{run.Label}\" was saved up to {savedUpTo}: " +
+                        "marked as interrupted, its queue entry goes on from there");
+                    continue;
+                }
 
                 run.FinishedAt = DateTime.UtcNow;
                 run.Result = InterruptedResult;
@@ -305,18 +349,23 @@ public static class EmulatorDb
     /// timer in the Results grid on another thread, and its stale copy of the row cleared the
     /// FinishedAt and Result of run 726 on 26-10-2026.
     /// </summary>
+    /// <para>
+    /// Since 12-12-2026 the numbers stay in memory instead (<see cref="UpdateLiveRun"/>): the run row
+    /// only changes as a whole, together with its stored state, so a crash never leaves half of it.
+    /// </para>
     public static void SaveRunningStats()
     {
-        int? runId = GlobalData.CurrentEmulatorRunId;
-        if (runId == null)
-            return;
-
-        using var database = new CryptoDatabase();
-        database.Open();
-
-        var run = database.Connection.Get<CryptoEmulatorRun>(runId.Value);
-        if (run != null && run.FinishedAt == null && ComputeRunStats(database, run))
-            database.Connection.Update(run);
+        //int? runId = GlobalData.CurrentEmulatorRunId;
+        //if (runId == null)
+        //    return;
+        //
+        //using var database = new CryptoDatabase();
+        //database.Open();
+        //
+        //var run = database.Connection.Get<CryptoEmulatorRun>(runId.Value);
+        //if (run != null && run.FinishedAt == null && ComputeRunStats(database, run))
+        //    database.Connection.Update(run);
+        UpdateLiveRun();
     }
 
 
@@ -369,7 +418,7 @@ public static class EmulatorDb
     /// for runs with asset management on - without it the capital bounds nothing by design. Run
     /// once at the end of a run, not from the live refresh, which recomputes every 20 seconds.
     /// </summary>
-    private static void ReportCapitalCheck(CryptoDatabase database, CryptoEmulatorRun run)
+    private static void ReportCapitalCheck(IEnumerable<CapitalCheck.Position> runPositions, CryptoEmulatorRun run)
     {
         try
         {
@@ -389,12 +438,17 @@ public static class EmulatorDb
                 return;
             Func<string, decimal> startCapital = EmulatorStartCapital.PerQuote(run.ConfigJson, settings);
 
-            var positions = database.Connection.Query<CapitalRow>(
-                "select s.Quote as Quote, p.CreateTime as Open, p.CloseTime as Close, " +
-                "       CAST(p.Invested as REAL) as Invested, CAST(p.Profit as REAL) as Profit " +
-                "from position p join symbol s on s.Id = p.SymbolId " +
-                "where p.EmulatorRunId = @id and CAST(p.Invested as REAL) > 0", new { id = run.Id })
-                .Select(r => new CapitalCheck.Position(r.Quote ?? "", r.Open, r.Close, (decimal)r.Invested, (decimal)(r.Profit ?? 0.0)));
+            //var positions = database.Connection.Query<CapitalRow>(
+            //    "select s.Quote as Quote, p.CreateTime as Open, p.CloseTime as Close, " +
+            //    "       CAST(p.Invested as REAL) as Invested, CAST(p.Profit as REAL) as Profit " +
+            //    "from position p join symbol s on s.Id = p.SymbolId " +
+            //    "where p.EmulatorRunId = @id and CAST(p.Invested as REAL) > 0", new { id = run.Id })
+            //    .Select(r => new CapitalCheck.Position(r.Quote ?? "", r.Open, r.Close, (decimal)r.Invested, (decimal)(r.Profit ?? 0.0)));
+            //var positions = runPositions
+            //    .Where(p => p.Invested > 0 && p.Quote != null)
+            //    .Select(p => new CapitalCheck.Position(p.Quote!, p.CreateTime, p.CloseTime, p.Invested!.Value, p.Profit ?? 0m));
+            // The positions with money in them come counted along with the run since 12-12-2026 (RunTally)
+            var positions = runPositions;
 
             List<CapitalCheck.Breach> breaches = CapitalCheck.Find(positions, startCapital);
             if (breaches.Count == 0)
@@ -413,14 +467,14 @@ public static class EmulatorDb
         }
     }
 
-    private sealed class CapitalRow
-    {
-        public string? Quote { get; set; }
-        public DateTime Open { get; set; }
-        public DateTime? Close { get; set; }
-        public double Invested { get; set; }
-        public double? Profit { get; set; }
-    }
+    //private sealed class CapitalRow
+    //{
+    //    public string? Quote { get; set; }
+    //    public DateTime Open { get; set; }
+    //    public DateTime? Close { get; set; }
+    //    public double Invested { get; set; }
+    //    public double? Profit { get; set; }
+    //}
 
 
     /// <summary>
@@ -451,57 +505,110 @@ public static class EmulatorDb
     /// <para>Returns false and changes nothing when the run's positions are gone; see
     /// <see cref="CanRecalculate"/>.</para>
     /// </summary>
-    private static bool ComputeRunStats(CryptoDatabase database, CryptoEmulatorRun run)
-    {
-        int id = run.Id;
-        int timeoutStatus = (int)CryptoPositionStatus.Timeout;
-        int cancelledStatus = (int)CryptoPositionStatus.Cancelled;
+    private static bool ComputeRunStats(CryptoDatabase database, CryptoEmulatorRun run) =>
+        ComputeRunStats(run, LoadRunData(database, run.Id));
 
-        int positions = database.Connection.ExecuteScalar<int>(
-            "select count(*) from position where EmulatorRunId = @id", new { id });
-        if (!CanRecalculate(positions, run.PositionCount))
-            return false;
+
+    /// <summary>
+    /// What the totals of a run are computed from: its positions, its number of signals and its capital
+    /// line. From memory for the run the emulator holds (RunStore: the run of right now, or the one that
+    /// just ended), from the tables for an older run.
+    /// </summary>
+    //internal sealed record RunData(List<RunPosition> Positions, int SignalCount,
+    //    List<AssetSnapshotTools.AssetSnapshotDay> Days, bool FromTables);
+    // Since 12-12-2026 the closed positions arrive counted (RunTally) and only the open ones as lines
+    internal sealed record RunData(RunTally Closed, List<RunPosition> Open, int SignalCount,
+        List<AssetSnapshotTools.AssetSnapshotDay> Days, bool FromTables)
+    {
+        /// <summary>Every position: the counted ones and the lines.</summary>
+        public int PositionCount => Closed.Count + Open.Count;
+    }
+
+
+    internal static RunData LoadRunData(CryptoDatabase database, int runId)
+    {
+        RunStore.RunResult? memory = RunStore.TakeResult(runId);
+        if (memory != null)
+            return new RunData(memory.Closed, memory.Open, memory.SignalCount,
+                AssetSnapshotTools.DailyTotals(memory.Snapshots, memory.Adjustments), FromTables: false);
 
         // Because we delete the signals afterwards (db gets way to large)
-        int count = database.Connection.ExecuteScalar<int>(
-            "select count(*) from signal where EmulatorRunId = @id", new { id });
-        if (count > 0)
-            run.SignalCount = count;
-        run.PositionCount = positions;
+        int signals = database.Connection.ExecuteScalar<int>(
+            "select count(*) from signal where EmulatorRunId = @id", new { id = runId });
+        (RunTally closed, List<RunPosition> open) = RunTally.Of(RunPosition.Load(database, runId));
+        return new RunData(closed, open, signals, AssetSnapshotTools.LoadDailyTotals(runId), FromTables: true);
+    }
 
-        // Outcome split. Open = no CloseTime yet. Timeout = the entry order never filled (status
-        // Timeout) — it never became a real trade, so it is excluded from Won/Lost and counted on its
-        // own. Cancelled = replaced by a newer signal before filling. The remaining closed positions
-        // are won/lost on their realised Profit.
-        run.PositionsOpen = database.Connection.ExecuteScalar<int>(
-            "select count(*) from position where EmulatorRunId = @id and CloseTime is null", new { id });
-        run.PositionsTimeout = database.Connection.ExecuteScalar<int>(
-            "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status = @timeoutStatus", new { id, timeoutStatus });
-        run.PositionsCancelled = database.Connection.ExecuteScalar<int>(
-            "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status = @cancelledStatus", new { id, cancelledStatus });
-        // Expired = closed at market because the maximum duration ran out. A real trade, so it stays in
-        // Won/Lost below; counted apart to show how many positions the deadline closed.
-        int expiredStatus = (int)CryptoPositionStatus.Expired;
-        run.PositionsExpired = database.Connection.ExecuteScalar<int>(
-            "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status = @expiredStatus", new { id, expiredStatus });
-        run.PositionsWon = database.Connection.ExecuteScalar<int>(
-            "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status not in (@timeoutStatus, @cancelledStatus) and CAST(Profit as REAL) > 0", new { id, timeoutStatus, cancelledStatus });
-        run.PositionsLost = database.Connection.ExecuteScalar<int>(
-            "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status not in (@timeoutStatus, @cancelledStatus) and (Profit is null or CAST(Profit as REAL) <= 0)", new { id, timeoutStatus, cancelledStatus });
 
-        double profit = database.Connection.ExecuteScalar<double?>(
-            "select sum(CAST(Profit as REAL)) from position where EmulatorRunId = @id and CloseTime is not null", new { id }) ?? 0.0;
-        run.Profit = (decimal)profit;
+    /// <summary>
+    /// Fills a run's stored aggregates from its signals and positions (<see cref="RunStatistics"/>).
+    /// Caller is responsible for persisting the run (Update).
+    ///
+    /// <para>Returns false and changes nothing when the run's positions are gone from the tables; see
+    /// <see cref="CanRecalculate"/>. A run held in memory always has its positions.</para>
+    /// </summary>
+    private static bool ComputeRunStats(CryptoEmulatorRun run, RunData data)
+    {
+        if (data.FromTables && !CanRecalculate(data.PositionCount, run.PositionCount))
+            return false;
 
-        // Total invested capital of the closed positions (same scope as Profit), so the Results grid
-        // can show the total return as a percentage: 100 * Profit / Invested.
-        double invested = database.Connection.ExecuteScalar<double?>(
-            "select sum(CAST(Invested as REAL)) from position where EmulatorRunId = @id and CloseTime is not null", new { id }) ?? 0.0;
-        run.Invested = (decimal)invested;
-
-        ComputeRunSummary(database, run);
+        RunStatistics.Apply(run, data.Closed, data.Open, data.SignalCount, data.Days);
         return true;
     }
+
+
+    // Until 11-12-2026, the same in SQL on the tables:
+    //private static bool ComputeRunStats(CryptoDatabase database, CryptoEmulatorRun run)
+    //{
+    //    int id = run.Id;
+    //    int timeoutStatus = (int)CryptoPositionStatus.Timeout;
+    //    int cancelledStatus = (int)CryptoPositionStatus.Cancelled;
+
+    //    int positions = database.Connection.ExecuteScalar<int>(
+    //        "select count(*) from position where EmulatorRunId = @id", new { id });
+    //    if (!CanRecalculate(positions, run.PositionCount))
+    //        return false;
+
+    //    // Because we delete the signals afterwards (db gets way to large)
+    //    int count = database.Connection.ExecuteScalar<int>(
+    //        "select count(*) from signal where EmulatorRunId = @id", new { id });
+    //    if (count > 0)
+    //        run.SignalCount = count;
+    //    run.PositionCount = positions;
+
+    //    // Outcome split. Open = no CloseTime yet. Timeout = the entry order never filled (status
+    //    // Timeout) — it never became a real trade, so it is excluded from Won/Lost and counted on its
+    //    // own. Cancelled = replaced by a newer signal before filling. The remaining closed positions
+    //    // are won/lost on their realised Profit.
+    //    run.PositionsOpen = database.Connection.ExecuteScalar<int>(
+    //        "select count(*) from position where EmulatorRunId = @id and CloseTime is null", new { id });
+    //    run.PositionsTimeout = database.Connection.ExecuteScalar<int>(
+    //        "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status = @timeoutStatus", new { id, timeoutStatus });
+    //    run.PositionsCancelled = database.Connection.ExecuteScalar<int>(
+    //        "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status = @cancelledStatus", new { id, cancelledStatus });
+    //    // Expired = closed at market because the maximum duration ran out. A real trade, so it stays in
+    //    // Won/Lost below; counted apart to show how many positions the deadline closed.
+    //    int expiredStatus = (int)CryptoPositionStatus.Expired;
+    //    run.PositionsExpired = database.Connection.ExecuteScalar<int>(
+    //        "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status = @expiredStatus", new { id, expiredStatus });
+    //    run.PositionsWon = database.Connection.ExecuteScalar<int>(
+    //        "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status not in (@timeoutStatus, @cancelledStatus) and CAST(Profit as REAL) > 0", new { id, timeoutStatus, cancelledStatus });
+    //    run.PositionsLost = database.Connection.ExecuteScalar<int>(
+    //        "select count(*) from position where EmulatorRunId = @id and CloseTime is not null and Status not in (@timeoutStatus, @cancelledStatus) and (Profit is null or CAST(Profit as REAL) <= 0)", new { id, timeoutStatus, cancelledStatus });
+
+    //    double profit = database.Connection.ExecuteScalar<double?>(
+    //        "select sum(CAST(Profit as REAL)) from position where EmulatorRunId = @id and CloseTime is not null", new { id }) ?? 0.0;
+    //    run.Profit = (decimal)profit;
+
+    //    // Total invested capital of the closed positions (same scope as Profit), so the Results grid
+    //    // can show the total return as a percentage: 100 * Profit / Invested.
+    //    double invested = database.Connection.ExecuteScalar<double?>(
+    //        "select sum(CAST(Invested as REAL)) from position where EmulatorRunId = @id and CloseTime is not null", new { id }) ?? 0.0;
+    //    run.Invested = (decimal)invested;
+
+    //    ComputeRunSummary(database, run);
+    //    return true;
+    //}
 
 
     /// <summary>
@@ -571,116 +678,117 @@ public static class EmulatorDb
     }
 
 
-    private static void ComputeRunSummary(CryptoDatabase database, CryptoEmulatorRun run)
-    {
-        int id = run.Id;
+    // Since 11-12-2026 in RunStatistics.ApplySummary, on RunPosition lines:
+    //private static void ComputeRunSummary(CryptoDatabase database, CryptoEmulatorRun run)
+    //{
+    //    int id = run.Id;
 
-        // Peak capital: walk the open and close moments and keep the running total's high-water mark.
-        var peak = database.Connection.QueryFirstOrDefault<PeakRow>(PeakExposureSql, new { id });
-        run.PeakInvested = (decimal)(peak?.Money ?? 0.0);
-        run.PeakPositions = (int)(peak?.Positions ?? 0.0);
+    //    // Peak capital: walk the open and close moments and keep the running total's high-water mark.
+    //    var peak = database.Connection.QueryFirstOrDefault<PeakRow>(PeakExposureSql, new { id });
+    //    run.PeakInvested = (decimal)(peak?.Money ?? 0.0);
+    //    run.PeakPositions = (int)(peak?.Positions ?? 0.0);
 
-        // The deepest fall from an earlier high, over the daily capital totals the run wrote
-        // (AssetSnapshot, one row per replayed day) - open point 47.
-        List<AssetSnapshotTools.AssetSnapshotDay> days = AssetSnapshotTools.LoadDailyTotals(id);
-        run.MaxDrawdownPercentage = MaxDrawdownPercentage(days);
+    //    // The deepest fall from an earlier high, over the daily capital totals the run wrote
+    //    // (AssetSnapshot, one row per replayed day) - open point 47.
+    //    List<AssetSnapshotTools.AssetSnapshotDay> days = AssetSnapshotTools.LoadDailyTotals(id);
+    //    run.MaxDrawdownPercentage = MaxDrawdownPercentage(days);
 
-        // The same series in USDT, and the series itself, so what was under water outlives the
-        // snapshots. Left alone when there are no snapshots: an empty series says nothing, and it
-        // must not wipe the values a finished run already stored.
-        if (days.Count > 0)
-        {
-            (decimal amount, DateTime? day) = OpenDrawdown(days);
-            run.OpenDrawdown = amount;
-            run.OpenDrawdownDate = day;
-            run.UlcerIndex = AccountReturn.UlcerIndex(days.Select(d => d.Value).ToList());
-            run.EquityCurveJson = EquityCurveJson(days);
-        }
+    //    // The same series in USDT, and the series itself, so what was under water outlives the
+    //    // snapshots. Left alone when there are no snapshots: an empty series says nothing, and it
+    //    // must not wipe the values a finished run already stored.
+    //    if (days.Count > 0)
+    //    {
+    //        (decimal amount, DateTime? day) = OpenDrawdown(days);
+    //        run.OpenDrawdown = amount;
+    //        run.OpenDrawdownDate = day;
+    //        run.UlcerIndex = AccountReturn.UlcerIndex(days.Select(d => d.Value).ToList());
+    //        run.EquityCurveJson = EquityCurveJson(days);
+    //    }
 
-        // Long and short kept apart. A short's stop sits nearer and its target further, so a
-        // directional claim can only be made per side - the aggregate hides exactly that.
-        run.PositionsLong = 0;
-        run.PositionsShort = 0;
-        run.ProfitLong = 0m;
-        run.ProfitShort = 0m;
-        foreach (var row in database.Connection.Query<SideRow>(
-            "select Side, count(*) as Trades, sum(CAST(Profit as REAL)) as Profit from position " +
-            "where " + TradedPositions + " group by Side", new { id }))
-        {
-            if (row.Side == (int)CryptoTradeSide.Long)
-            {
-                run.PositionsLong = row.Trades;
-                run.ProfitLong = (decimal)row.Profit;
-            }
-            else
-            {
-                run.PositionsShort = row.Trades;
-                run.ProfitShort = (decimal)row.Profit;
-            }
-        }
+    //    // Long and short kept apart. A short's stop sits nearer and its target further, so a
+    //    // directional claim can only be made per side - the aggregate hides exactly that.
+    //    run.PositionsLong = 0;
+    //    run.PositionsShort = 0;
+    //    run.ProfitLong = 0m;
+    //    run.ProfitShort = 0m;
+    //    foreach (var row in database.Connection.Query<SideRow>(
+    //        "select Side, count(*) as Trades, sum(CAST(Profit as REAL)) as Profit from position " +
+    //        "where " + TradedPositions + " group by Side", new { id }))
+    //    {
+    //        if (row.Side == (int)CryptoTradeSide.Long)
+    //        {
+    //            run.PositionsLong = row.Trades;
+    //            run.ProfitLong = (decimal)row.Profit;
+    //        }
+    //        else
+    //        {
+    //            run.PositionsShort = row.Trades;
+    //            run.ProfitShort = (decimal)row.Profit;
+    //        }
+    //    }
 
-        // The still-open positions per side, valued at the price of the last snapshot day - the same
-        // price the equity curve (and with it the run's Unrealized/Total PnL) uses. Left alone without
-        // snapshots, like the equity curve, so a recalculation cannot wipe what a finished run stored.
-        if (days.Count > 0)
-        {
-            run.UnrealizedPnlLong = 0m;
-            run.UnrealizedPnlShort = 0m;
-            foreach (var row in database.Connection.Query<SideRow>(OpenPositionValueSql,
-                new { id, longSide = (int)CryptoTradeSide.Long }))
-            {
-                if (row.Side == (int)CryptoTradeSide.Long)
-                    run.UnrealizedPnlLong = (decimal)row.Profit;
-                else
-                    run.UnrealizedPnlShort = (decimal)row.Profit;
-            }
-        }
+    //    // The still-open positions per side, valued at the price of the last snapshot day - the same
+    //    // price the equity curve (and with it the run's Unrealized/Total PnL) uses. Left alone without
+    //    // snapshots, like the equity curve, so a recalculation cannot wipe what a finished run stored.
+    //    if (days.Count > 0)
+    //    {
+    //        run.UnrealizedPnlLong = 0m;
+    //        run.UnrealizedPnlShort = 0m;
+    //        foreach (var row in database.Connection.Query<SideRow>(OpenPositionValueSql,
+    //            new { id, longSide = (int)CryptoTradeSide.Long }))
+    //        {
+    //            if (row.Side == (int)CryptoTradeSide.Long)
+    //                run.UnrealizedPnlLong = (decimal)row.Profit;
+    //            else
+    //                run.UnrealizedPnlShort = (decimal)row.Profit;
+    //        }
+    //    }
 
-        // Mean winner and mean loser. With PositionsOpen they say what the run becomes if every
-        // still-open position ends as the average winner, and as the average loser - which is how a
-        // run with a lot of them has to be read, because the winners already closed at take profit
-        // and what is left leans to the losing side.
-        run.AverageWin = (decimal)(database.Connection.ExecuteScalar<double?>(
-            "select avg(CAST(Profit as REAL)) from position where " + TradedPositions + " and CAST(Profit as REAL) > 0",
-            new { id }) ?? 0.0);
-        run.AverageLoss = (decimal)(database.Connection.ExecuteScalar<double?>(
-            "select avg(CAST(Profit as REAL)) from position where " + TradedPositions + " and (Profit is null or CAST(Profit as REAL) <= 0)",
-            new { id }) ?? 0.0);
+    //    // Mean winner and mean loser. With PositionsOpen they say what the run becomes if every
+    //    // still-open position ends as the average winner, and as the average loser - which is how a
+    //    // run with a lot of them has to be read, because the winners already closed at take profit
+    //    // and what is left leans to the losing side.
+    //    run.AverageWin = (decimal)(database.Connection.ExecuteScalar<double?>(
+    //        "select avg(CAST(Profit as REAL)) from position where " + TradedPositions + " and CAST(Profit as REAL) > 0",
+    //        new { id }) ?? 0.0);
+    //    run.AverageLoss = (decimal)(database.Connection.ExecuteScalar<double?>(
+    //        "select avg(CAST(Profit as REAL)) from position where " + TradedPositions + " and (Profit is null or CAST(Profit as REAL) <= 0)",
+    //        new { id }) ?? 0.0);
 
-        // Durations, so the Results grid no longer has to aggregate the whole Position table on every
-        // refresh - and still shows them once the positions are archived away.
-        var duration = database.Connection.QueryFirstOrDefault<DurationRow>(
-            "select avg((julianday(CloseTime) - julianday(CreateTime)) * 86400) as AvgDurationSec, " +
-            "       min((julianday(CloseTime) - julianday(CreateTime)) * 86400) as MinDurationSec, " +
-            "       max((julianday(CloseTime) - julianday(CreateTime)) * 86400) as MaxDurationSec " +
-            "from position where " + TradedPositions, new { id });
-        run.AvgDurationSec = duration?.AvgDurationSec;
-        run.MinDurationSec = duration?.MinDurationSec;
-        run.MaxDurationSec = duration?.MaxDurationSec;
+    //    // Durations, so the Results grid no longer has to aggregate the whole Position table on every
+    //    // refresh - and still shows them once the positions are archived away.
+    //    var duration = database.Connection.QueryFirstOrDefault<DurationRow>(
+    //        "select avg((julianday(CloseTime) - julianday(CreateTime)) * 86400) as AvgDurationSec, " +
+    //        "       min((julianday(CloseTime) - julianday(CreateTime)) * 86400) as MinDurationSec, " +
+    //        "       max((julianday(CloseTime) - julianday(CreateTime)) * 86400) as MaxDurationSec " +
+    //        "from position where " + TradedPositions, new { id });
+    //    run.AvgDurationSec = duration?.AvgDurationSec;
+    //    run.MinDurationSec = duration?.MinDurationSec;
+    //    run.MaxDurationSec = duration?.MaxDurationSec;
 
-        // The DCA breakdown, on PartCount (the parts that actually FILLED) and not on ActiveDca -
-        // that one is a bool saying a DCA order is still pending, and mixing the two up makes the
-        // averaged-down positions look like they win every time.
-        var breakdown = database.Connection.Query<CryptoDcaBucket>(
-            "select PartCount as Parts, count(*) as Count, " +
-            "       sum(case when CAST(Profit as REAL) > 0 then 1 else 0 end) as Won, " +
-            "       sum(CAST(Profit as REAL)) as Profit, sum(CAST(Invested as REAL)) as Invested " +
-            "from position where " + TradedPositions + " group by PartCount order by PartCount", new { id }).AsList();
+    //    // The DCA breakdown, on PartCount (the parts that actually FILLED) and not on ActiveDca -
+    //    // that one is a bool saying a DCA order is still pending, and mixing the two up makes the
+    //    // averaged-down positions look like they win every time.
+    //    var breakdown = database.Connection.Query<CryptoDcaBucket>(
+    //        "select PartCount as Parts, count(*) as Count, " +
+    //        "       sum(case when CAST(Profit as REAL) > 0 then 1 else 0 end) as Won, " +
+    //        "       sum(CAST(Profit as REAL)) as Profit, sum(CAST(Invested as REAL)) as Invested " +
+    //        "from position where " + TradedPositions + " group by PartCount order by PartCount", new { id }).AsList();
 
-        run.DcaBreakdownJson = breakdown.Count > 0 ? JsonSerializer.Serialize(breakdown) : null;
+    //    run.DcaBreakdownJson = breakdown.Count > 0 ? JsonSerializer.Serialize(breakdown) : null;
 
-        // One line per position, built in Core so the migration backfills with the same code.
-        // The risk checks are read from it before it is stored compressed (database version 104).
-        string? digest = PositionDigest.Build(database, id);
-        ApplyRiskMetrics(run, RunRiskMetrics.FromDigest(digest, run.FromDate, run.ToDate));
-        run.PositionDigestJson = PositionDigest.Pack(digest);
+    //    // One line per position, built in Core so the migration backfills with the same code.
+    //    // The risk checks are read from it before it is stored compressed (database version 104).
+    //    string? digest = PositionDigest.Build(database, id);
+    //    ApplyRiskMetrics(run, RunRiskMetrics.FromDigest(digest, run.FromDate, run.ToDate));
+    //    run.PositionDigestJson = PositionDigest.Pack(digest);
 
-        // How much of the account was at work in trades (database version 110), exact from the fills
-        // while they are still there. Against the average account value of the equity curve - the one
-        // already stored when this recalculation found no snapshots.
-        decimal? accountValue = days.Count > 0 ? days.Average(d => d.Value) : RunCapitalUse.AverageAccountValue(run.EquityCurveJson);
-        ApplyCapitalUse(run, RunCapitalUse.FromFills(database.Connection, id, run.FromDate, run.ToDate, accountValue));
-    }
+    //    // How much of the account was at work in trades (database version 110), exact from the fills
+    //    // while they are still there. Against the average account value of the equity curve - the one
+    //    // already stored when this recalculation found no snapshots.
+    //    decimal? accountValue = days.Count > 0 ? days.Average(d => d.Value) : RunCapitalUse.AverageAccountValue(run.EquityCurveJson);
+    //    ApplyCapitalUse(run, RunCapitalUse.FromFills(database.Connection, id, run.FromDate, run.ToDate, accountValue));
+    //}
 
 
     /// <summary>Copy the capital use onto the run row; all four stay empty when the period was empty.</summary>
@@ -706,93 +814,94 @@ public static class EmulatorDb
 
 
 
-    /// <summary>
-    /// The positions of one run that actually put money to work: closed, and with a positive
-    /// Invested. A cancelled or timed-out entry never became a trade and would otherwise drag every
-    /// average in the summary towards zero.
-    /// </summary>
-    internal const string TradedPositions =
-        "EmulatorRunId = @id and CloseTime is not null and CAST(Invested as REAL) > 0";
+    // Since 11-12-2026 the queries below are RunStatistics (RunStatisticsEquivalenceTests keeps them as the reference):
+    ///// <summary>
+    ///// The positions of one run that actually put money to work: closed, and with a positive
+    ///// Invested. A cancelled or timed-out entry never became a trade and would otherwise drag every
+    ///// average in the summary towards zero.
+    ///// </summary>
+    //internal const string TradedPositions =
+    //    "EmulatorRunId = @id and CloseTime is not null and CAST(Invested as REAL) > 0";
 
-    /// <summary>
-    /// Peak capital and the peak number of simultaneously open positions, in one pass: turn every
-    /// position into an open event and a close event, run a signed total over them in time order and
-    /// keep the high-water mark of both.
-    /// <para>
-    /// The ordering carries the only real decision here. At an identical timestamp the closes go
-    /// first, because <c>order by At, Amount</c> puts the negative deltas in front - a position that
-    /// frees its money in the same minute another one takes it does not stack. That is the
-    /// conservative reading, and it is what makes the answer stable when many positions open on the
-    /// same candle.
-    /// </para>
-    /// <para>
-    /// Note 31-10-2026: this is a different basis than the capital use next to it
-    /// (<see cref="RunCapitalUse.FromFills"/>: AvgInvested, Exposure, TimeInMarket), so the two do not
-    /// add up. Here a position counts with its FINAL Invested (every DCA it ever bought) from its
-    /// CreateTime (the moment the entry was placed, before the fill), and only CLOSED positions count
-    /// (<see cref="TradedPositions"/>). The capital use counts each filled entry and DCA from its own
-    /// fill, and a position still open at the end until the end of the period. So the peak can be too
-    /// high (a DCA counted before it was bought) and too low (a run that ends with large open DCA
-    /// positions). Not aligned: the tests in RunSummaryPeakTests pin this basis down, including that an
-    /// open position is left out, and moving it onto the fills is a decision of its own.
-    /// </para>
-    /// </summary>
-    internal const string PeakExposureSql =
-        "select max(Money) as Money, max(Positions) as Positions from (" +
-        "  select sum(Amount) over (order by At, Amount rows between unbounded preceding and current row) as Money, " +
-        "         sum(One) over (order by At, Amount rows between unbounded preceding and current row) as Positions " +
-        "  from (" +
-        "    select CreateTime as At, CAST(Invested as REAL) as Amount, 1 as One from position where " + TradedPositions +
-        "    union all " +
-        "    select CloseTime as At, -CAST(Invested as REAL) as Amount, -1 as One from position where " + TradedPositions +
-        "  )" +
-        ")";
+    ///// <summary>
+    ///// Peak capital and the peak number of simultaneously open positions, in one pass: turn every
+    ///// position into an open event and a close event, run a signed total over them in time order and
+    ///// keep the high-water mark of both.
+    ///// <para>
+    ///// The ordering carries the only real decision here. At an identical timestamp the closes go
+    ///// first, because <c>order by At, Amount</c> puts the negative deltas in front - a position that
+    ///// frees its money in the same minute another one takes it does not stack. That is the
+    ///// conservative reading, and it is what makes the answer stable when many positions open on the
+    ///// same candle.
+    ///// </para>
+    ///// <para>
+    ///// Note 31-10-2026: this is a different basis than the capital use next to it
+    ///// (<see cref="RunCapitalUse.FromFills"/>: AvgInvested, Exposure, TimeInMarket), so the two do not
+    ///// add up. Here a position counts with its FINAL Invested (every DCA it ever bought) from its
+    ///// CreateTime (the moment the entry was placed, before the fill), and only CLOSED positions count
+    ///// (<see cref="TradedPositions"/>). The capital use counts each filled entry and DCA from its own
+    ///// fill, and a position still open at the end until the end of the period. So the peak can be too
+    ///// high (a DCA counted before it was bought) and too low (a run that ends with large open DCA
+    ///// positions). Not aligned: the tests in RunSummaryPeakTests pin this basis down, including that an
+    ///// open position is left out, and moving it onto the fills is a decision of its own.
+    ///// </para>
+    ///// </summary>
+    //internal const string PeakExposureSql =
+    //    "select max(Money) as Money, max(Positions) as Positions from (" +
+    //    "  select sum(Amount) over (order by At, Amount rows between unbounded preceding and current row) as Money, " +
+    //    "         sum(One) over (order by At, Amount rows between unbounded preceding and current row) as Positions " +
+    //    "  from (" +
+    //    "    select CreateTime as At, CAST(Invested as REAL) as Amount, 1 as One from position where " + TradedPositions +
+    //    "    union all " +
+    //    "    select CloseTime as At, -CAST(Invested as REAL) as Amount, -1 as One from position where " + TradedPositions +
+    //    "  )" +
+    //    ")";
 
-    /// <summary>Projection for the peak-exposure query; both aggregates come back as REAL.</summary>
-    internal class PeakRow
-    {
-        public double? Money { get; set; }
-        public double? Positions { get; set; }
-    }
-
-
-    /// <summary>Projection for the per-side totals.</summary>
-    /// <summary>
-    /// The result per side of the positions still open at the end of a run: what was taken back so
-    /// far plus the remaining quantity at the price of the run's last snapshot day, minus the money
-    /// put in and the costs. Long: Returned + Quantity * Price - Invested - Commission; short the
-    /// other way round, because the remaining quantity is a debt that still has to be bought back.
-    /// The price comes from AssetSnapshot (one row per coin per day), so the base coin of the symbol.
-    /// </summary>
-    internal const string OpenPositionValueSql =
-        "select p.Side as Side, count(*) as Trades, sum(case when p.Side = @longSide " +
-        "  then CAST(p.Returned as REAL) + CAST(p.Quantity as REAL) * CAST(a.Price as REAL) - CAST(p.Invested as REAL) - CAST(p.Commission as REAL) " +
-        "  else CAST(p.Invested as REAL) - CAST(p.Returned as REAL) - CAST(p.Commission as REAL) - CAST(p.Quantity as REAL) * CAST(a.Price as REAL) " +
-        // Plus the funding the position received (+) or paid (-) while it was open
-        "  end + coalesce(CAST(p.Funding as REAL), 0)) as Profit " +
-        "from position p " +
-        "join symbol s on s.Id = p.SymbolId " +
-        "join AssetSnapshot a on a.EmulatorRunId = @id and a.Name = s.Base " +
-        "  and a.SnapshotDate = (select max(SnapshotDate) from AssetSnapshot where EmulatorRunId = @id) " +
-        "where p.EmulatorRunId = @id and p.CloseTime is null and CAST(p.Invested as REAL) > 0 " +
-        "group by p.Side";
+    ///// <summary>Projection for the peak-exposure query; both aggregates come back as REAL.</summary>
+    //internal class PeakRow
+    //{
+    //    public double? Money { get; set; }
+    //    public double? Positions { get; set; }
+    //}
 
 
-    private class SideRow
-    {
-        public int Side { get; set; }
-        public int Trades { get; set; }
-        public double Profit { get; set; }
-    }
+    ///// <summary>Projection for the per-side totals.</summary>
+    ///// <summary>
+    ///// The result per side of the positions still open at the end of a run: what was taken back so
+    ///// far plus the remaining quantity at the price of the run's last snapshot day, minus the money
+    ///// put in and the costs. Long: Returned + Quantity * Price - Invested - Commission; short the
+    ///// other way round, because the remaining quantity is a debt that still has to be bought back.
+    ///// The price comes from AssetSnapshot (one row per coin per day), so the base coin of the symbol.
+    ///// </summary>
+    //internal const string OpenPositionValueSql =
+    //    "select p.Side as Side, count(*) as Trades, sum(case when p.Side = @longSide " +
+    //    "  then CAST(p.Returned as REAL) + CAST(p.Quantity as REAL) * CAST(a.Price as REAL) - CAST(p.Invested as REAL) - CAST(p.Commission as REAL) " +
+    //    "  else CAST(p.Invested as REAL) - CAST(p.Returned as REAL) - CAST(p.Commission as REAL) - CAST(p.Quantity as REAL) * CAST(a.Price as REAL) " +
+    //    // Plus the funding the position received (+) or paid (-) while it was open
+    //    "  end + coalesce(CAST(p.Funding as REAL), 0)) as Profit " +
+    //    "from position p " +
+    //    "join symbol s on s.Id = p.SymbolId " +
+    //    "join AssetSnapshot a on a.EmulatorRunId = @id and a.Name = s.Base " +
+    //    "  and a.SnapshotDate = (select max(SnapshotDate) from AssetSnapshot where EmulatorRunId = @id) " +
+    //    "where p.EmulatorRunId = @id and p.CloseTime is null and CAST(p.Invested as REAL) > 0 " +
+    //    "group by p.Side";
 
 
-    /// <summary>Projection for the duration aggregates; all three are null without closed positions.</summary>
-    private class DurationRow
-    {
-        public double? AvgDurationSec { get; set; }
-        public double? MinDurationSec { get; set; }
-        public double? MaxDurationSec { get; set; }
-    }
+    //private class SideRow
+    //{
+    //    public int Side { get; set; }
+    //    public int Trades { get; set; }
+    //    public double Profit { get; set; }
+    //}
+
+
+    ///// <summary>Projection for the duration aggregates; all three are null without closed positions.</summary>
+    //private class DurationRow
+    //{
+    //    public double? AvgDurationSec { get; set; }
+    //    public double? MinDurationSec { get; set; }
+    //    public double? MaxDurationSec { get; set; }
+    //}
 
 
     /// <summary>
@@ -953,6 +1062,22 @@ public static class EmulatorDb
         using var database = new CryptoDatabase();
         database.Open();
         database.Connection.Execute("VACUUM");
+    }
+
+
+    /// <summary>
+    /// VACUUM with the size of the database file before and after, and the write-ahead log folded
+    /// back afterwards: in WAL mode a VACUUM writes the whole database into that log first.
+    /// </summary>
+    public static (long Before, long After) Compact()
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        long Size() => database.Connection.ExecuteScalar<long>("select page_count * page_size from pragma_page_count(), pragma_page_size()");
+        long before = Size();
+        database.Connection.Execute("VACUUM");
+        CheckpointWal(database);
+        return (before, Size());
     }
 
 

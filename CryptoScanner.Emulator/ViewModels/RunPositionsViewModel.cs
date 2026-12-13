@@ -301,8 +301,7 @@ public partial class RunPositionsViewModel : ObservableObject
     {
         try
         {
-            string? settings = database.Connection.ExecuteScalar<string?>(
-                "SELECT SettingsJson FROM EmulatorRun WHERE Id = @runId", new { runId });
+            string? settings = CryptoScanner.Emulator.Engine.EmulatorDb.QueryRun<string?>(database, "SELECT SettingsJson", runId);
             if (string.IsNullOrWhiteSpace(settings))
                 return 0m;
             using JsonDocument document = JsonDocument.Parse(settings);
@@ -336,8 +335,7 @@ public partial class RunPositionsViewModel : ObservableObject
     private static List<PositionRow> LoadFromDigest(CryptoDatabase database, int runId)
     {
         List<PositionRow> result = [];
-        string? stored = database.Connection.ExecuteScalar<string?>(
-            "SELECT PositionDigestJson FROM EmulatorRun WHERE Id = @runId", new { runId });
+        string? stored = CryptoScanner.Emulator.Engine.EmulatorDb.QueryRun<string?>(database, "SELECT PositionDigestJson", runId);
         string? json = PositionDigest.Unpack(stored);
         if (string.IsNullOrEmpty(json))
             return result;

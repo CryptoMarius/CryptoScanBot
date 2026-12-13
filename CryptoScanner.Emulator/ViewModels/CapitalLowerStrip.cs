@@ -91,8 +91,7 @@ internal sealed class CapitalLowerStrip
     {
         using var database = new CryptoDatabase();
         database.Open();
-        string? json = PositionDigest.Unpack(database.Connection.QueryFirstOrDefault<string?>(
-            "select MarketStateJson from EmulatorRun where Id = @runId", new { runId }));
+        string? json = PositionDigest.Unpack(CryptoScanner.Emulator.Engine.EmulatorDb.QueryRun<string?>(database, "select MarketStateJson", runId));
         if (string.IsNullOrEmpty(json))
             return new CapitalLowerStrip { Note = $"{figure.Name}: not stored for this run (a run from before 05-12-2026)" };
 
@@ -161,8 +160,7 @@ internal sealed class CapitalLowerStrip
 
         using var database = new CryptoDatabase();
         database.Open();
-        var run = database.Connection.QueryFirstOrDefault<(DateTime FromDate, DateTime ToDate, string? Settings, string? Digest)>(
-            "select FromDate, ToDate, SettingsJson, PositionDigestJson from EmulatorRun where Id = @runId", new { runId });
+        var run = CryptoScanner.Emulator.Engine.EmulatorDb.QueryRun<(DateTime FromDate, DateTime ToDate, string? Settings, string? Digest)>(database, "select FromDate, ToDate, SettingsJson, PositionDigestJson", runId);
         List<(int Symbol, int Side, uint Open, double? Baro1h)> positions = ReadPositions(run.Digest);
         if (positions.Count == 0)
             return new CapitalLowerStrip { Note = $"{title}: the run has no positions to find its quote coin from" };
@@ -252,8 +250,7 @@ internal sealed class CapitalLowerStrip
     {
         using var database = new CryptoDatabase();
         database.Open();
-        string? json = PositionDigest.Unpack(database.Connection.QueryFirstOrDefault<string?>(
-            "select MarketStateJson from EmulatorRun where Id = @runId", new { runId }));
+        string? json = PositionDigest.Unpack(CryptoScanner.Emulator.Engine.EmulatorDb.QueryRun<string?>(database, "select MarketStateJson", runId));
         if (string.IsNullOrEmpty(json))
             return null;
 
@@ -378,8 +375,7 @@ internal sealed class CapitalLowerStrip
 
         using var database = new CryptoDatabase();
         database.Open();
-        var run = database.Connection.QueryFirstOrDefault<(DateTime FromDate, DateTime ToDate, string? Digest)>(
-            "select FromDate, ToDate, PositionDigestJson from EmulatorRun where Id = @runId", new { runId });
+        var run = CryptoScanner.Emulator.Engine.EmulatorDb.QueryRun<(DateTime FromDate, DateTime ToDate, string? Digest)>(database, "select FromDate, ToDate, PositionDigestJson", runId);
 
         // The quote coin of the run, from the coins it traded; USDT when it has no positions
         string quote = ReadPositions(run.Digest)

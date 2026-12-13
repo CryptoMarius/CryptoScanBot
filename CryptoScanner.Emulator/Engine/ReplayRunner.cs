@@ -1,10 +1,13 @@
 using CryptoScanner.Core.Barometer;
+using CryptoScanner.Core.Context;
 using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Settings;
 using CryptoScanner.Core.Trader;
 using CryptoScanner.Core.Zones;
+
+using Dapper;
 
 using System.Diagnostics;
 
@@ -58,6 +61,23 @@ public sealed class ReplayRunner
     /// behaviour). Default is 7 days.
     /// </summary>
     public int ChunkDays { get; init; } = 7;
+
+    /// <summary>
+    /// The stored state the run goes on from (an extension, or a resume after a crash); null for a new
+    /// run. The replay then starts at the moment of the state instead of at the start of the run, with
+    /// the balances, positions, pauses, cooldowns and signals of the state instead of the start capital
+    /// (12-12-2026, see RunStateRestore).
+    /// </summary>
+    internal RunStateRestore? Resume { get; init; }
+
+    /// <summary>
+    /// Every so many months of the replayed period (on the first of the month, counted from January) the
+    /// run stores an interim state, so a crash costs at most that period (EmulatorDb.SaveCheckpoint).
+    /// 0 switches it off.
+    /// </summary>
+    //public int CheckpointMonths { get; init; } = 2;
+    // Every month since 12-12-2026: an interim state costs 4-7 s with the ZigZag in it, eight a run
+    public int CheckpointMonths { get; init; } = 1;
 
     // ───── Per-phase profiling accumulators ─────────────────────────────────────────
     // Raw Stopwatch ticks spent in each hot-loop phase, summed across every processed tick.
@@ -260,7 +280,17 @@ public sealed class ReplayRunner
         // every minute (TradeWrites); nothing reads those rows back during the run. Off again after
         // the final flush below, so whatever happens after the run writes directly as before.
         if (GlobalData.ThreadSaveObjects != null)
+        {
             GlobalData.ThreadSaveObjects.DeferTradeWrites = true;
+            // Every row of the run stays in memory (RunStore): signals, zones, positions, orders,
+            // trades, balances and the capital line. The Ids continue above the rows in the tables.
+            if (GlobalData.CurrentEmulatorRunId is int storeRunId)
+            {
+                using CryptoDatabase idDatabase = new();
+                idDatabase.Open();
+                StepTiming.Measure("start of the run store", () => RunStore.Start(idDatabase, storeRunId));
+            }
+        }
         runWall.Restart();
         try
         {
@@ -274,7 +304,9 @@ public sealed class ReplayRunner
                 throw new InvalidOperationException("1m interval not registered in GlobalData.IntervalListPeriodName.");
             oneMinuteInterval = interval1m;
 
-            CandleTime replayFrom = CandleTime.AlignFromDateTime(config.FromDate, baseInterval.Duration);
+            //CandleTime replayFrom = CandleTime.AlignFromDateTime(config.FromDate, baseInterval.Duration);
+            // A run that goes on from a stored state replays from the moment of that state
+            CandleTime replayFrom = CandleTime.AlignFromDateTime(Resume?.Time ?? config.FromDate, baseInterval.Duration);
             CandleTime replayTo = CandleTime.AlignFromDateTime(config.ToDate, baseInterval.Duration);
             // The end is exclusive (see EmulatorRunConfig.ToDate): the last base candle closes at
             // replayTo, so the day ToDate itself is not replayed. Said once, because the run label
@@ -312,7 +344,8 @@ public sealed class ReplayRunner
 
 
             // ───── Reset all transient state from any previous run ────────────────
-            ResetRunState(exchange, symbols);
+            //ResetRunState(exchange, symbols);
+            StepTiming.Measure("reset of the run state", () => ResetRunState(exchange, symbols));
             AssertCleanState(exchange, symbols);
 
             // ───── Hand out the paper-trading start capital ─────────────────────────
@@ -330,7 +363,16 @@ public sealed class ReplayRunner
             // session, after the TradingOverrides of a queue entry) IS the start, the same list the
             // scanner resets with. One place, so the amount on screen cannot differ from the amount
             // the run got. No fallback: an empty list starts the run with nothing and says so.
-            PaperAssets.ResetAssets(exchange, 0m);
+            //PaperAssets.ResetAssets(exchange, 0m);
+            //StepTiming.Measure("start capital (reset of the paper assets)", () => PaperAssets.ResetAssets(exchange, 0m));
+            // A run that goes on gets the balances it had, not the start capital
+            if (Resume != null)
+            {
+                Resume.RestoreAssets(exchange);
+                GlobalData.AddTextToLogTab($"Balances of the stored state: {exchange.Data.AssetList.Count} asset(s), no start capital handed out");
+            }
+            else
+                StepTiming.Measure("start capital (reset of the paper assets)", () => PaperAssets.ResetAssets(exchange, 0m));
             // A filled default asset list is the starting point of the run, and then this amount is
             // not used at all - worth saying, because the run label still carries it.
             //int assetDefaults = GlobalData.Settings.Trading.PaperAssetDefaults.Count;
@@ -369,7 +411,13 @@ public sealed class ReplayRunner
                 $"[base interval: {baseInterval.Name}]");
 
             // The first point of the capital line, after the warmup since 31-10-2026 (see above)
-            CaptureStartCapital(exchange, symbols, replayFrom);
+            //CaptureStartCapital(exchange, symbols, replayFrom);
+            // A run that goes on continues its capital line, and gets its positions, pauses, cooldowns
+            // and waiting signals back now that the warmup has loaded their candles
+            if (Resume != null)
+                StepTiming.Measure("state of the run put back", () => RestoreState(exchange, symbols));
+            else
+                CaptureStartCapital(exchange, symbols, replayFrom);
 
             // The volume follows the replayed day from here on, so say so - the minimum-volume check
             // is the symbol selection in practice, and a silent switch of what feeds it would make
@@ -464,10 +512,41 @@ public sealed class ReplayRunner
 
             // ───── Market state per hour, for the capital tab ───────────────────────
             marketStateRecorder = MarketStateRecorder.Create(symbols);
+            // The hours of the period before, from the run row
+            if (Resume != null && GlobalData.CurrentEmulatorRunId is int seedRunId)
+                marketStateRecorder?.Seed(ReadRunColumn(seedRunId, "MarketStateJson"), replayFrom);
+
+            // The next interim state: the first of a month counted from January, after the start
+            DateTime? nextCheckpoint = NextCheckpoint(replayFrom.ToDateTime());
+            // The close of the last minute that was traded completely: where a Stop saves the run
+            CandleTime? lastTradedClose = null;
 
             // ───── Determine chunks ─────────────────────────────────────────────────
             uint chunkMinutes = ChunkDays > 0 ? (uint)ChunkDays * 24 * 60 : 0;
-            bool useChunks = chunkMinutes > 0 && (replayTo.Minutes - replayFrom.Minutes) > chunkMinutes;
+            //bool useChunks = chunkMinutes > 0 && (replayTo.Minutes - replayFrom.Minutes) > chunkMinutes;
+            // Counted from the start of the run, also when it goes on from a stored state: the chunk
+            // boundaries are where the memory is pruned, the ZigZag lists of the trend included, so a
+            // run that goes on has to prune on the same moments as the run in one go (see ReplayChunk.Resolve)
+            CandleTime chunkOrigin = CandleTime.AlignFromDateTime(config.FromDate, baseInterval.Duration);
+            if (chunkOrigin > replayFrom)
+                chunkOrigin = replayFrom;
+            bool useChunks = chunkMinutes > 0 && (replayTo.Minutes - chunkOrigin.Minutes) > chunkMinutes;
+
+            // A run that goes on from a chunk boundary: the state was taken at the end of that chunk,
+            // before the run in one go pruned its memory there, so prune now with the same boundary.
+            if (Resume != null && useChunks && replayFrom > chunkOrigin && (replayFrom.Minutes - chunkOrigin.Minutes) % chunkMinutes == 0)
+            {
+                int prunedAtStart = 0;
+                foreach (var symbol in symbols)
+                    prunedAtStart += await CandleTools.CleanCandleDataAsync(symbol, null, interval => ChunkCutoff(replayFrom, interval));
+                GlobalData.AddTextToLogTab($"Chunk boundary {replayFrom.ToDateTime():yyyy-MM-dd HH:mm}: pruned {prunedAtStart} old candles from memory, as the run in one go did here");
+            }
+
+            // Every ZigZag built on the warmup, on the same moment for every coin (13-12-2026). Until then
+            // a coin built its ZigZag on its first signal, over whatever the memory held at that moment;
+            // see FeedAllZigZags for why they are now fed on fixed moments. A run that goes on has them
+            // back from the stored state, and this only feeds what is missing there.
+            await FeedAllZigZagsAsync(symbols, "start");
 
             EmulatorClock? emulatorClock = GlobalData.Clock as EmulatorClock;
             int processedBars = 0;
@@ -486,7 +565,8 @@ public sealed class ReplayRunner
                     break;
 
                 // See ReplayChunk for what From / LastBaseOpen / End mean and why they differ.
-                ReplayChunk chunk = ReplayChunk.Resolve(windowFrom, replayTo, chunkMinutes, baseInterval.Duration);
+                //ReplayChunk chunk = ReplayChunk.Resolve(windowFrom, replayTo, chunkMinutes, baseInterval.Duration);
+                ReplayChunk chunk = ReplayChunk.Resolve(windowFrom, replayTo, chunkMinutes, baseInterval.Duration, chunkOrigin);
                 CandleTime windowTo = chunk.LastBaseOpen;
 
                 // Advance the clock to the end of this chunk BEFORE loading its candles.
@@ -672,6 +752,16 @@ public sealed class ReplayRunner
                     // disk, and nothing else writes the run row while the loop is going.
                     SaveRunningStatsIfDue();
 
+                    // An interim state every CheckpointMonths of the replayed period, so a crash does not
+                    // cost the whole run. Here, after phase B and the capital of the day.
+                    if (nextCheckpoint is DateTime checkpointAt && closeTime.ToDateTime() >= checkpointAt)
+                    {
+                        if (closeTime < replayTo)
+                            SaveCheckpoint(exchange, symbols, config.ToDate);
+                        nextCheckpoint = NextCheckpoint(closeTime.ToDateTime());
+                    }
+                    lastTradedClose = closeTime;
+
                     processedBars += ticksThisMinute.Count;
                     // In long: 100 x processedBars passes int.MaxValue from 21,5 million bars on, which
                     // a run of 121 coins over 273 days (47,6 million) reaches at 45% - the percentage
@@ -729,6 +819,11 @@ public sealed class ReplayRunner
                     // scanner that does run this sits at 600-900 MB. The pivot lists mattered just as
                     // much for speed: ZoneDlz walks the whole list on every recalculation, and in a
                     // seven-month replay that list only ever grew.
+                    // First every ZigZag the candles of this chunk, while they are all still here
+                    // (13-12-2026): the prune below would otherwise take the candles of a quiet coin
+                    // away before its trend was ever asked for.
+                    await FeedAllZigZagsAsync(symbols, $"chunk {chunkIndex}");
+
                     int pruned = 0;
                     foreach (var symbol in symbols)
                         pruned += await CandleTools.CleanCandleDataAsync(symbol, null, CutoffFor);
@@ -746,10 +841,44 @@ public sealed class ReplayRunner
                 windowFrom = useChunks ? chunk.NextFrom : replayTo;
             }
 
+            // A Stop saves the run as it is, as an interim state, so the next start of the queue goes on
+            // from here instead of from the last interim state (12-12-2026). The loop only breaks
+            // between two minutes, so the state is whole. Before the capital of the end below: that one
+            // would overwrite the capital of this day, which a run that goes on takes at the start of the day.
+            if (ct.IsCancellationRequested && lastTradedClose is CandleTime stoppedAt && stoppedAt < replayTo
+                && GlobalData.CurrentEmulatorRunId != null)
+            {
+                // A Stop during the loading of a chunk leaves the clock on the end of that chunk
+                if (emulatorClock != null)
+                    emulatorClock.UtcNow = stoppedAt.ToDateTime();
+                SaveCheckpoint(exchange, symbols, config.ToDate);
+            }
+
             // The last point of the capital line: the balances as the run leaves them. The clock is
             // still on the last replayed minute here - FinishRun puts it back on real time - so this
             // overwrites the snapshot of that day with the end result of the run.
             AssetSnapshotTools.Capture(exchange, GlobalData.Clock.UtcNow);
+
+            // The state the run ends with, so it can be extended later (RunStateSnapshot). Only read
+            // here, after the last minute was traded; a failure is logged and never stops the run.
+            try
+            {
+                //if (GlobalData.CurrentEmulatorRunId is int runStateRunId)
+                //    StepTiming.Measure("run state at the end", () => RunStateSnapshot.Save(runStateRunId,
+                //        RunStateSnapshot.Build(exchange, symbols, GlobalData.Clock.UtcNow, ct.IsCancellationRequested)));
+                // Since 12-12-2026 with what the run store holds, and written by FinishRun together with
+                // the run row, in one transaction
+                // The ZigZags up to the last minute first, as every stored state (see FeedAllZigZags)
+                if (GlobalData.CurrentEmulatorRunId != null)
+                    await FeedAllZigZagsAsync(symbols, "end");
+                if (GlobalData.CurrentEmulatorRunId != null)
+                    EmulatorDb.PendingRunState = StepTiming.Measure("run state at the end", () => RunStateSnapshot.Build(exchange, symbols,
+                        GlobalData.Clock.UtcNow, ct.IsCancellationRequested, RunStore.CaptureState(), target: null));
+            }
+            catch (Exception ex)
+            {
+                GlobalData.AddErrorToLogTab($"Run state at the end not saved: {ex.Message}");
+            }
 
             Progress?.Report(new ReplayProgress(100));
 
@@ -772,8 +901,11 @@ public sealed class ReplayRunner
             // FinishRun, which reads the row fresh and so keeps this column.
             try
             {
-                if (GlobalData.CurrentEmulatorRunId is int marketStateRunId)
-                    marketStateRecorder?.Save(marketStateRunId);
+                //if (GlobalData.CurrentEmulatorRunId is int marketStateRunId)
+                //    StepTiming.Measure("market state per hour", () => marketStateRecorder?.Save(marketStateRunId));
+                // Written by FinishRun together with the run row since 12-12-2026
+                if (GlobalData.CurrentEmulatorRunId != null)
+                    EmulatorDb.PendingMarketState = StepTiming.Measure("market state per hour", () => marketStateRecorder?.ToJson());
             }
             catch (Exception ex)
             {
@@ -782,13 +914,130 @@ public sealed class ReplayRunner
             marketStateRecorder = null;
             // What the trader queued after the last phase B (a stop, funding on a quiet last minute)
             // still has to reach the database before the digest of the run is read from it.
+            // Since 11-12-2026 the rows stay in memory (RunStore): the flush gives them their Ids, and
+            // Close reduces the positions still open; FinishRun reads the result from there.
             if (GlobalData.ThreadSaveObjects != null)
             {
-                GlobalData.ThreadSaveObjects.Flush();
+                StepTiming.Measure("last flush", GlobalData.ThreadSaveObjects.Flush);
                 GlobalData.ThreadSaveObjects.DeferTradeWrites = false;
             }
+            StepTiming.Measure("close of the run store", RunStore.Close);
             LogPhaseTimings();
             PipelineProfiler.Enabled = false;
+        }
+    }
+
+
+    /// <summary>
+    /// Put the stored state back after the warmup (see <see cref="Resume"/>): the positions and the rest
+    /// of the trading state, then the run store with the tally of the closed positions, the capital line
+    /// and the digest rows from the run row.
+    /// </summary>
+    private void RestoreState(CryptoScanner.Core.Model.CryptoExchange exchange, List<CryptoSymbol> symbols)
+    {
+        RunStateRestore resume = Resume!;
+        int runId = GlobalData.CurrentEmulatorRunId ?? throw new InvalidOperationException("No run to go on with");
+        List<CryptoPosition> positions = resume.RestoreTrading(exchange, symbols);
+        List<string> digestRows = RunStateRestore.DigestRowsOfClosedPositions(ReadRunColumn(runId, "PositionDigestJson"), positions);
+        // Before the run store, so the Ids of the zones count in its counters as well
+        string memory = resume.RestoreMemory(symbols, runId);
+        RunStore.Resume(resume.Store, digestRows, positions, resume.HighestIds);
+        //GlobalData.AddTextToLogTab($"State of {resume.Time:yyyy-MM-dd HH:mm} put back: {positions.Count} position(s), " +
+        //    $"{resume.Store.Tally.Count} closed position(s) counted before, {resume.Store.Snapshots.Count} capital line row(s). " +
+        //    "Indicators, trend, zones, barometer and market state start from the warmup; what a strategy keeps of its own starts empty");
+        //GlobalData.AddTextToLogTab($"State of {resume.Time:yyyy-MM-dd HH:mm} put back: {positions.Count} position(s), " +
+        //    $"{resume.Store.Tally.Count} closed position(s) counted before, {resume.Store.Snapshots.Count} capital line row(s); {memory}. " +
+        //    "Indicators, trend and their pivots, barometer and market state start from the warmup");
+        GlobalData.AddTextToLogTab($"State of {resume.Time:yyyy-MM-dd HH:mm} put back: {positions.Count} position(s), " +
+            $"{resume.Store.Tally.Count} closed position(s) counted before, {resume.Store.Snapshots.Count} capital line row(s); {memory}. " +
+            "Indicators, barometer and market state start from the warmup");
+    }
+
+
+    private static string? ReadRunColumn(int runId, string column)
+    {
+        using CryptoDatabase database = new();
+        database.Open();
+        return database.Connection.QueryFirstOrDefault<string?>($"select {column} from EmulatorRun where Id = @runId", new { runId });
+    }
+
+
+    /// <summary>
+    /// The prune boundary of <paramref name="interval"/> for a chunk that ends on <paramref name="end"/>:
+    /// the same arithmetic as CutoffFor in the chunk loop, for the prune at the start of a run that goes on.
+    /// </summary>
+    private static CandleTime ChunkCutoff(CandleTime end, CryptoInterval interval)
+    {
+        int keepDepth = IndicatorWarmup.WarmupDepth(interval);
+        uint cutoffMinutes = end.Minutes - (uint)keepDepth * interval.Duration;
+        return new CandleTime(cutoffMinutes - cutoffMinutes % interval.Duration);
+    }
+
+
+    /// <summary>
+    /// Bring every ZigZag of every coin up to the newest candle it holds (13-12-2026).
+    /// <para>
+    /// The live scanner feeds the ZigZag of every coin every thirty seconds, because the barometer measures
+    /// the market trend over all of them. The emulator reads that market trend back from the stored
+    /// barometer series instead (BarometerReplay), so a coin was only fed when it gave a signal. At a chunk
+    /// boundary the memory is pruned to the warmup depth, and the candles of a coin that stayed quiet longer
+    /// than that were gone before its ZigZag had seen them: its ZigZag jumped over them, which live never
+    /// does, and a run that goes on from a stored state could not rebuild it (run 2838, 237 of 3.565
+    /// indicators refused). Fed here at the start, before every prune and before every stored state, the
+    /// ZigZag sees every candle. Feeding in more pieces gives the same indicator as feeding in one go
+    /// (ZigZagIndicatorStateTests), so the extra moments change nothing else.
+    /// </para>
+    /// </summary>
+    private static async Task FeedAllZigZagsAsync(List<CryptoSymbol> symbols, string moment)
+    {
+        long start = Stopwatch.GetTimestamp();
+        int fed = 0;
+        // Every coin on its own: a ZigZag only reads the candles of its own coin
+        await Parallel.ForEachAsync(symbols, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
+            async (symbol, _) => Interlocked.Add(ref fed, await Core.Trend.SymbolTrend.FeedAllZigZagsAsync(symbol)));
+        double seconds = Stopwatch.GetElapsedTime(start).TotalSeconds;
+        GlobalData.AddTextToLogTab($"ZigZags fed ({moment}): {fed} indicators in {seconds:F1}s");
+    }
+
+
+    /// <summary>The first of a month after <paramref name="after"/> on which an interim state is due; null when switched off.</summary>
+    private DateTime? NextCheckpoint(DateTime after) => NextCheckpoint(after, CheckpointMonths);
+
+
+    /// <summary>The first of a month after <paramref name="after"/>, every <paramref name="months"/> counted from January.</summary>
+    internal static DateTime? NextCheckpoint(DateTime after, int months)
+    {
+        if (months <= 0)
+            return null;
+        DateTime month = new(after.Year, after.Month, 1, 0, 0, 0, after.Kind);
+        do
+            month = month.AddMonths(1);
+        while ((month.Month - 1) % months != 0);
+        return month;
+    }
+
+
+    /// <summary>The interim state of right now, with the run row, in one transaction (EmulatorDb.SaveCheckpoint).</summary>
+    private void SaveCheckpoint(CryptoScanner.Core.Model.CryptoExchange exchange, List<CryptoSymbol> symbols, DateTime target)
+    {
+        try
+        {
+            // The ZigZags up to this minute first, so the stored state holds every candle they have to
+            // have seen and a run that goes on from here needs none of the candles that leave memory
+            FeedAllZigZagsAsync(symbols, "interim state").GetAwaiter().GetResult();
+
+            StepTiming.Measure("interim state", () =>
+            {
+                DateTime at = GlobalData.Clock.UtcNow;
+                string state = RunStateSnapshot.Build(exchange, symbols, at, stopped: false, RunStore.CaptureState(), target)
+                    ?? throw new InvalidOperationException("the state is empty");
+                EmulatorDb.SaveCheckpoint(at, state, marketStateRecorder?.ToJson());
+            });
+        }
+        catch (Exception ex)
+        {
+            // An interim state is insurance; the run goes on without it
+            GlobalData.AddErrorToLogTab($"Interim state not saved: {ex.Message}");
         }
     }
 

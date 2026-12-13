@@ -132,6 +132,22 @@ public class BandLevelsTests
     }
 
 
+    /// <summary>
+    /// The maximum (12-12-2026): a band of 80..120 puts 75% at 110, 12.5% above an entry of 97.78. With a
+    /// maximum of 2% the take profit is 2%; a level under the maximum is left alone, 0 means no maximum,
+    /// and where minimum and maximum cross the maximum wins.
+    /// </summary>
+    [TestMethod]
+    public void TakeProfitNeverFurtherThanTheMaximum()
+    {
+        Assert.AreEqual(12.4974m, BandLevels.TakeProfitPercentage(CryptoTradeSide.Long, 97.78m, 80m, 120m, 75m, 0.5m, 0m));
+        Assert.AreEqual(2m, BandLevels.TakeProfitPercentage(CryptoTradeSide.Long, 97.78m, 80m, 120m, 75m, 0.5m, 2m));
+        Assert.AreEqual(2m, BandLevels.TakeProfitPercentage(CryptoTradeSide.Short, 102m, 80m, 120m, 75m, 0.5m, 2m));
+        Assert.AreEqual(2.0408m, BandLevels.TakeProfitPercentage(CryptoTradeSide.Long, 98m, 96m, 104m, 50m, 0.5m, 3m));
+        Assert.AreEqual(0.4m, BandLevels.TakeProfitPercentage(CryptoTradeSide.Long, 99.8m, 96m, 104m, 50m, 0.5m, 0.4m));
+    }
+
+
     [TestMethod]
     public void TakeProfitWithoutABandOrLevelIsNull()
     {

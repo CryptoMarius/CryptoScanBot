@@ -135,7 +135,11 @@ internal sealed class BarometerReplay
         // Since 06-12-2026 the volume that decides which coins take part rolls over the last 24 hours
         // (EmulatorVolume.ApplyRollingVolume) instead of yesterday's daily candle: another set of coins
         // per hour, so a series measured before is measured again once.
-        return $"volume={quoteData.MinimalVolume};volume24=rolling;{TrendMarkerPart()}coins={string.Join(",", names)}";
+        //return $"volume={quoteData.MinimalVolume};volume24=rolling;{TrendMarkerPart()}coins={string.Join(",", names)}";
+        // Since 13-12-2026 the emulator keeps the candle depth of the live scanner (IndicatorWarmup.WarmupDepth,
+        // 500 instead of 270), and the ZigZag behind the market trend is trimmed to that depth, so the market
+        // trend of a series measured before is measured again once.
+        return $"volume={quoteData.MinimalVolume};volume24=rolling;depth={CandleTools.CandleCountFetch};{TrendMarkerPart()}coins={string.Join(",", names)}";
     }
 
 

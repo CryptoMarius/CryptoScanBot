@@ -6,8 +6,8 @@
    ConfigurationWindow shows under the "Exchange" tab. The fields Avalonia does not show
    (TradingAppInternExtern, DefaultInterval, SoundTradeNotification) are kept in the code block so the settings keep loading and saving,
    but are not rendered — the same approach Avalonia itself uses with IsVisible="false". *@
-@* column-flow.js fills the columns like a newspaper page (the twin of the Avalonia ColumnFlowPanel):
-   with less width only the number of columns changes, never the order. *@
+@* column-flow.js places them next to and under each other in
+     this order. *@
 <div class="column-flow">
 
     <div class="settings-group">

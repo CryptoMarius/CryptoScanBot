@@ -1,28 +1,23 @@
-// Column layout for the group boxes of a settings tab, the Photino twin of the Avalonia
-// ColumnFlowPanel (CryptoScanner.Config/Controls/ColumnFlowPanel.cs) - keep the rules the same.
+// Layout for the group boxes of a settings tab, the Photino twin of the Avalonia ColumnFlowPanel
+// (CryptoScanner.Config/Controls/ColumnFlowPanel.cs) - keep the rules the same.
 //
-// The blocks are filled in columns like a newspaper page: down the first column, then on to the
-// next one. The reading order never changes; the width only decides how many columns there are and
-// where a column breaks. A flex-wrap row moves the last box of a row to the start of the next row
-// when the width shrinks, which made the boxes land in illogical places.
-// The highest number of columns that fits in the width is used, and of that number the places to
-// break that give the lowest height. A column is as wide as its widest block,
-// blocks keep their own width and sit on the left. At most data-max-columns columns are used
-// (2 when the container does not say). Inside a column, consecutive blocks that fit next to each
-// other within the width of the column (the width of its widest block) share a row, left to right:
-// two small boxes above a wide one sit side by side instead of under each other.
+// The boxes are placed neatly next to and under each other, in document order. A block goes next to
+// the previous box when there is room, or under the boxes of the line the previous box is on, never
+// left of where that line starts; or at the left side under every box of that line, which starts a
+// new line. When it fits nowhere, it starts a new line at the left side under everything. A block
+// never goes higher than the block before it, so the boxes read in their order, left to right and
+// top to bottom. Of all the ways to place the blocks like that, the one with the lowest total height
+// is used (of equally high ones the one that places the blocks highest and most to the left first).
 //
-// Consecutive children with the same data-flow-group form one block: they stay together, in their
-// order, in one column (the group boxes of one strategy).
+// Consecutive children with the same data-flow-group form one block: they stay together, under each
+// other, in their order (the group boxes of one strategy).
 //
-// Usage: give the container the class column-flow (and data-max-columns when it may use more than
-// 2 columns). Every such element on the page is attached automatically, also when Blazor renders it
-// later; a screen only puts its group boxes in their logical order. window.columnFlow.attach(element)
-// still works and is idempotent.
+// Usage: give the container the class column-flow. Every such element on the page is attached
+// automatically, also when Blazor renders it later; a screen only puts its group boxes in their
+// logical order. window.columnFlow.attach(element) still works and is idempotent.
 (function () {
     const COLUMN_SPACING = 10;
     const ROW_SPACING = 14;
-    const DEFAULT_MAX_COLUMNS = 2;
 
     function blocksOf(container) {
         const blocks = [];
@@ -50,69 +45,90 @@
         };
     }
 
-    // Stacks the blocks from start up to (not including) end in one column as wide as the widest of
-    // them: a block that still fits next to the previous one on its row goes there, otherwise it
-    // starts a new row. Returns the height; fills offsets ({x, y} per block) when given.
-    function columnHeight(sizes, start, end, offsets) {
-        let columnWidth = 0;
-        for (let i = start; i < end; i++)
-            columnWidth = Math.max(columnWidth, sizes[i].width);
+    // Number of partial layouts kept per step of the search; plenty for the tens of boxes on a tab.
+    const BEAM_WIDTH = 128;
 
-        let rowTop = 0, rowHeight = 0, rowRight = 0;
-        for (let i = start; i < end; i++) {
-            const size = sizes[i];
-            let x;
-            if (i > start && rowRight + COLUMN_SPACING + size.width <= columnWidth + 0.5) {
-                x = rowRight + COLUMN_SPACING;
-                rowHeight = Math.max(rowHeight, size.height);
-            }
-            else {
-                if (i > start)
-                    rowTop += rowHeight + ROW_SPACING;
-                x = 0;
-                rowHeight = size.height;
-            }
-            rowRight = x + size.width;
-            if (offsets)
-                offsets[i] = { x, y: rowTop };
+    // The places a block of this size may go in a partial layout.
+    function candidates(state, size, availableWidth) {
+        const placed = state.placed;
+        if (placed.length === 0)
+            return [{ x: 0, y: 0 }];
+        const result = [];
+        const previousTop = placed[placed.length - 1].y;
+
+        // On the current line: at its start, or right next to a box that is not left of it.
+        const xs = [state.lineLeft, ...placed.map(r => r.x + r.width + COLUMN_SPACING).filter(x => x >= state.lineLeft)];
+        for (const x of [...new Set(xs)]) {
+            if (x + size.width > availableWidth + 0.5)
+                continue;
+            // Under every box that overlaps this horizontal range, and never higher than the box
+            // before it.
+            let y = previousTop;
+            for (const r of placed)
+                if (r.x < x + size.width && x < r.x + r.width)
+                    y = Math.max(y, r.y + r.height + ROW_SPACING);
+            result.push({ x, y });
         }
-        return rowTop + rowHeight;
+
+        // A new line at the left side, under every box of the current line.
+        if (state.lineLeft > 0 && size.width <= availableWidth + 0.5) {
+            let y = previousTop;
+            placed.forEach((r, j) => {
+                if (j >= state.lineStart || r.x < size.width)
+                    y = Math.max(y, r.y + r.height + ROW_SPACING);
+            });
+            result.push({ x: 0, y });
+        }
+
+        // Nowhere else: a new line at the left side, under everything.
+        if (result.length === 0)
+            result.push({ x: 0, y: state.height + ROW_SPACING });
+        return result;
     }
 
-    // Tries every way to cut the blocks, in their order, into columnCount columns (every column at
-    // least one block) and keeps the lowest one that fits in the available width.
-    function split(sizes, columnCount, availableWidth, column, start, widthSoFar, heightSoFar, columnOf, best) {
-        const count = sizes.length;
-        const columnsLeft = columnCount - column;
-        // The last column takes the rest; the others leave at least one block for every column after them.
-        const minEnd = columnsLeft === 1 ? count : start + 1;
-        const maxEnd = columnsLeft === 1 ? count : count - (columnsLeft - 1);
-
-        let width = 0;
-        for (let end = start + 1; end <= maxEnd; end++) {
-            width = Math.max(width, sizes[end - 1].width);
-            if (end < minEnd)
-                continue;
-
-            const totalWidth = widthSoFar + (column > 0 ? COLUMN_SPACING : 0) + width;
-            if (totalWidth > availableWidth + 0.5)
-                break; // a wider column will not fit either
-
-            const height = Math.max(heightSoFar, columnHeight(sizes, start, end));
-            if (height >= best.height - 0.5)
-                continue; // this column alone is already too high
-
-            for (let i = start; i < end; i++)
-                columnOf[i] = column;
-
-            if (columnsLeft === 1) {
-                best.columnOf = columnOf.slice();
-                best.height = height;
-                best.columnCount = columnCount;
-            }
-            else
-                split(sizes, columnCount, availableWidth, column + 1, end, totalWidth, height, columnOf, best);
+    function extend(state, size, position) {
+        const placed = [...state.placed, { x: position.x, y: position.y, width: size.width, height: size.height }];
+        let lineLeft = state.lineLeft, lineStart = state.lineStart;
+        // A box that is not right next to the previous one starts a new line.
+        const previous = state.placed[state.placed.length - 1];
+        if (!previous || Math.abs(position.y - previous.y) > 0.5 || position.x < previous.x + previous.width) {
+            lineLeft = position.x;
+            lineStart = placed.length - 1;
         }
+        // Earlier boxes weigh more, so the first boxes get the highest and leftmost places.
+        const score = state.score + (position.y * 4 + position.x) / placed.length;
+        return { placed, lineLeft, lineStart, height: Math.max(state.height, position.y + size.height), score };
+    }
+
+    // The top left corner of every block ({x, y}) and the size of the whole layout.
+    function place(sizes, availableWidth) {
+        let states = [{ placed: [], lineLeft: 0, lineStart: 0, height: 0, score: 0 }];
+        for (const size of sizes) {
+            const next = [];
+            for (const state of states)
+                for (const position of candidates(state, size, availableWidth))
+                    next.push(extend(state, size, position));
+            // The lowest layouts first; of equally high ones the one with its boxes highest and most
+            // to the left. Identical layouts reached in different ways are kept once.
+            next.sort((a, b) => (Math.round(a.height) - Math.round(b.height)) || (a.score - b.score));
+            const seen = new Set();
+            states = [];
+            for (const state of next) {
+                const key = state.placed.map(r => Math.round(r.x) + ',' + Math.round(r.y)).join(';');
+                if (seen.has(key))
+                    continue;
+                seen.add(key);
+                states.push(state);
+                if (states.length >= BEAM_WIDTH)
+                    break;
+            }
+        }
+        const best = states[0];
+        return {
+            positions: best.placed.map(r => ({ x: r.x, y: r.y })),
+            width: best.placed.reduce((w, r) => Math.max(w, r.x + r.width), 0),
+            height: best.height
+        };
     }
 
     function layout(container) {
@@ -143,40 +159,10 @@
             return;
         }
 
-        // The most columns first: the first number of columns that fits wins. One column always
-        // works, even when a block is wider than the dialog.
-        const maxColumns = parseInt(container.dataset.maxColumns, 10) || DEFAULT_MAX_COLUMNS;
-        const columnOf = new Array(sizes.length).fill(0);
-        let best = { columnOf: new Array(sizes.length).fill(0), height: 0, columnCount: 1 };
-        for (let columnCount = Math.min(sizes.length, maxColumns); columnCount >= 2; columnCount--) {
-            const candidate = { columnOf: null, height: Infinity, columnCount: 0 };
-            split(sizes, columnCount, availableWidth, 0, 0, 0, 0, columnOf, candidate);
-            if (candidate.columnCount > 0) {
-                best = candidate;
-                break;
-            }
-        }
-
-        const widths = new Array(best.columnCount).fill(0);
-        sizes.forEach((size, i) => widths[best.columnOf[i]] = Math.max(widths[best.columnOf[i]], size.width));
-        const lefts = [0];
-        for (let c = 1; c < best.columnCount; c++)
-            lefts.push(lefts[c - 1] + widths[c - 1] + COLUMN_SPACING);
-
-        // The blocks of a column are consecutive, so every column is one range.
-        const offsets = new Array(sizes.length);
-        let height = 0;
-        for (let start = 0; start < sizes.length;) {
-            let end = start;
-            while (end < sizes.length && best.columnOf[end] === best.columnOf[start])
-                end++;
-            height = Math.max(height, columnHeight(sizes, start, end, offsets));
-            start = end;
-        }
-
+        const result = place(sizes, availableWidth);
         blocks.forEach((block, i) => {
-            const left = lefts[best.columnOf[i]] + offsets[i].x;
-            let top = offsets[i].y;
+            const left = result.positions[i].x;
+            let top = result.positions[i].y;
             for (const el of block.elements) {
                 // left/top place the margin box; the margin itself is added by the browser.
                 el.style.left = left + 'px';
@@ -185,6 +171,7 @@
             }
         });
 
+        const height = result.height;
         container.style.height = Math.max(0, height) + 'px';
     }
 

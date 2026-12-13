@@ -104,6 +104,16 @@ public static class BandLevels
     /// </summary>
     public static decimal? TakeProfitPercentage(CryptoTradeSide side, decimal price, decimal lower, decimal upper,
         decimal bandPercentage, decimal minimumPercentage)
+        => TakeProfitPercentage(side, price, lower, upper, bandPercentage, minimumPercentage, 0m);
+
+
+    /// <summary>
+    /// As above, and never further than <paramref name="maximumPercentage"/> (0 = no maximum). When the
+    /// maximum lies under the minimum the maximum wins: it is the one that is set to keep a take profit
+    /// reachable (12-12-2026).
+    /// </summary>
+    public static decimal? TakeProfitPercentage(CryptoTradeSide side, decimal price, decimal lower, decimal upper,
+        decimal bandPercentage, decimal minimumPercentage, decimal maximumPercentage)
     {
         if (bandPercentage <= 0 || price <= 0 || upper <= lower)
             return null;
@@ -115,18 +125,28 @@ public static class BandLevels
         decimal distance = side == CryptoTradeSide.Long
             ? (level / price - 1m) * 100m
             : (1m - level / price) * 100m;
-        return Math.Round(Math.Max(minimumPercentage, distance), 4);
+        //return Math.Round(Math.Max(minimumPercentage, distance), 4);
+        decimal result = Math.Max(minimumPercentage, distance);
+        if (maximumPercentage > 0 && result > maximumPercentage)
+            result = maximumPercentage;
+        return Math.Round(result, 4);
     }
 
 
-    /// <summary>The take profit of the trading settings on the band of <paramref name="data"/>, see <see cref="TakeProfitPercentage"/>.</summary>
+    /// <summary>
+    /// The take profit of the trading settings on the band of <paramref name="data"/>, see <see cref="TakeProfitPercentage"/>.
+    /// <paramref name="withMaximum"/> false leaves Trading.TakeProfitMaximumPercentage out: the safety net
+    /// Altrady gets for a moving take profit is the opposite band itself.
+    /// </summary>
     public static decimal? TakeProfitPercentage(SettingsTrading trading, CryptoTradeSide side, decimal price, Model.CryptoData? data,
-        decimal bandPercentage)
+        decimal bandPercentage, bool withMaximum = true)
     {
         if (data?.Sma20 == null || data.BollingerBandsDeviation == null)
             return null;
         decimal lower = (decimal)(data.Sma20.Value - data.BollingerBandsDeviation.Value);
         decimal upper = (decimal)(data.Sma20.Value + data.BollingerBandsDeviation.Value);
-        return TakeProfitPercentage(side, price, lower, upper, bandPercentage, trading.TakeProfitMinimumPercentage);
+        //return TakeProfitPercentage(side, price, lower, upper, bandPercentage, trading.TakeProfitMinimumPercentage);
+        return TakeProfitPercentage(side, price, lower, upper, bandPercentage, trading.TakeProfitMinimumPercentage,
+            withMaximum ? trading.TakeProfitMaximumPercentage : 0m);
     }
 }

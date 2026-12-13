@@ -50,7 +50,9 @@ public static class FundingTools
         position.Funding += amount;
         TradeTools.CalculateProfitAndBreakEvenPrice(position);
         PaperAssets.BookFunding(position.Exchange, position.Symbol, amount, $"position={position.Id}");
-        GlobalData.ThreadSaveObjects?.AddToQueue(position);
+        // A position the emulator keeps in memory needs no write (RunStore)
+        if (!RunStore.Holds(position))
+            GlobalData.ThreadSaveObjects?.AddToQueue(position);
 
         string quote = position.Symbol.Quote;
         ScannerLog.Logger.Trace($"{position.Symbol.Name} position={position.Id} {position.Side} funding {rate.FundingTime:yyyy-MM-dd HH:mm} "

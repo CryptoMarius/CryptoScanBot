@@ -8,7 +8,8 @@ namespace CryptoScanner.Core.Context;
 public class DatabaseMigration
 {
     // Latest and greatest database version
-    public readonly static int CurrentDatabaseVersion = 119;
+    //public readonly static int CurrentDatabaseVersion = 120;
+    public readonly static int CurrentDatabaseVersion = 121;
 
 
     /// <summary>
@@ -2849,6 +2850,73 @@ public class DatabaseMigration
             version.Version += 1;
             database.Connection.Update(version, transaction);
             transaction.Commit();
+        }
+
+
+        // Version 120 (11-12-2026): the state of an emulator run at its end (open positions with their
+        // parts, steps, orders and trades, balances, pause rules, cooldowns, waiting signals), so a run
+        // can later be extended with a new period. Null for every existing run: never captured.
+        if (CurrentVersion > version.Version && version.Version == 119)
+        {
+            using var transaction = database.BeginTransaction();
+
+            try { database.Connection.Execute("alter table EmulatorRun add RunStateJson TEXT NULL", transaction); } catch { } // ignore
+
+            // update version
+            version.Version += 1;
+            database.Connection.Update(version, transaction);
+            transaction.Commit();
+        }
+
+
+        // Version 121 (12-12-2026): the table EmulatorRun rebuilt with its large text columns last, plus
+        // the start capital, the asset-management switch and the number of quote coins as columns of
+        // their own (EmulatorRunTable). The columns added after 04-10-2026 sat behind the position
+        // digest and the market state, so every read of the Results grid walked about a megabyte per run.
+        // The usual rebuild of SQLite (create, copy, drop, rename) with the foreign keys off: with them
+        // on, dropping the old table would take the rows that point to it along.
+        if (CurrentVersion > version.Version && version.Version == 120)
+        {
+            bool foreignKeys = database.Connection.ExecuteScalar<long>("PRAGMA foreign_keys") == 1;
+            database.Connection.Execute("PRAGMA foreign_keys = OFF");
+            try
+            {
+                using var transaction = database.BeginTransaction();
+
+                long? sequence = database.Connection.ExecuteScalar<long?>(
+                    "select seq from sqlite_sequence where name = 'EmulatorRun'", transaction: transaction);
+                HashSet<string> existing = new(database.Connection.Query<string>(
+                    "select name from pragma_table_info('EmulatorRun')", transaction: transaction), StringComparer.OrdinalIgnoreCase);
+                string columns = string.Join(", ", EmulatorRunTable.ColumnNames.Where(existing.Contains));
+
+                database.Connection.Execute("DROP TABLE IF EXISTS EmulatorRun_new", transaction: transaction);
+                database.Connection.Execute(EmulatorRunTable.CreateSql("EmulatorRun_new"), transaction: transaction);
+                int copied = database.Connection.Execute(
+                    $"insert into EmulatorRun_new ({columns}) select {columns} from EmulatorRun", transaction: transaction);
+                database.Connection.Execute("DROP TABLE EmulatorRun", transaction: transaction);
+                database.Connection.Execute("ALTER TABLE EmulatorRun_new RENAME TO EmulatorRun", transaction: transaction);
+                database.Connection.Execute("CREATE INDEX IF NOT EXISTS IdxEmulatorRunId ON EmulatorRun(Id)", transaction: transaction);
+                // The next run must not get the Id of a run that was deleted
+                if (sequence != null)
+                {
+                    database.Connection.Execute("delete from sqlite_sequence where name = 'EmulatorRun'", transaction: transaction);
+                    database.Connection.Execute("insert into sqlite_sequence (name, seq) values ('EmulatorRun', @sequence)",
+                        new { sequence }, transaction);
+                }
+                database.Connection.Execute(EmulatorRunTable.FillDerivedSql, transaction: transaction);
+
+                if (copied > 0)
+                    GlobalData.AddTextToLogTab($"Database version 121: table EmulatorRun rebuilt with the large columns last ({copied} run(s))");
+
+                // update version
+                version.Version += 1;
+                database.Connection.Update(version, transaction);
+                transaction.Commit();
+            }
+            finally
+            {
+                database.Connection.Execute($"PRAGMA foreign_keys = {(foreignKeys ? "ON" : "OFF")}");
+            }
         }
 
 

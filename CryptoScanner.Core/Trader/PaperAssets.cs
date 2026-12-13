@@ -174,13 +174,7 @@ public class PaperAssets
             };
             activeExchange.Data.AssetList.TryAdd(asset.Name, asset);
 
-            using CryptoDatabase database = new();
-            database.Open();
-
-            if (asset.Id == 0)
-                database.Connection.Insert(asset);
-            else
-                database.Connection.Update(asset);
+            SaveCreatedAsset(asset);
 
             // Money that appears without a trade behind it, so the capital line can tell the start
             // capital apart from something that was earned.
@@ -195,18 +189,33 @@ public class PaperAssets
             asset.Total = defaultTotal;
             asset.Free = defaultTotal;
 
-            using CryptoDatabase database = new();
-            database.Open();
-
-            if (asset.Id == 0)
-                database.Connection.Insert(asset);
-            else
-                database.Connection.Update(asset);
+            SaveCreatedAsset(asset);
 
             AssetAdjustmentTools.Record(activeExchange, asset.Name, 0, defaultTotal,
                 CryptoAssetAdjustmentReason.StartCapital);
         }
         return asset;
+    }
+
+    /// <summary>
+    /// The row of an asset that got its start capital: in the table, or in memory during an emulator
+    /// run (RunStore, 11-12-2026).
+    /// </summary>
+    private static void SaveCreatedAsset(CryptoAsset asset)
+    {
+        if (RunStore.Holds(asset))
+        {
+            RunStore.Save(asset);
+            return;
+        }
+
+        using CryptoDatabase database = new();
+        database.Open();
+
+        if (asset.Id == 0)
+            database.Connection.Insert(asset);
+        else
+            database.Connection.Update(asset);
     }
 
     internal static CryptoAsset FindOrCreateAsset(Model.CryptoExchange activeExchange, string name)
@@ -657,11 +666,22 @@ public class PaperAssets
     /// </summary>
     internal static void WriteDeferredAsset(CryptoDatabase database, SqliteTransaction transaction, CryptoAsset asset)
     {
-        bool held = GlobalData.ExchangeListId.TryGetValue(asset.ExchangeId, out Model.CryptoExchange? exchange)
-            && exchange.Data.AssetList.TryGetValue(asset.Name, out CryptoAsset? current)
-            && ReferenceEquals(current, asset);
+        //bool held = GlobalData.ExchangeListId.TryGetValue(asset.ExchangeId, out Model.CryptoExchange? exchange)
+        //    && exchange.Data.AssetList.TryGetValue(asset.Name, out CryptoAsset? current)
+        //    && ReferenceEquals(current, asset);
+        bool held = IsHeld(asset);
         WriteAsset(database, transaction, asset, !held);
     }
+
+
+    /// <summary>
+    /// Whether this asset object is still the balance of its coin in the asset list: it may have been
+    /// dropped since it was queued, or a new object with the same name may have taken its place.
+    /// </summary>
+    internal static bool IsHeld(CryptoAsset asset) =>
+        GlobalData.ExchangeListId.TryGetValue(asset.ExchangeId, out Model.CryptoExchange? exchange)
+        && exchange.Data.AssetList.TryGetValue(asset.Name, out CryptoAsset? current)
+        && ReferenceEquals(current, asset);
 
     /// <summary>
     /// The rows of these assets after a change: in one transaction, or in the emulator at the end of

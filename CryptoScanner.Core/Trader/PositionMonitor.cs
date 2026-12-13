@@ -85,10 +85,26 @@ public class PositionMonitor : IDisposable
     /// </summary>
     private void UpdateRow<T>(T entity) where T : class
     {
+        // A row the emulator keeps in memory needs no write (RunStore)
+        if (RunStore.Holds(entity))
+            return;
         if (TradeWrites.Deferred)
             GlobalData.ThreadSaveObjects!.Defer(entity);
         else
             Database.Connection.Update(entity);
+    }
+
+
+    /// <summary>
+    /// A new position, part or step. In the emulator it only gets its Id here (RunStore), again
+    /// without opening the connection of this monitor.
+    /// </summary>
+    private void InsertRow<T>(T entity) where T : class
+    {
+        if (RunStore.Holds(entity))
+            RunStore.Insert(entity);
+        else
+            Database.Connection.Insert(entity);
     }
 
 
@@ -986,7 +1002,7 @@ public class PositionMonitor : IDisposable
             // Held back from the free balance until the entry order is on the book,
             // so a position created on another symbol in the meantime cannot spend it
             position.PlannedEntryAmount = entryValue;
-            Database.Connection.Insert(position);
+            InsertRow(position);
             PositionTools.AddPosition(position);
             EntryFilters.RecordEntry(signal.Side, LastCandle1mCloseTimeDate);
             PositionTools.ExtendPosition(Database, position, CryptoPartPurpose.Entry,
@@ -2214,7 +2230,7 @@ public class PositionMonitor : IDisposable
                             position.EntryAmount = result.tradeParams.QuoteQuantity;
                         }
                         step = PositionTools.CreatePositionStep(position, part, result.tradeParams, trailing);
-                        Database.Connection.Insert(step);
+                        InsertRow(step);
                         PositionTools.AddPositionPartStep(part, step);
                         UpdateRow(part);
                         UpdateRow(position);
@@ -2273,7 +2289,7 @@ public class PositionMonitor : IDisposable
                             position.EntryAmount = result.tradeParams.QuoteQuantity;
                         }
                         step = PositionTools.CreatePositionStep(position, part, result.tradeParams, trailing);
-                        Database.Connection.Insert(step);
+                        InsertRow(step);
                         PositionTools.AddPositionPartStep(part, step);
                         UpdateRow(part);
                         UpdateRow(position);
