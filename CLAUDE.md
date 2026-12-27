@@ -33,6 +33,7 @@
 - Nooit applicaties starten of afsluiten (scanners, emulator, UI's); dat doet de gebruiker zelf.
 - Geen build van de hele solution zolang de emulator draait: die schrijft naar de Bin-map waaruit de emulator draait. Bouw losse projecten.
 - Elke wijziging aan de UI in beide scanners doorvoeren: Avalonia en Photino/Blazor.
+- Tussenresultaten, uitvoer van vergelijkingen en onderzoeksscripts (`.py`, `.txt`, `.csv`, rapporten) nooit in de projectmap of repo-root zetten: tijdelijke bestanden in `F:\CryptoScanBot\Temp`, onderzoek en studies in `F:\Research`. In de repo staat alleen wat bij de applicatie hoort (code, tests, `Tools\` met een eigen README).
 
 ## Trader en strategieën
 - Bij rekenregels van de trader (prijzen, take profit, stop, bijkopen) eerst nagaan hoe Altrady het doet en dat volgen.
