@@ -28,6 +28,14 @@ rem    CryptoScanBot-<version>-win-x64-debug    scanner + emulator + Photino + w
 rem    CryptoScanBot-<version>-osx-arm64-debug  scanner + emulator + Photino + web, Apple Silicon
 rem    CryptoScanBot-<version>-linux-x64-debug  scanner + emulator + Photino + web, Linux (glibc, x64)
 rem
+rem  Unlike the release build, every Debug package also carries CryptoScanBot.CandleSync, the own tool
+rem  that keeps the emulator candle databases up to date: the BundleCandleSync property in
+rem  CryptoScanner.csproj is true for Debug and false for Release, and it rides along with the
+rem  emulator bundle, so no command below publishes it separately.
+rem
+rem  This file must keep CRLF line endings, like every .cmd: with LF only, cmd can misread the labels
+rem  that "goto failed" and "goto noversion" jump to.
+rem
 rem  Every command below is a plain one-liner: copy any single line into a command prompt to rerun
 rem  or test that step on its own (run the "set VERSION" and "set PUBLISHDIR" lines first, they
 rem  are used everywhere).
@@ -130,7 +138,9 @@ echo ==================================================================
 dir /b "%PUBLISHDIR%\*-%VERSION%-*-debug.zip"
 echo.
 echo After unpacking on macOS or Linux, the same chmod / xattr / apt-get
-echo steps apply as for the release build (see publish-release.cmd).
+echo steps apply as for the release build (see publish-release.cmd), with one
+echo more program in the chmod line: CryptoScanBot.CandleSync.
+echo     chmod +x CryptoScanBot CryptoScanBot.Emulator CryptoScanBot.CandleSync CryptoScanBot.Photino CryptoScanBot.Web
 echo.
 endlocal
 exit /b 0
