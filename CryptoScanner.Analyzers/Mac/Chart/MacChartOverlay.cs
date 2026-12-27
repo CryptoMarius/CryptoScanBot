@@ -41,6 +41,8 @@ public class MacChartOverlay : IChartOverlay
     public const string KeyCrossDown = "macCrossDown";
     public const string KeyCloseLong = "macCloseLong";
     public const string KeyCloseShort = "macCloseShort";
+    public const string KeyFastSlowCrossUp = "macFastSlowCrossUp";
+    public const string KeyFastSlowCrossDown = "macFastSlowCrossDown";
 
     /// <summary>
     /// What this overlay draws and how it looks by default. The colour screen builds its MAC section
@@ -75,6 +77,10 @@ public class MacChartOverlay : IChartOverlay
         new() { Key = KeyCrossDown, Label = "Cross down marker", Color = "#FFFF5252", CanHide = true },
         new() { Key = KeyCloseLong, Label = "Close long marker", Color = "#FF2962FF", CanHide = true },
         new() { Key = KeyCloseShort, Label = "Close short marker", Color = "#FFF59200", CanHide = true },
+        // The fast line crossing the slow line directly - a separate, far rarer idea from the Open
+        // marker above, so its own colour: amber up, deep purple down, neither used elsewhere here.
+        new() { Key = KeyFastSlowCrossUp, Label = "Fast/slow cross up marker", Color = "#FFFFC400", CanHide = true },
+        new() { Key = KeyFastSlowCrossDown, Label = "Fast/slow cross down marker", Color = "#FF7C4DFF", CanHide = true },
     ];
 
 
@@ -341,6 +347,25 @@ public class MacChartOverlay : IChartOverlay
         }
         AddIfVisible(chart, closeLong, KeyCloseLong);
         AddIfVisible(chart, closeShort, KeyCloseShort);
+
+        // The fast line crossing the slow line directly - a far rarer, bigger crossing than the
+        // Open marker above. Drawn further off the wick (3x the gap) so it does not sit on top of
+        // the other markers at the same candle.
+        var fastSlowUp = Marks("mac.fastslow.up", MarkerType.Star, KeyFastSlowCrossUp, group);
+        var fastSlowDown = Marks("mac.fastslow.down", MarkerType.Star, KeyFastSlowCrossDown, group);
+        foreach ((int index, bool up) in FindFastSlowCrossings(values))
+        {
+            CandleTime openTime = CandleTime.AlignFromDateTime(candles[index].Date, interval.Duration);
+            if (openTime < minDate || openTime > maxDate)
+                continue;
+            double x = openTime.Minutes;
+            if (up)
+                fastSlowUp.Points.Add(new ScatterPoint(x, (double)candles[index].Low * (1 - 3 * MarkerGap)));
+            else
+                fastSlowDown.Points.Add(new ScatterPoint(x, (double)candles[index].High * (1 + 3 * MarkerGap)));
+        }
+        AddIfVisible(chart, fastSlowUp, KeyFastSlowCrossUp);
+        AddIfVisible(chart, fastSlowDown, KeyFastSlowCrossDown);
     }
 
 
@@ -494,6 +519,29 @@ public class MacChartOverlay : IChartOverlay
 
             bool above = now.EmaFast.Value > now.EmaSecond.Value;
             bool wasAbove = before.EmaFast.Value > before.EmaSecond.Value;
+            if (above != wasAbove)
+                yield return (i, above);
+        }
+    }
+
+
+    /// <summary>
+    /// The candles where the fast line closes through the SLOW line directly - a far rarer, bigger
+    /// crossing than <see cref="FindCrossings"/> (fast against the second line). The bare crossing,
+    /// without the momentum band the strategy's own filter applies on top of it.
+    /// </summary>
+    private static IEnumerable<(int Index, bool Up)> FindFastSlowCrossings(MacLineValues[] values)
+    {
+        for (int i = 1; i < values.Length; i++)
+        {
+            MacLineValues now = values[i];
+            MacLineValues before = values[i - 1];
+            if (now.EmaFast == null || now.SmaSlow == null
+                || before.EmaFast == null || before.SmaSlow == null)
+                continue;
+
+            bool above = now.EmaFast.Value > now.SmaSlow.Value;
+            bool wasAbove = before.EmaFast.Value > before.SmaSlow.Value;
             if (above != wasAbove)
                 yield return (i, above);
         }
@@ -822,6 +870,20 @@ public class MacChartOverlay : IChartOverlay
                 Text = "◆",
                 StyleKey = longSide ? KeyCloseLong : KeyCloseShort,
                 Color = longSide ? Css(KeyCloseLong) : Css(KeyCloseShort),
+            });
+        }
+
+        foreach ((int index, bool up) in FindFastSlowCrossings(values))
+        {
+            labels.Add(new ChartOverlayLabel
+            {
+                Time = CandleTime.AlignFromDateTime(candles[index].Date, interval.Duration).ToUnixSeconds(),
+                Above = !up,
+                Price = up ? (double)candles[index].Low : (double)candles[index].High,
+                // A star, to tell it apart from the Open marker's triangle at a glance.
+                Text = "★",
+                StyleKey = up ? KeyFastSlowCrossUp : KeyFastSlowCrossDown,
+                Color = up ? Css(KeyFastSlowCrossUp) : Css(KeyFastSlowCrossDown),
             });
         }
 

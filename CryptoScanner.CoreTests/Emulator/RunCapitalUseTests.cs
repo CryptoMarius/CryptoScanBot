@@ -46,9 +46,16 @@ public class RunCapitalUseTests
             "BollingerBandsPercentage text, MacdHistogram text, Barometer1h text, Trend1h text, EventText text, PriceMinPerc text, PriceMaxPerc text)");
         connection.Execute("create table Symbol (Id integer primary key, Quote text, Base text)");
         connection.Execute("create table AssetSnapshot (Id integer primary key, EmulatorRunId integer, SnapshotDate text, Name text, Price text)");
+        //connection.Execute(
+        //    "create table PositionStep (Id integer primary key, PositionId integer, CloseTime text, Status integer, " +
+        //    "Side integer, QuoteQuantityFilled text)");
+        // Since 14-12-2026 also the prices and the part of every order (RunPosition.Load: the fills with
+        // their price, and the exit price, take profit and stop for the chart of a run)
         connection.Execute(
             "create table PositionStep (Id integer primary key, PositionId integer, CloseTime text, Status integer, " +
-            "Side integer, QuoteQuantityFilled text)");
+            "Side integer, QuoteQuantityFilled text, PositionPartId integer default 0, Price text, AveragePrice text, " +
+            "QuantityFilled text, StopPrice text)");
+        connection.Execute("create table PositionPart (Id integer primary key, Purpose integer)");
         return connection;
     }
 

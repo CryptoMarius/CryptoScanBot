@@ -51,6 +51,11 @@ public partial class DashboardPositionsViewModel : ObservableObject
         public decimal AvgPerc { get; set; }
         public decimal MaxPerc { get; set; }
 
+        // The smallest and largest profit (in money) of a single closed position that day,
+        // used as the wicks of the candle in CreateChartProfitsPerDay.
+        public decimal MinProfit { get; set; }
+        public decimal MaxProfit { get; set; }
+
         // Formatted properties voor display
         public string InvestedFormatted => Invested.ToString("N2");
         public string ReturnedFormatted => Returned.ToString("N2");
@@ -485,7 +490,10 @@ public partial class DashboardPositionsViewModel : ObservableObject
         builder.AppendLine("sum(case when position.Status = 7 then CAST(position.Profit as REAL) else 0.0 end) as ExpiredProfit,");
         builder.AppendLine("min(position.Percentage) as MinPerc,");
         builder.AppendLine("avg(position.Percentage) as AvgPerc,");
-        builder.AppendLine("max(position.Percentage) as MaxPerc");
+        builder.AppendLine("max(position.Percentage) as MaxPerc,");
+        // Profit is stored as TEXT (see the Invested comment above), so min/max need the same CAST.
+        builder.AppendLine("min(CAST(position.Profit as REAL)) as MinProfit,");
+        builder.AppendLine("max(CAST(position.Profit as REAL)) as MaxProfit");
         builder.AppendLine("from Position");
         builder.AppendLine("inner join symbol on Position.symbolid = symbol.id");
         // The decimals are stored as TEXT, so a plain "Invested > 0" compares strings and '0.0' > '0'
@@ -824,42 +832,33 @@ public partial class DashboardPositionsViewModel : ObservableObject
             StringFormat = QuoteData!.DisplayFormat,
         });
 
-        // OxyPlot 2.x: RectangleBarSeries uses explicit left/right bounds in data-space (OADate days),
-        // so each bar is exactly 80% of one day wide regardless of zoom or chart size.
-        // LinearBarSeries.BarWidth is in pixels, which made bars appear only 2 pixels wide.
-        // RectangleBarItem has no per-item color, so two separate series are used for positive/negative profit.
-        var seriesProfit = new RectangleBarSeries
+        // One candle per day: the body is open (0) to close (that day's net profit, the same number
+        // the old bar showed), colored green/red the same way. The wicks add what the body alone
+        // hides: the best and the worst single closed position of that day, so a netto-winning day
+        // that still contained a loser (or the other way round) shows it.
+        var series = new CandleStickSeries
         {
-            Title = "Total profit",
-            FillColor = OxyColors.Green,
-            StrokeColor = OxyColors.DarkGreen,
-            StrokeThickness = 1,
-            // {0}=series title  {2}=date (X midpoint, OADate double)  {Y1}=bar top value (RectangleBarItem property)
-            TrackerFormatString = "{0}\n{2:dd-MM-yyyy}\n{Y1:" + QuoteData!.DisplayFormat + "}",
-        };
-
-        var seriesLoss = new RectangleBarSeries
-        {
-            Title = "Total loss",
-            FillColor = OxyColors.Red,
-            StrokeColor = OxyColors.DarkRed,
-            StrokeThickness = 1,
-            // {0}=series title  {2}=date (X midpoint, OADate double)  {Y1}=bar top value (RectangleBarItem property)
-            TrackerFormatString = "{0}\n{2:dd-MM-yyyy}\n{Y1:" + QuoteData!.DisplayFormat + "}",
+            Title = "Profit per day",
+            IncreasingColor = OxyColors.Green,
+            DecreasingColor = OxyColors.Red,
+            Color = OxyColors.White,
+            // Same text content as the Photino/Blazor popup (Dashboard.razor's chart-bar-wrapper title): date, netto, beste, slechtste.
+            TrackerFormatString = "{2:dd-MM-yyyy}: netto {6:" + QuoteData!.DisplayFormat + "}, beste {3:" + QuoteData!.DisplayFormat + "}, slechtste {4:" + QuoteData!.DisplayFormat + "}",
         };
 
         foreach (QueryPositionData data in QueryPositionDataList)
         {
             double x = DateTimeAxis.ToDouble(data.CloseTime!.Value);
-            // Bar runs from x+0.1 to x+0.9 so it stays fully inside this day's axis space.
-            if (data.TotalProfit < 0)
-                seriesLoss.Items.Add(new RectangleBarItem(x + 0.1, 0, x + 0.9, (double)data.TotalProfit));
-            else
-                seriesProfit.Items.Add(new RectangleBarItem(x + 0.1, 0, x + 0.9, (double)data.TotalProfit));
+            double open = 0;
+            double close = (double)data.TotalProfit;
+            // The wick always reaches at least the body (open/close): a day's best or worst position
+            // never shrinks the candle, it only ever extends it.
+            double high = Math.Max((double)data.MaxProfit, Math.Max(open, close));
+            double low = Math.Min((double)data.MinProfit, Math.Min(open, close));
+            series.Items.Add(new HighLowItem(x + 0.5, high, low, open, close));
         }
 
-        model.Series.Add(seriesProfit);
-        model.Series.Add(seriesLoss);
+        model.Series.Add(series);
 
         // Thick horizontal zero line to clearly separate profit from loss.
         model.Annotations.Add(new LineAnnotation

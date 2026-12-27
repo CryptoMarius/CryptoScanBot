@@ -1,6 +1,7 @@
 ﻿using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
 using CryptoScanner.Core.Signal;
+using CryptoScanner.Core.Trader;
 
 using System.Globalization;
 using System.Text;
@@ -20,15 +21,14 @@ public static class Helper
 
     public static DateTime GetExpirationDate(this CryptoSignal signal, CryptoInterval interval)
     {
-#if DEBUG || EXPERIMENTAL_STRATEGIES
-        // Keep these longer
-        if (signal.Strategy == "trend" || signal.Strategy == "trend.secondary")
-            return signal.CloseDate.AddMinutes(GlobalData.Settings.General.RemoveSignalAfterxCandles * interval.Duration * 5);
-#endif
-        // Keep these longer (fvg, dlz. dlz.near)
-        if (RegisterAlgorithms.IsZoneStrategy(signal.Strategy))
-            return signal.CloseDate.AddMinutes(GlobalData.Settings.General.RemoveSignalAfterxCandles * interval.Duration * 5);
-
+        // No more per-strategy bonus here. Zone strategies (dlz, fvg, smc) used to get 5x because
+        // signal.Interval reported the 1m interval they are evaluated on instead of the zone's own
+        // interval, making a single RemoveSignalAfterxCandles window far too short; fixed 31-05-2026
+        // (signal classes now report the zone's own interval back) and 02-11-2026 (the expiration is
+        // computed after that interval is set). Trend/trend.secondary had the same 5x, but the reason
+        // they can stay on the lookout for a pullback far longer than this window is a matter for the
+        // strategy's own give-up logic (SignalTrendLongBase.GiveUpStrategy), not for how long the
+        // notification stays visible here.
         return signal.CloseDate.AddMinutes(GlobalData.Settings.General.RemoveSignalAfterxCandles * interval.Duration);
     }
 
@@ -500,6 +500,13 @@ public static class Helper
         var exchange = GlobalData.ActiveExchange;
         if (exchange != null)
         {
+            // The exchange may not trade USDT at all - Bybit EU Spot and HyperLiquid Perpetual keep
+            // their balances in USDC, Coinbase Spot and Kraken Perpetual in USD, Bitvavo Spot in EUR.
+            // A hardcoded "USDT" check left this total at zero for those exchanges, the same failure
+            // mode AssetSnapshotTools.ResolveReferenceCoin() was written to fix for the capital line
+            // on 22-09-2026 - reuse it here instead of a second, separate guess.
+            string referenceCoin = AssetSnapshotTools.ResolveReferenceCoin();
+
             activeExchange.Data.AssetListSemaphore.Wait();
             {
                 try
@@ -512,21 +519,28 @@ public static class Helper
                         // OrderBy: ConcurrentDictionary has no guaranteed order (unlike the old SortedList), sort here for a stable, readable log.
                         foreach (CryptoAsset asset in activeExchange.Data.AssetList.Values.OrderBy(a => a.Name))
                         {
-                            if (asset.Total.ToString0() == asset.Free.ToString0())
-                                stringBuilder.AppendLine(string.Format("{0} {1}", asset.Name, asset.Total.ToString0()));
+                            // The generic ToString0() default (N15) shows every digit the internal
+                            // calculation of Locked/Free carries, instead of the precision the coin is
+                            // actually shown in elsewhere (N2 for USDT/USDC/EUR, N8 for the rest).
+                            string displayFormat = GlobalData.Settings.QuoteCoins.TryGetValue(asset.Name, out CryptoQuoteData? quoteData)
+                                ? quoteData.DisplayFormat
+                                : "N8";
+
+                            if (asset.Total.ToString0(displayFormat) == asset.Free.ToString0(displayFormat))
+                                stringBuilder.AppendLine(string.Format("{0} {1}", asset.Name, asset.Total.ToString0(displayFormat)));
                             else
-                                stringBuilder.AppendLine(string.Format("{0} {1} Free={2}", asset.Name, asset.Total.ToString0(), asset.Free.ToString0()));
+                                stringBuilder.AppendLine(string.Format("{0} {1} Free={2}", asset.Name, asset.Total.ToString0(displayFormat), asset.Free.ToString0(displayFormat)));
 
 
                             CryptoSymbol? symbol;
-                            if (asset.Name == "USDT")
+                            if (asset.Name == referenceCoin)
                                 valueUsdt += asset.Total;
-                            else if (exchange.TryGetSymbolByPair(asset.Name + "USDT", out symbol))
+                            else if (exchange.TryGetSymbolByPair(asset.Name + referenceCoin, out symbol))
                             {
                                 if (symbol.LastPrice.HasValue)
                                     valueUsdt += (decimal)symbol.LastPrice * asset.Total;
                             }
-                            else if (exchange.TryGetSymbolByPair("USDT" + asset.Name, out symbol))
+                            else if (exchange.TryGetSymbolByPair(referenceCoin + asset.Name, out symbol))
                             {
                                 if (symbol.LastPrice.HasValue)
                                     valueUsdt += asset.Total / (decimal)symbol.LastPrice;
@@ -546,7 +560,7 @@ public static class Helper
                                     valueBtc += asset.Total / (decimal)symbol.LastPrice;
                             }
                         }
-                        stringBuilder.AppendLine(string.Format("Total USDT=${0} BTC=₿{1}", valueUsdt.ToString0("N2"), valueBtc.ToString0("N8")));
+                        stringBuilder.AppendLine(string.Format("Total {0}={1} BTC=₿{2}", referenceCoin, valueUsdt.ToString0("N2"), valueBtc.ToString0("N8")));
                     }
                     catch (Exception error)
                     {

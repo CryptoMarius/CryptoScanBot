@@ -96,6 +96,7 @@ public static class SignalGridExpander
 
         ApplyEntryAmount(entry, saved);
         ApplyEntryPercentage(entry, saved);
+        ApplyRiskPercentage(entry, saved);
     }
 
     /// <summary>
@@ -150,6 +151,27 @@ public static class SignalGridExpander
         {
             saved.Add(new Override(quote, percentProp, percentProp.GetValue(quote)));
             percentProp.SetValue(quote, Convert.ChangeType(percentage, percentProp.PropertyType));
+        }
+    }
+
+    /// <summary>
+    /// The risk per trade for this run, on every quote coin. It goes before the amount and the
+    /// percentage (TradeTools.GetEntryAmount), so an entry that gives one of those without a risk
+    /// switches off a risk that is still standing, for instance from SettingsFromRun.
+    /// </summary>
+    private static void ApplyRiskPercentage(EmulatorQueueEntry entry, List<Override> saved)
+    {
+        if (entry.RiskPercentage == null && entry.EntryAmount == null && entry.EntryPercentage == null)
+            return;
+
+        PropertyInfo? riskProp = typeof(CryptoQuoteData).GetProperty(nameof(CryptoQuoteData.RiskPercentage));
+        if (riskProp == null)
+            return;
+
+        foreach (CryptoQuoteData quote in GlobalData.Settings.QuoteCoins.Values)
+        {
+            saved.Add(new Override(quote, riskProp, riskProp.GetValue(quote)));
+            riskProp.SetValue(quote, Convert.ChangeType(entry.RiskPercentage ?? 0m, riskProp.PropertyType));
         }
     }
 
@@ -288,6 +310,10 @@ public static class SignalGridExpander
         // The limit price of the stop-limit order (Stop loss worst fill %), removed on 09-12-2026:
         // paper trading and the emulator fill a stop at its stop price, so no run ever read it.
         "StopLossLimitPercentage",
+        // The counts of the bb.center and bb.upper checks, removed on 13-12-2026: without their switch
+        // (below, in RemovedSignalProperties) a count never did anything. The Session0 repeats spell them out.
+        "AboveBollingerBandsSma",
+        "AboveBollingerBandsUpper",
     };
 
     /// <summary>
@@ -314,6 +340,10 @@ public static class SignalGridExpander
             + "Use \"CloseRule\": 1 (BodyPastMidpoint, a body close past the middle) with \"MaxTouches\" as the "
             + "number of such visits, or \"CloseRule\": 2 with \"TouchLevel\": 1 and \"MaxTouches\": 1 for the old "
             + "\"any wick at the middle closes it\", so only \"CloseZonesPastMidpoint\": false can be left in an entry"),
+        ["AboveBollingerBandsSmaCheck"] = (0m, "the check on candles above the bb.center was removed on 13-12-2026 (never used), "
+            + "so only \"AboveBollingerBandsSmaCheck\": false can be left in an entry"),
+        ["AboveBollingerBandsUpperCheck"] = (0m, "the check on candles above the bb.upper was removed on 13-12-2026 (never used), "
+            + "so only \"AboveBollingerBandsUpperCheck\": false can be left in an entry"),
     };
 
     /// <summary>

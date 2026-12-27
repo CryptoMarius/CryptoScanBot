@@ -75,7 +75,7 @@ public class ExchangeSettingsStoreTests : TestBase
     }
 
     private static CryptoQuoteData Quote(string name, bool fetchCandles = true) =>
-        new() { Name = name, FetchCandles = fetchCandles, MinimalVolume = 1234 };
+        new() { Name = name, FetchCandles = fetchCandles, MinimalVolume = 1234, RiskPercentage = 1.5f };
 
     private static int AssetRows(Model.CryptoExchange exchange, string name)
     {
@@ -111,6 +111,7 @@ public class ExchangeSettingsStoreTests : TestBase
         Assert.IsTrue(GlobalData.Settings.QuoteCoins["USDT"].FetchCandles);
         Assert.IsFalse(GlobalData.Settings.QuoteCoins["USDC"].FetchCandles);
         Assert.AreEqual(1234, GlobalData.Settings.QuoteCoins["USDT"].MinimalVolume);
+        Assert.AreEqual(1.5f, GlobalData.Settings.QuoteCoins["USDT"].RiskPercentage);
         CryptoPaperAssetDefault usdt = GlobalData.Settings.Trading.PaperAssetDefaults.Single();
         Assert.AreEqual("USDT", usdt.Name, "in capitals");
         Assert.AreEqual(1000m, usdt.Total);

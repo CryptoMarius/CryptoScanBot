@@ -75,6 +75,9 @@ public class StobbScenarioTests : TestBase
     private CryptoQuoteData? _quoteData;
     private decimal _savedEntryAmount;
     private float _savedEntryPercentage;
+    private float _savedRiskPercentage;
+    // The risk per trade of the scenario, 0 = the fixed entry amount
+    private float _riskPercentage;
     private CryptoScanner.Core.Model.CryptoExchange? _exchange;
     private decimal _savedTakerFee;
     private decimal _savedMakerFee;
@@ -107,6 +110,7 @@ public class StobbScenarioTests : TestBase
         {
             _quoteData.EntryAmount = _savedEntryAmount;
             _quoteData.EntryPercentage = _savedEntryPercentage;
+            _quoteData.RiskPercentage = _savedRiskPercentage;
         }
         if (_exchange != null)
         {
@@ -368,9 +372,13 @@ public class StobbScenarioTests : TestBase
             _quoteData = symbol.QuoteData!;
             _savedEntryAmount = _quoteData.EntryAmount;
             _savedEntryPercentage = _quoteData.EntryPercentage;
+            _savedRiskPercentage = _quoteData.RiskPercentage;
         }
         _quoteData.EntryAmount = EntryAmount;
         _quoteData.EntryPercentage = 0f;
+        _quoteData.RiskPercentage = _riskPercentage;
+        if (_riskPercentage > 0)
+            GlobalData.Settings.Trading.UseAssetManagement = true;
 
         CryptoAsset assetQuote = new() { Name = symbol.Quote, Total = StartCapital, Free = StartCapital, Locked = 0 };
         GlobalData.ActiveExchange!.Data.AssetList.TryAdd(assetQuote.Name, assetQuote);
@@ -731,6 +739,42 @@ public class StobbScenarioTests : TestBase
         Assert.AreEqual(new DateTime(2026, 12, 4, 22, 47, 0, DateTimeKind.Utc), closed);
         Assert.AreEqual(CryptoPositionStatus.Ready, position.Status);
         Assert.AreEqual(-17.28m, Math.Round(position.Profit, 2));
+    }
+
+
+    /// <summary>
+    /// The same losing trades with the entry worked out from the risk per trade (RiskSizing): 0.5% of
+    /// the account of 10.000 is 50, and that is what the position loses after its entry, its DCA and its
+    /// stop-loss, fees included. With 1% the limit decides: the entry and the DCA together stay
+    /// within 10% of the account, so the loss stays under the 100 that was allowed.
+    /// </summary>
+    [TestMethod]
+    [DataRow(CryptoTradeSide.Long, 0.5f)]
+    [DataRow(CryptoTradeSide.Short, 0.5f)]
+    [DataRow(CryptoTradeSide.Long, 1f)]
+    [DataRow(CryptoTradeSide.Short, 1f)]
+    public async Task Strk_RiskPerTrade_LosesWhatWasAllowed(CryptoTradeSide side, float risk)
+    {
+        _riskPercentage = risk;
+        DateTime signalCandle = side == CryptoTradeSide.Long
+            ? new DateTime(2026, 12, 4, 21, 22, 0, DateTimeKind.Utc)
+            : new DateTime(2026, 12, 4, 9, 10, 0, DateTimeKind.Utc);
+        var (_, _, position, _, _, closed) = await Trade(StrkFile, signalCandle, curveCandles: 3, takeProfitMoving: true,
+            minutes: 300, side: side);
+
+        Assert.IsNotNull(closed, "closed on the stop-loss");
+        List<CryptoPositionStep> fills = Steps(position, position.GetEntryOrderSide(), s => s.Status.IsFilled());
+        Assert.AreEqual(2, fills.Count, "the entry and the one DCA");
+        decimal invested = fills.Sum(s => s.QuantityFilled * s.AveragePrice);
+        TestContext.WriteLine($"risk {risk}% entry {position.EntryAmount} invested {invested:N2} profit {position.Profit:N2}");
+
+        if (risk == 0.5f)
+            Assert.AreEqual(-50m, position.Profit, 0.5m, "0.5% of 10.000, give or take the ticks");
+        else
+        {
+            Assert.AreEqual(1000m, invested, 1m, "10% of 10.000 for the entry and the DCA together");
+            Assert.IsTrue(position.Profit < 0 && position.Profit > -100m, $"loss {position.Profit} under the 100 that was allowed");
+        }
     }
 
 

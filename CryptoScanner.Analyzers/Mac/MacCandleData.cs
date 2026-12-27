@@ -41,6 +41,18 @@ public sealed class MacCandleData
     public double? SlowSlopePercentage { get; set; }
 
     /// <summary>
+    /// How much the fast line has moved over the last N candles, as a percentage of its own value.
+    /// Positive is rising.
+    /// <para>
+    /// Drives the momentum band of the fast/slow cross: unlike <see cref="SlowSlopePercentage"/>,
+    /// which says how much weight the trend deserves, this says how much the fast line itself is
+    /// moving AT the crossing - too flat is noise, too steep is a move that has likely already run
+    /// its course. Null while there is not enough history for the comparison.
+    /// </para>
+    /// </summary>
+    public double? FastSlopePercentage { get; set; }
+
+    /// <summary>
     /// The price of the last CONFIRMED pivot high, the resistance a long breaks through. Null until
     /// one has been seen. Confirmed means the pivot already has its right-hand candles, so the
     /// price sits at least PivotRightCandles candles back and can never be the candle in hand.

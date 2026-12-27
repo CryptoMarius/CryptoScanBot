@@ -98,6 +98,8 @@
                             <TextBlock Grid.Row="1" Grid.Column="3" Text="Larger value is a nogo" 
                                        VerticalAlignment="Center" FontSize="12" Margin="10,0,0,0"/>
 
+                            <!-- The bb.center and bb.upper checks were removed on 13-12-2026: never used -->
+                            <!--
                             <CheckBox Grid.Row="2" Grid.Column="0" Content="Check if candles are above bb.center"
                                       IsChecked="{Binding AboveBollingerBandsSmaCheck, Mode=TwoWay}" 
                                      FontSize="12" Padding="6,2" CornerRadius="4" />
@@ -113,6 +115,7 @@
                                      Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
                             <TextBlock Grid.Row="3" Grid.Column="3" Text="Smaller value is a nogo" 
                                        VerticalAlignment="Center" FontSize="12" Margin="10,0,0,0"/>
+                            -->
                         </Grid>
                     
                     </StackPanel>

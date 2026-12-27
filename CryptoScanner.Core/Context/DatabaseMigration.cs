@@ -9,7 +9,10 @@ public class DatabaseMigration
 {
     // Latest and greatest database version
     //public readonly static int CurrentDatabaseVersion = 120;
-    public readonly static int CurrentDatabaseVersion = 121;
+    //public readonly static int CurrentDatabaseVersion = 121;
+    //public readonly static int CurrentDatabaseVersion = 122;
+    //public readonly static int CurrentDatabaseVersion = 123;
+    public readonly static int CurrentDatabaseVersion = 124;
 
 
     /// <summary>
@@ -2917,6 +2920,112 @@ public class DatabaseMigration
             {
                 database.Connection.Execute($"PRAGMA foreign_keys = {(foreignKeys ? "ON" : "OFF")}");
             }
+        }
+
+
+        // Version 122 (14-12-2026): the manual order of a run that is prepared but not run yet (Result
+        // "draft"/"hold"/"queued" - see EmulatorDb) - lower goes first. Null for every existing run.
+        if (CurrentVersion > version.Version && version.Version == 121)
+        {
+            using var transaction = database.BeginTransaction();
+
+            try { database.Connection.Execute("alter table EmulatorRun add QueuePriority INTEGER NULL", transaction); } catch { } // ignore
+
+            // update version
+            version.Version += 1;
+            database.Connection.Update(version, transaction);
+            transaction.Commit();
+        }
+
+
+        // Version 123 (14-12-2026): the System Quality Number of the closed trades of every run
+        // (RunRiskMetrics), worked out from the position digest like the other risk checks of version
+        // 104. Per run and not one big transaction, so an interrupted migration picks up where it
+        // stopped: a run with a digest and no number yet is still to do. Afterwards the table is built
+        // again in the column order of EmulatorRunTable (as version 121 did), so this column and
+        // QueuePriority of version 122 stand before the large text columns instead of after them.
+        if (CurrentVersion > version.Version && version.Version == 122)
+        {
+            try { database.Connection.Execute("alter table EmulatorRun add SystemQualityNumber TEXT NULL"); } catch { } // ignore
+
+            List<(int Id, DateTime FromDate, DateTime ToDate)> todo = database.Connection.Query<(int, DateTime, DateTime)>(
+                "select Id, FromDate, ToDate from EmulatorRun " +
+                "where SystemQualityNumber is null and PositionDigestJson is not null and PositionDigestJson <> ''").AsList();
+
+            if (todo.Count > 0)
+                GlobalData.AddTextToLogTab($"Database version 123: the System Quality Number of {todo.Count} emulator run(s)...");
+
+            int done = 0;
+            foreach ((int runId, DateTime fromDate, DateTime toDate) in todo)
+            {
+                string? stored = database.Connection.ExecuteScalar<string?>(
+                    "select PositionDigestJson from EmulatorRun where Id = @id", new { id = runId });
+                decimal? quality = null;
+                try { quality = RunRiskMetrics.FromDigest(PositionDigest.Unpack(stored), fromDate, toDate)?.SystemQualityNumber; } catch { } // a damaged digest keeps no number
+
+                if (quality.HasValue)
+                    database.Connection.Execute("update EmulatorRun set SystemQualityNumber = @quality where Id = @id",
+                        new { quality, id = runId });
+
+                if (++done % 250 == 0)
+                    GlobalData.AddTextToLogTab($"Database version 123: {done} of {todo.Count} runs");
+            }
+
+            bool foreignKeys = database.Connection.ExecuteScalar<long>("PRAGMA foreign_keys") == 1;
+            database.Connection.Execute("PRAGMA foreign_keys = OFF");
+            try
+            {
+                using var transaction = database.BeginTransaction();
+
+                // The same rebuild as version 121
+                long? sequence = database.Connection.ExecuteScalar<long?>(
+                    "select seq from sqlite_sequence where name = 'EmulatorRun'", transaction: transaction);
+                HashSet<string> existing = new(database.Connection.Query<string>(
+                    "select name from pragma_table_info('EmulatorRun')", transaction: transaction), StringComparer.OrdinalIgnoreCase);
+                string columns = string.Join(", ", EmulatorRunTable.ColumnNames.Where(existing.Contains));
+
+                database.Connection.Execute("DROP TABLE IF EXISTS EmulatorRun_new", transaction: transaction);
+                database.Connection.Execute(EmulatorRunTable.CreateSql("EmulatorRun_new"), transaction: transaction);
+                int copied = database.Connection.Execute(
+                    $"insert into EmulatorRun_new ({columns}) select {columns} from EmulatorRun", transaction: transaction);
+                database.Connection.Execute("DROP TABLE EmulatorRun", transaction: transaction);
+                database.Connection.Execute("ALTER TABLE EmulatorRun_new RENAME TO EmulatorRun", transaction: transaction);
+                database.Connection.Execute("CREATE INDEX IF NOT EXISTS IdxEmulatorRunId ON EmulatorRun(Id)", transaction: transaction);
+                // The next run must not get the Id of a run that was deleted
+                if (sequence != null)
+                {
+                    database.Connection.Execute("delete from sqlite_sequence where name = 'EmulatorRun'", transaction: transaction);
+                    database.Connection.Execute("insert into sqlite_sequence (name, seq) values ('EmulatorRun', @sequence)",
+                        new { sequence }, transaction);
+                }
+
+                if (copied > 0)
+                    GlobalData.AddTextToLogTab($"Database version 123: table EmulatorRun rebuilt with SystemQualityNumber and QueuePriority in place ({copied} run(s))");
+
+                // update version
+                version.Version += 1;
+                database.Connection.Update(version, transaction);
+                transaction.Commit();
+            }
+            finally
+            {
+                database.Connection.Execute($"PRAGMA foreign_keys = {(foreignKeys ? "ON" : "OFF")}");
+            }
+        }
+
+
+        // Version 124 (27-12-2026): the risk per trade of a quote coin (CryptoQuoteData.RiskPercentage),
+        // 0 = off, so nothing changes until it is filled in
+        if (CurrentVersion > version.Version && version.Version == 123)
+        {
+            using var transaction = database.BeginTransaction();
+
+            try { database.Connection.Execute("alter table Quote add RiskPercentage REAL NOT NULL DEFAULT 0", transaction: transaction); } catch { } // ignore
+
+            // update version
+            version.Version += 1;
+            database.Connection.Update(version, transaction);
+            transaction.Commit();
         }
 
 

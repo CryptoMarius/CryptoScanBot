@@ -8,6 +8,7 @@ using CryptoScanner.Emulator.ViewModels;
 
 using System.Text.Json;
 
+using Dapper;
 using Dapper.Contrib.Extensions;
 
 namespace CryptoScanner.CoreTests.Emulator;
@@ -447,4 +448,6 @@ public class RunContinuationTests : TestBase
             "Trading.New: new (5)",
         }, lines);
     }
+
+
 }

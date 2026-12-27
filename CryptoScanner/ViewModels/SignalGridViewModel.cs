@@ -171,19 +171,29 @@ public partial class SignalGridViewModel : ObservableObject
                         var signalInfo = Signals[index];
                         var signal = signalInfo.Object;
 
-                        DateTime expirationDate = Helper.GetExpirationDate(signal, signal.Interval);
-                        if (expirationDate < DateTime.UtcNow)
+                        // A failure on one signal (e.g. a missing interval) used to abort the whole
+                        // tick here, which left every signal before it in the loop (the older ones,
+                        // since the loop runs backwards) without a chance to expire ever again.
+                        try
                         {
-                            Signals.RemoveAt(index);
-                            continue;
-                        }
-
-                        if (updateStats)
-                        {
-                            if (signalInfo.UpdateSignalStatistics())
+                            DateTime expirationDate = Helper.GetExpirationDate(signal, signal.Interval);
+                            if (expirationDate < DateTime.UtcNow)
                             {
-                                GlobalData.ThreadSaveObjects!.AddToQueue(signal);
+                                Signals.RemoveAt(index);
+                                continue;
                             }
+
+                            if (updateStats)
+                            {
+                                if (signalInfo.UpdateSignalStatistics())
+                                {
+                                    GlobalData.ThreadSaveObjects!.AddToQueue(signal);
+                                }
+                            }
+                        }
+                        catch (Exception error)
+                        {
+                            ScannerLog.Logger.Error(error, "TimerClearAndUpdateSignalsTick");
                         }
                     }
                 }

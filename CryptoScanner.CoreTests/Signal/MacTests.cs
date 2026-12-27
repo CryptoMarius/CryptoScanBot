@@ -56,6 +56,7 @@ public class MacTests : TestBase
         settings.EntryOnCloseMarker = fresh.EntryOnCloseMarker;
         settings.EntryOnOpenMarker = fresh.EntryOnOpenMarker;
         settings.EntryOnCrossMarker = fresh.EntryOnCrossMarker;
+        settings.EntryOnFastSlowCross = fresh.EntryOnFastSlowCross;
         settings.Speed = fresh.Speed;
         settings.FastEmaLength = fresh.FastEmaLength;
         settings.SecondEmaLength = fresh.SecondEmaLength;
@@ -66,6 +67,9 @@ public class MacTests : TestBase
         settings.RequireCloudWidening = fresh.RequireCloudWidening;
         settings.MinimumSlowLineSlopePercentage = fresh.MinimumSlowLineSlopePercentage;
         settings.SlowLineLookbackCandles = fresh.SlowLineLookbackCandles;
+        settings.MinimumFastLineSlopePercentage = fresh.MinimumFastLineSlopePercentage;
+        settings.MaximumFastLineSlopePercentage = fresh.MaximumFastLineSlopePercentage;
+        settings.FastLineLookbackCandles = fresh.FastLineLookbackCandles;
         settings.PivotLeftCandles = fresh.PivotLeftCandles;
         settings.PivotRightCandles = fresh.PivotRightCandles;
         settings.UseRsiFilter = fresh.UseRsiFilter;
@@ -633,6 +637,170 @@ public class MacTests : TestBase
 
 
     // ═══════════════════════════════════════════════════════════════════════
+    //  The fast/slow cross - the fast line against the SLOW line, not the second
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// A far rarer, bigger crossing than the Open marker: the fast line through the SLOW line
+    /// directly. Fires on its own, without any of the other triggers switched on.
+    /// </summary>
+    [TestMethod]
+    public void TheFastSlowCrossUp_IsALongOfItsOwn()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnFastSlowCross = true;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Long, Enough, shape: mac =>
+        {
+            // The default series has the fast line at 99 against a slow line of 97; putting the
+            // candle before UNDER the slow line makes the candle in hand the crossing.
+            mac[1].EmaFast = 96;
+        });
+
+        Assert.IsTrue(algorithm.IsSignal(), algorithm.ExtraText);
+        StringAssert.Contains(algorithm.ExtraText, "fast line crossed over the slow line");
+    }
+
+
+    /// <summary>The mirror: the fast line falling through the slow line is a short.</summary>
+    [TestMethod]
+    public void TheFastSlowCrossDown_IsAShortOfItsOwn()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnFastSlowCross = true;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Short, Enough, shape: mac =>
+        {
+            // The default short series has the fast line at 101 against a slow line of 103.
+            mac[1].EmaFast = 104;
+        });
+
+        Assert.IsTrue(algorithm.IsSignal(), algorithm.ExtraText);
+        StringAssert.Contains(algorithm.ExtraText, "fast line crossed under the slow line");
+    }
+
+
+    /// <summary>
+    /// The whole point of this trigger, the same reason the line cross and the close cross are
+    /// exempt from the cloud gate: it fires even while the Open marker's own cloud (fast against
+    /// the SECOND line) still points the other way, because this crossing defines a side of its
+    /// own rather than being confirmed by that cloud.
+    /// </summary>
+    [TestMethod]
+    public void TheFastSlowCrossFiresEvenWithTheOpenMarkerCloudAgainstIt()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnFastSlowCross = true;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Long, Enough, shape: mac =>
+        {
+            foreach (var t in mac)
+            {
+                t.EmaFast = 99;
+                t.EmaSecond = 100;  // fast under second: the Open marker's cloud points DOWN
+                t.SmaMedium = 98;
+                t.SmaSlow = 97;     // the fast line is still above the slow line, though
+            }
+            mac[1].EmaFast = 96;    // under the slow line on the candle before: this is the cross
+        });
+
+        Assert.IsTrue(algorithm.IsSignal(), algorithm.ExtraText);
+        StringAssert.Contains(algorithm.ExtraText, "fast line crossed over the slow line");
+    }
+
+
+    /// <summary>A fast line that already stood on its side of the slow line has not crossed.</summary>
+    [TestMethod]
+    public void AFastLineThatAlreadyStoodOverTheSlowLine_IsNoFastSlowCross()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnFastSlowCross = true;
+        // The default series: fast (99) over slow (97) on every candle, so nothing crosses.
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Long, Enough);
+
+        Assert.IsFalse(algorithm.IsSignal());
+        StringAssert.Contains(algorithm.ExtraText, "stayed on its side of the slow line");
+    }
+
+
+    // ═══════════════════════════════════════════════════════════════════════
+    //  The fast line's own momentum - a band around the fast/slow cross
+    // ═══════════════════════════════════════════════════════════════════════
+
+    [TestMethod]
+    public void AFastLineSlopeBelowTheMinimum_IsNoSignal()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnFastSlowCross = true;
+        MacPlugin.Settings.MinimumFastLineSlopePercentage = 4m;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Long, Enough, shape: mac =>
+        {
+            mac[1].EmaFast = 96;
+            foreach (var t in mac)
+                t.FastSlopePercentage = 2.0;
+        });
+
+        Assert.IsFalse(algorithm.IsSignal());
+        StringAssert.Contains(algorithm.ExtraText, "fast line only 2.00%");
+    }
+
+
+    [TestMethod]
+    public void AFastLineSlopeAboveTheMaximum_IsNoSignal()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnFastSlowCross = true;
+        MacPlugin.Settings.MinimumFastLineSlopePercentage = 4m;
+        MacPlugin.Settings.MaximumFastLineSlopePercentage = 12.5m;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Long, Enough, shape: mac =>
+        {
+            mac[1].EmaFast = 96;
+            foreach (var t in mac)
+                t.FastSlopePercentage = 15.0;
+        });
+
+        Assert.IsFalse(algorithm.IsSignal());
+        StringAssert.Contains(algorithm.ExtraText, "already past the 12.5% maximum");
+    }
+
+
+    [TestMethod]
+    public void AFastLineSlopeInsideTheBand_IsALong()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnFastSlowCross = true;
+        MacPlugin.Settings.MinimumFastLineSlopePercentage = 4m;
+        MacPlugin.Settings.MaximumFastLineSlopePercentage = 12.5m;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Long, Enough, shape: mac =>
+        {
+            mac[1].EmaFast = 96;
+            foreach (var t in mac)
+                t.FastSlopePercentage = 8.0;
+        });
+
+        Assert.IsTrue(algorithm.IsSignal(), algorithm.ExtraText);
+        StringAssert.Contains(algorithm.ExtraText, "fast line 8.00%");
+    }
+
+
+    /// <summary>A short wants the fast line falling by that same amount - the band is direction aware.</summary>
+    [TestMethod]
+    public void AFastLineSlopeInsideTheBand_IsAShort()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnFastSlowCross = true;
+        MacPlugin.Settings.MinimumFastLineSlopePercentage = 4m;
+        MacPlugin.Settings.MaximumFastLineSlopePercentage = 12.5m;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Short, Enough, shape: mac =>
+        {
+            mac[1].EmaFast = 104;
+            foreach (var t in mac)
+                t.FastSlopePercentage = -8.0;
+        });
+
+        Assert.IsTrue(algorithm.IsSignal(), algorithm.ExtraText);
+        StringAssert.Contains(algorithm.ExtraText, "fast line 8.00%");
+    }
+
+
+    // ═══════════════════════════════════════════════════════════════════════
     //  The springboard bounce - the pullback entry
     // ═══════════════════════════════════════════════════════════════════════
 
@@ -1103,6 +1271,7 @@ public class MacIndicatorExtensionTests : TestBase
         MacSettings fresh = new();
         MacPlugin.Settings.PivotLeftCandles = fresh.PivotLeftCandles;
         MacPlugin.Settings.PivotRightCandles = fresh.PivotRightCandles;
+        MacPlugin.Settings.FastLineLookbackCandles = fresh.FastLineLookbackCandles;
     }
 
 
@@ -1287,5 +1456,36 @@ public class MacIndicatorExtensionTests : TestBase
         MacCandleData? mac = Feed(highs, left: 2, right: 2);
 
         Assert.AreEqual(120.0, mac?.PivotHigh);
+    }
+
+
+    /// <summary>
+    /// The fast line's slope, read the same way the slow line's is: the value now against the one
+    /// the lookback candles back, as a percentage of that older value. A steady rise reads positive.
+    /// </summary>
+    [TestMethod]
+    public void TheFastLineSlopeIsThePercentMoveOverTheLookback()
+    {
+        MacPlugin.Settings.FastLineLookbackCandles = 5;
+        MacIndicatorExtension extension = new();
+        IndicatorRegistry registry = new(500);
+        extension.Init(registry);
+
+        DateTime start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        CryptoData? last = null;
+        for (int i = 0; i < 200; i++)
+        {
+            Quote quote = new(start.AddMinutes(5 * i), 100m + i, 100m + i, 100m + i, 100m + i, 10m);
+            // The EMA/SMA hubs chain off the registry's own QuoteHub, fed separately from the
+            // extension's own bookkeeping - exactly how IntervalIndicatorHub.Add drives the two.
+            registry.QuoteHub.Add(quote);
+            extension.OnCandleAdded(quote);
+            last = new CryptoData();
+            extension.FillData(last);
+        }
+
+        MacCandleData? mac = last!.GetPluginData<MacCandleData>();
+        Assert.IsNotNull(mac?.FastSlopePercentage);
+        Assert.IsTrue(mac!.FastSlopePercentage > 0, "a steady rise should read as a positive slope");
     }
 }

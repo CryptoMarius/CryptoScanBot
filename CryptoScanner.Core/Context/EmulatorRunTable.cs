@@ -26,6 +26,10 @@ public static class EmulatorRunTable
         ("GitSha", "TEXT NULL"),
         ("BuildStamp", "TEXT NULL"),
         ("Result", "TEXT NULL"),
+        // Order of the not-yet-run rows (Result "draft"/"hold"/"queued", see EmulatorDb.QueuedResult and
+        // friends, database version 122): lower goes first. Null once the row has really run - it is not
+        // a run property, only a place in the list of what is still waiting.
+        ("QueuePriority", "INTEGER NULL"),
         ("SignalCount", "INTEGER NOT NULL DEFAULT 0"),
         ("PositionCount", "INTEGER NOT NULL DEFAULT 0"),
         ("PositionsOpen", "INTEGER NOT NULL DEFAULT 0"),
@@ -49,6 +53,7 @@ public static class EmulatorRunTable
         ("LongestLoserDays", "TEXT NULL"),
         ("WorstPositionPercentage", "TEXT NULL"),
         ("ProfitWithoutBestTen", "TEXT NULL"),
+        ("SystemQualityNumber", "TEXT NULL"),
         ("AvgInvested", "TEXT NULL"),
         ("ExposurePercentage", "TEXT NULL"),
         ("TimeInMarketPercentage", "TEXT NULL"),

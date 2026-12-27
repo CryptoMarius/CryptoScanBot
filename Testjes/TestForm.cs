@@ -1432,8 +1432,9 @@ public partial class TestForm : Form
         StobbPlugin.Settings.BBMinPercentage = 1.5;
         StobbPlugin.Settings.BBMaxPercentage = 5.0;
 
-        GlobalData.Settings.Signal.AboveBollingerBandsSma = 0;
-        GlobalData.Settings.Signal.AboveBollingerBandsUpper = 0;
+        // The bb.center and bb.upper checks were removed on 13-12-2026: never used
+        //GlobalData.Settings.Signal.AboveBollingerBandsSma = 0;
+        //GlobalData.Settings.Signal.AboveBollingerBandsUpper = 0;
 
         GlobalData.Settings.Signal.CandlesWithFlatPrice = 0;
         GlobalData.Settings.Signal.CandlesWithZeroVolume = 0;

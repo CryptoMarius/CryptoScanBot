@@ -27,6 +27,7 @@ public class MacIndicatorExtension : IIndicatorExtension
     private SmaHub? _smaMedium;
     private SmaHub? _smaSlow;
     private int _slopeLookback;
+    private int _fastSlopeLookback;
 
     private int _left;
     private int _right;
@@ -101,6 +102,7 @@ public class MacIndicatorExtension : IIndicatorExtension
         _smaMedium = registry.Sma(medium);
         _smaSlow = registry.Sma(slow);
         _slopeLookback = Math.Max(1, settings.SlowLineLookbackCandles);
+        _fastSlopeLookback = Math.Max(1, settings.FastLineLookbackCandles);
 
         _rsi = registry.Rsi(Math.Max(2, settings.RsiLevelLength));
         _supportCross = (double)settings.RsiLevelSupportCross;
@@ -419,6 +421,19 @@ public class MacIndicatorExtension : IIndicatorExtension
                 slope = 100.0 * (now.Value - then.Value) / Math.Abs(then.Value);
         }
 
+        // The slope of the fast line, the same reading but over its own lookback - it drives the
+        // momentum band of the fast/slow cross instead of the trend weight the slow line's slope
+        // gives.
+        double? fastSlope = null;
+        var fastResults = _emaFast?.Results;
+        if (fastResults != null && fastResults.Count > _fastSlopeLookback)
+        {
+            double? now = fastResults[^1].Ema;
+            double? then = fastResults[^(1 + _fastSlopeLookback)].Ema;
+            if (now != null && then != null && then.Value != 0)
+                fastSlope = 100.0 * (now.Value - then.Value) / Math.Abs(then.Value);
+        }
+
         // Nothing computed yet during warm-up - leave the slot empty instead of attaching an
         // all-null object, so the strategy can tell "not ready" from "ready but zero".
         if (fast == null && second == null && medium == null && slow == null
@@ -434,6 +449,7 @@ public class MacIndicatorExtension : IIndicatorExtension
             SmaMedium = medium,
             SmaSlow = slow,
             SlowSlopePercentage = slope,
+            FastSlopePercentage = fastSlope,
             PivotHigh = _pivotHigh,
             PivotHighAge = _pivotHigh == null ? 0 : (int)Math.Min(int.MaxValue, newest - _pivotHighIndex),
             PivotLow = _pivotLow,

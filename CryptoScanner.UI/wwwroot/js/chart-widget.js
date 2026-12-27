@@ -792,6 +792,13 @@ window.ChartWidget = {
     _markerLaag: null,
     _markerSerie: null,
 
+    // Set once from Blazor's OnAfterRenderAsync, kept across a theme change (re-init) and a setData.
+    // Used to ask for more history once the user scrolls a position chart past its loaded left edge.
+    _dotNetRef: null,
+    // The 'from' of the furthest-back request already sent to .NET, so a drag that fires many
+    // intermediate range-change events asks only once per edge reached, not once per pixel.
+    _backfillRequestedFrom: null,
+
     ensureLibrary: function () {
         return new Promise(function (resolve, reject) {
             if (window.LightweightCharts) { resolve(); return; }
@@ -818,11 +825,14 @@ window.ChartWidget = {
         });
     },
 
-    init: async function (theme) {
+    init: async function (theme, dotNetRef) {
         await this.ensureLibrary();
         // Anything that is not explicitly light counts as dark, and case does not matter. The
         // caller used to pass "Dark" straight from the settings, which failed a === 'dark' test.
         this._isDark = String(theme || '').toLowerCase() !== 'light';
+        // Kept across a theme change (which calls init again): the same ref is valid for the whole
+        // page lifetime, only _createMainChart (called again below) needs it resubscribed.
+        if (dotNetRef) this._dotNetRef = dotNetRef;
         this._RectanglePrimitive = createRectanglePrimitive();
         this._SegmentPrimitive = createSegmentPrimitive();
         this._MeasurePrimitive = createMeasurePrimitive();
@@ -1260,6 +1270,18 @@ window.ChartWidget = {
             chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
         }).observe(container);
 
+        // A position chart only loads [position lifetime ± WindowMarginCandles] (Chart.razor's
+        // WindowRange), so a multi-month run's tens of thousands of candles aren't all read at once.
+        // Panning/zooming past that used to just show empty space. Once the visible range comes
+        // within that margin of the loaded left edge, ask .NET for more — it reloads the wider range
+        // (OnChartScrolledBackward) and calls setData again, which leaves the current view alone
+        // (_pendingFit stays false; see the note near the end of setData).
+        var self = this;
+        chart.timeScale().subscribeVisibleTimeRangeChange(function (range) {
+            if (!range || typeof range.from !== 'number') return;
+            self._checkBackfill(range.from);
+        });
+
         this._charts.main = {
             chart: chart,
             container: container,
@@ -1270,7 +1292,6 @@ window.ChartWidget = {
 
         // Feed the OHLCV read-out above the chart. Written straight into the DOM instead of
         // through a Blazor round trip: this fires on every mouse move over the chart.
-        var self = this;
         chart.subscribeCrosshairMove(function (param) {
             // Looked up by time in the data we sent, not through param.seriesData: the candlestick
             // series only hands back open/high/low/close, and the volume has to come along too.
@@ -2419,6 +2440,17 @@ window.ChartWidget = {
 
     _pendingWindow: null,
 
+    /// Called on every visible-range change on the main chart (panning, zooming, a new setData).
+    /// Forwards at most once per edge: a drag fires many intermediate ranges, and re-asking .NET for
+    /// the same or a less extreme 'from' on every one of them would just reload the same data again.
+    _checkBackfill: function (visibleFromSeconds) {
+        if (!this._dotNetRef) return;
+        if (this._backfillRequestedFrom !== null && visibleFromSeconds >= this._backfillRequestedFrom) return;
+        this._backfillRequestedFrom = visibleFromSeconds;
+        this._dotNetRef.invokeMethodAsync('OnChartScrolledBackward', visibleFromSeconds)
+            .catch(function () { });
+    },
+
     _zoomLast: function (candleCount) {
         var timeScale = this._charts.main.chart.timeScale();
         if (candleCount <= 0) {
@@ -2439,6 +2471,9 @@ window.ChartWidget = {
     /// Ask the next setData to zoom to the most recent candles again (symbol or interval changed).
     resetView: function () {
         this._pendingFit = true;
+        // A new symbol/interval/window: forget how far back a PREVIOUS position already asked .NET
+        // to load, so the first backfill check on this one is never suppressed by that stale value.
+        this._backfillRequestedFrom = null;
     },
 
     /// Another coin, same stretch of market. Keeps the time window the user is looking at and only
@@ -2869,5 +2904,6 @@ window.ChartWidget = {
         this._barometer = null;
         this._lastCandles = null;
         this._loaded = false;
+        this._backfillRequestedFrom = null;
     }
 };

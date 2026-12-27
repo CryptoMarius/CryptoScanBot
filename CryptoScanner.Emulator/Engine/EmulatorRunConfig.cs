@@ -194,4 +194,19 @@ public class EmulatorRunConfig
     /// <summary>True when the saved sort is descending.</summary>
     public bool SortDescending { get; set; }
 
+    /// <summary>
+    /// Set only on a row prepared by "Extend to…" for a run that still has its stored end-of-run state
+    /// (database version 120, RunStateJson): the run to go on with, from where it left off, up to
+    /// <see cref="ToDate"/> above. RunOnceAsync takes this run's row further in place.
+    /// <para>
+    /// "Extend to…" queues directly onto the extended run's OWN row (EmulatorDb.SavePreparedRun given
+    /// that run's Id, 14-12-2026) - there never is a second row: its own numbers are simply overwritten
+    /// once it runs again, same as any run that is re-measured. Null for a run extended WITHOUT stored
+    /// state: there is nothing to go on from, so that case is an ordinary fresh replay on the same row,
+    /// from the original run's own FromDate up to the new ToDate - RunOnceAsync needs no ExtendRunId for
+    /// that, a plain reuseRunId is enough.
+    /// </para>
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ExtendRunId { get; set; }
 }

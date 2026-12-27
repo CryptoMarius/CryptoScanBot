@@ -685,7 +685,7 @@ public class PositionMonitor : IDisposable
                                     return;
                                 }
 
-                                var resultCheckAssets = AssetTools.CheckAvailableAssets(GlobalData.ActiveExchange!, Symbol);
+                                var resultCheckAssets = AssetTools.CheckAvailableAssets(GlobalData.ActiveExchange!, Symbol, risk: RiskSizing.Input.From(position));
                                 if (!resultCheckAssets.success)
                                 {
                                     GlobalData.AddTextToLogTab(text + " " + resultCheckAssets.reaction);
@@ -894,7 +894,7 @@ public class PositionMonitor : IDisposable
             // Enough stuff to take position? + entryAmount
             // reserveForDca: a new position commits the entry and every DCA level
             // behind it, because those are all placed as soon as the entry fills.
-            var resultAvailableAssets = AssetTools.CheckAvailableAssets(GlobalData.ActiveExchange, Symbol, reserveForDca: true);
+            var resultAvailableAssets = AssetTools.CheckAvailableAssets(GlobalData.ActiveExchange, Symbol, reserveForDca: true, risk: RiskSizing.Input.From(signal));
             if (!resultAvailableAssets.success)
             {
                 GlobalData.AddTextToLogTab($"{text} {resultAvailableAssets.reaction}");
@@ -994,6 +994,13 @@ public class PositionMonitor : IDisposable
                 }
             }
 
+
+            // How the entry amount came about, once per position
+            if (Symbol.QuoteData!.RiskPercentage > 0 && GlobalData.Settings.Trading.UseAssetManagement)
+            {
+                RiskSizing.EntryAmount(Symbol, GlobalData.ActiveExchange, RiskSizing.Input.From(signal), out string riskText);
+                GlobalData.AddTextToLogTab($"{text} {riskText}");
+            }
 
             // Create position + entry part
             position = PositionTools.CreatePosition(Symbol, signal.Strategy, signal.Side,
@@ -2070,7 +2077,7 @@ public class PositionMonitor : IDisposable
                 // Bepaal het entry bedrag, dat kan een vast bedrag of een perc van de totaal beschikbare quote asset zijn
                 // Since 20-10-2026 the percentage is of the whole account, the same base the asset
                 // check used a moment before (TradeTools.GetEntryAmount).
-                entryValue = TradeTools.GetEntryAmount(Symbol, GlobalData.ActiveExchange);
+                entryValue = TradeTools.GetEntryAmount(Symbol, GlobalData.ActiveExchange, RiskSizing.Input.From(position));
                 // No log line here on purpose: ExchangeBase.Dump reports the placed entry order
                 // right after this, including the quantity and value AFTER rounding - which is
                 // what the user actually needs. Logging the raw amount beforehand only repeated

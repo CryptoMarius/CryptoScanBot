@@ -100,6 +100,20 @@ The fast line against the second is NOT tested - conditions 3 and the counter's 
 between them. Volume is not a condition either: it correlates with the hundred-candle extreme and
 adds nothing once that is in.
 
+### Fast/Slow Cross
+
+Not one of the indicator's own four markers, and not drawn by it: the fast line crosses the SLOW
+line directly, above it for a long and under it for a short. A far rarer, bigger crossing than Open
+Long/Short - at the far edge of the cloud instead of the second line - found by measuring a
+separate idea on its own, not read off the indicator.
+
+Fires while the Open marker's own cloud (fast against the second line) may still point either way,
+which is why it is exempt from the cloud gate, the same way Cross Up/Down and Close Long/Short are.
+
+A momentum band on the FAST line's own slope goes with it (`MinimumFastLineSlopePercentage` /
+`MaximumFastLineSlopePercentage`, see "What has been measured" below): too flat is noise, too steep
+is a move that has likely already run its course.
+
 ## Settings
 
 ### Which markers fire a signal
@@ -110,13 +124,15 @@ adds nothing once that is in.
 | `EntryOnCrossMarker` | Cross Up / Cross Down | off |
 | `EntryOnCloseMarker` | Close Long / Close Short | off |
 | `EntryOnBreakMarker` | Breakout / Breakdown | off |
+| `EntryOnFastSlowCross` | Fast/Slow Cross | off |
 
-These four switches are the analyzer's, not the trader's: they say which of the markers becomes
+These switches are the analyzer's, not the trader's: they say which of the markers becomes
 a signal. They have nothing to do with an entry - at most they decide which signal a trader can
 later use for one. Only the first is on, because it is the only one of the four the indicator
 itself calls an entry. The other three are real markers and the scanner fires them on the right
 candle, but what they EARN is not known - so they are to be switched on one at a time, so that a
-run can be attributed.
+run can be attributed. The Fast/Slow Cross is not one of the indicator's own markers at all - see
+above.
 
 ### The rest
 
@@ -127,7 +143,9 @@ run can be attributed.
 | `RequirePriceOutsideCloud` | on | the close has to be clear of the cloud for a break |
 | `MinimumCloudWidthPercentage` | 0 | a minimum width for the cloud; costs money at every setting tried |
 | `RequireCloudWidening` | off | the cloud has to be wider than on the candle before |
-| `MinimumSlowLineSlopePercentage` | 0 | how much the slow line has to be moving |
+| `MinimumSlowLineSlopePercentage` / `SlowLineLookbackCandles` | 0 / 10 | how much the slow line has to be moving, and over how many candles |
+| `MinimumFastLineSlopePercentage` / `MaximumFastLineSlopePercentage` | 0 / 0 | a band on the fast line's own slope at the Fast/Slow Cross, 0 = no bound |
+| `FastLineLookbackCandles` | 10 | over how many candles the fast line's slope is measured |
 | `UseRsiFilter` / `UseVolumeFilter` | off | extra conditions on the signal candle |
 | `ExitOnSecondLineCross` | off | the close marker closes the position |
 | `ExitOnCloudFlip` | off | out when the cloud turns against the position |
@@ -146,7 +164,9 @@ candles through both paths has to mark exactly the same ones, and a test says so
 implementations of one rule is a known way to drift apart.
 
 Shapes and placement: a triangle for the Open marker, a cross for the trend crossing, a diamond for the
-close marker, a circle for the break. Long markers sit under the candle, short ones above it.
+close marker, a circle for the break, a star for the Fast/Slow Cross (drawn further off the wick, so
+it does not sit on top of the others at the same candle). Long markers sit under the candle, short
+ones above it.
 
 ## What has been measured on money
 
@@ -168,5 +188,36 @@ Settled over the emulator, each in both halves of a period:
 - **The pivot lengths barely matter** - three, seven and ten candles either side all land within
   noise of the default.
 
-Not yet measured: which of the four signals earns anything. That is what the queue is for, one
-signal per run so the answer can be attributed.
+Not yet measured in the emulator: which of the four signals earns anything, or the Fast/Slow
+Cross against them. That is what the queue is for, one signal per run so the answer can be
+attributed.
+
+### The Fast/Slow Cross, measured in Python
+
+A separate study, outside the emulator (1D, Binance Perpetual, 487 coins with at least 300 candles,
+entry at the open of the candle after the signal, 0.08% cost per round trip, 3463 raw crossings over
+the whole available history):
+
+- **The momentum is a band, not a minimum.** A plain "fast line slope at least X%" filter scored
+  *worse* per trade than no filter at all. Splitting all crossings into four quartiles by the size
+  of the slope showed why: the flattest quarter is noise and the steepest quarter is already about
+  as poor - the move has usually run its course by the time the slope gets that steep. The two
+  middle quarters hold the edge. The band that came out of it, **4% to 12.5%** over 10 candles,
+  beat the unfiltered baseline at every stop and every target tried, and held up when the ten best
+  trades were taken out (1785 trades, average 6.60% to 5.97% without them).
+- **The stop: 2x to 3x ATR(14) is the sweet spot**, not "wider is always better". 1.5x is too tight
+  (confirmed), winrate keeps climbing out to 5x ATR, but the average result per trade peaks around
+  2x-3x and comes down again beyond it.
+- **Entering one candle early, on a projection of the crossing, was measured and rejected.** The
+  gap between the fast and the slow line was extrapolated one step forward; it called the real
+  crossing correctly 78.4% of the time, but trading on it scored slightly worse than waiting for the
+  confirmed crossing (6.31% against 7.07% average per trade on the same band and stop). Not built.
+
+### The Fast/Slow Cross, a first run in the emulator
+
+Five runs on the live session (121 coins, nine months, far smaller than the Python study above): a
+bare reference plus the band at four stop widths. The bare reference was net positive but the result
+leaned on half of its winners (removing the ten best trades of the 51 closed turned +23 into -78).
+The band left only 6 to 12 closed positions per stop width - too few to judge - and the stop width
+measured best in Python (2.5x ATR) was the worst of the four here. Not enough to call the idea
+confirmed or rejected; a longer or wider run is needed before either.

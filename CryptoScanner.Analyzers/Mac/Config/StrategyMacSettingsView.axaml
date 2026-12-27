@@ -40,6 +40,12 @@
                           Content="Signal on Breakout / Breakdown" FontSize="12"
                           ToolTip.Tip="The close beyond the level with the wick past the hundred candles before it. A follow-through marker rather than a signal of its own."/>
 
+                <!-- A fifth idea, but not one the indicator draws: the fast line crossing the SLOW
+                     line directly instead of the second one, a far rarer and bigger crossing. -->
+                <CheckBox IsChecked="{Binding EntryOnFastSlowCross, Mode=TwoWay}"
+                          Content="Signal on fast line / slow line cross" FontSize="12"
+                          ToolTip.Tip="The fast line crossing the slow line - a far rarer, bigger crossing than the Open marker above. Not something the indicator itself draws."/>
+
                 <Grid ColumnDefinitions="180,80,*" RowDefinitions="Auto"
                       ToolTip.Tip="At most this many break signals between one Open marker and the next. Three is the most the indicator ever draws.">
                     <TextBlock Grid.Column="0" Text="Breakout signals per position:" VerticalAlignment="Center" FontSize="12"/>
@@ -133,6 +139,34 @@
                     <TextBlock Grid.Column="0" Text="Lookback candles:" VerticalAlignment="Center" FontSize="12"/>
                     <TextBox Grid.Column="1"
                              Text="{Binding SlowLineLookbackCandles, Mode=TwoWay}"
+                             Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+                </Grid>
+
+                <!-- The fast line's own momentum at the fast/slow cross - a band, not a minimum:
+                     too flat is noise, too steep has likely already run its course. -->
+                <TextBlock Text="Fast line" FontWeight="SemiBold" FontSize="12" Margin="0,6,0,2"/>
+
+                <Grid ColumnDefinitions="180,80,*" RowDefinitions="Auto"
+                      ToolTip.Tip="How far the fast line has to have moved over the lookback, as a percentage of its own value, in the direction of the trade. Zero switches the check off.">
+                    <TextBlock Grid.Column="0" Text="Minimum slope %:" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBox Grid.Column="1"
+                             Text="{Binding MinimumFastLineSlopePercentage, Mode=TwoWay}"
+                             Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+                </Grid>
+
+                <Grid ColumnDefinitions="180,80,*" RowDefinitions="Auto"
+                      ToolTip.Tip="How far the fast line may have moved at most over the lookback, as a percentage of its own value. Zero switches the check off. A crossing already this steep has likely run its course.">
+                    <TextBlock Grid.Column="0" Text="Maximum slope %:" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBox Grid.Column="1"
+                             Text="{Binding MaximumFastLineSlopePercentage, Mode=TwoWay}"
+                             Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+                </Grid>
+
+                <Grid ColumnDefinitions="160,80,*" RowDefinitions="Auto" Margin="20,0,0,0"
+                      ToolTip.Tip="Over how many candles the movement of the fast line is measured.">
+                    <TextBlock Grid.Column="0" Text="Lookback candles:" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBox Grid.Column="1"
+                             Text="{Binding FastLineLookbackCandles, Mode=TwoWay}"
                              Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
                 </Grid>
 

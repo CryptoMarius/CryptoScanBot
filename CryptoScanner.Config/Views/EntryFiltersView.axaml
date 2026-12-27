@@ -14,7 +14,7 @@
             <!-- BTC move -->
             <StackPanel Spacing="4">
                 <CheckBox IsChecked="{Binding BtcMoveActive}" Content="BTC move" FontSize="12"
-                          ToolTip.Tip="Only step in when Bitcoin moved by an amount you choose over the last hours. Set how many hours to look back and the lowest and highest BTC change in %.&#10;&#10;Examples for long:&#10;-3 to 100 = no new long after BTC fell more than 3% (wait until the fall is over).&#10;-100 to -1 = only a long after BTC fell at least 1% (buy the dip).&#10;&#10;When the BTC price is not known yet, the signal is not blocked."/>
+                          ToolTip.Tip="Only when the change of BTC over the last hours lies between the two values (in %).&#10;&#10;Example long, 24 hours, -3 to 100: no long after BTC fell more than 3% in 24 hours.&#10;Example long, 24 hours, -100 to -1: only a long after BTC fell at least 1%."/>
                 <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding BtcMoveActive}">
                     <TextBlock Text="last" VerticalAlignment="Center" FontSize="12"/>
                     <TextBox Text="{Binding BtcMoveHours}" Width="60" Height="26" FontSize="12" Padding="6,2"
@@ -32,7 +32,7 @@
             <!-- BTC EMA slope (07-12-2026) -->
             <StackPanel Spacing="4">
                 <CheckBox IsChecked="{Binding BtcEmaActive}" Content="BTC EMA slope" FontSize="12"
-                          ToolTip.Tip="Only step in while the EMA of Bitcoin points the way you choose: the % change of the EMA over the last closed candles of the interval must lie between the lowest and highest value.&#10;&#10;As a long/short switch, e.g. EMA 10 on 8h over 1 candle:&#10;long: -0.2 to 100 = long while the EMA rises or falls only a little.&#10;short: -100 to -0.2 = short while the EMA clearly falls.&#10;&#10;When the BTC candles are not known yet, the signal is not blocked."/>
+                          ToolTip.Tip="Only when the EMA of BTC changed between the two values (in %) over the last closed candles of the interval.&#10;&#10;Example long, EMA 10 on 8h over 1 candle, -0.2 to 100: no long while the BTC EMA clearly falls.&#10;Example short, same EMA, -100 to -0.2: only a short while it clearly falls."/>
                 <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding BtcEmaActive}">
                     <TextBlock Text="EMA" VerticalAlignment="Center" FontSize="12"/>
                     <TextBox Text="{Binding BtcEmaPeriod}" Width="50" Height="26" FontSize="12" Padding="6,2"
@@ -59,22 +59,29 @@
             <!-- Weekdays -->
             <StackPanel Spacing="4">
                 <CheckBox IsChecked="{Binding WeekdaysActive}" Content="Weekdays (UTC)" FontSize="12"
-                          ToolTip.Tip="Only step in on the ticked days of the week, in UTC."/>
+                          ToolTip.Tip="Only on the ticked days.&#10;&#10;Example: only Sa and Su ticked = nothing from Monday to Friday."/>
                 <WrapPanel IsEnabled="{Binding WeekdaysActive}">
-                    <CheckBox IsChecked="{Binding Monday}" Content="Mo" FontSize="12" Margin="0,0,6,0"/>
-                    <CheckBox IsChecked="{Binding Tuesday}" Content="Tu" FontSize="12" Margin="0,0,6,0"/>
-                    <CheckBox IsChecked="{Binding Wednesday}" Content="We" FontSize="12" Margin="0,0,6,0"/>
-                    <CheckBox IsChecked="{Binding Thursday}" Content="Th" FontSize="12" Margin="0,0,6,0"/>
-                    <CheckBox IsChecked="{Binding Friday}" Content="Fr" FontSize="12" Margin="0,0,6,0"/>
-                    <CheckBox IsChecked="{Binding Saturday}" Content="Sa" FontSize="12" Margin="0,0,6,0"/>
-                    <CheckBox IsChecked="{Binding Sunday}" Content="Su" FontSize="12"/>
+                    <CheckBox IsChecked="{Binding Monday}" Content="Mo" FontSize="12"
+                              ToolTip.Tip="When ticked, allow trading on Monday." Margin="0,0,6,0"/>
+                    <CheckBox IsChecked="{Binding Tuesday}" Content="Tu" FontSize="12"
+                              ToolTip.Tip="When ticked, allow trading on Tuesday." Margin="0,0,6,0"/>
+                    <CheckBox IsChecked="{Binding Wednesday}" Content="We" FontSize="12"
+                              ToolTip.Tip="When ticked, allow trading on Wednesday." Margin="0,0,6,0"/>
+                    <CheckBox IsChecked="{Binding Thursday}" Content="Th" FontSize="12"
+                              ToolTip.Tip="When ticked, allow trading on Thursday." Margin="0,0,6,0"/>
+                    <CheckBox IsChecked="{Binding Friday}" Content="Fr" FontSize="12"
+                              ToolTip.Tip="When ticked, allow trading on Friday." Margin="0,0,6,0"/>
+                    <CheckBox IsChecked="{Binding Saturday}" Content="Sa" FontSize="12"
+                              ToolTip.Tip="When ticked, allow trading on Saturday." Margin="0,0,6,0"/>
+                    <CheckBox IsChecked="{Binding Sunday}" Content="Su" FontSize="12"
+                              ToolTip.Tip="When ticked, allow trading on Sunday."/>
                 </WrapPanel>
             </StackPanel>
 
             <!-- Market RSI cross -->
             <StackPanel Spacing="4">
                 <CheckBox IsChecked="{Binding MarketRsiCrossActive}" Content="Market RSI came out of the zone" FontSize="12"
-                          ToolTip.Tip="Only step in when the market RSI (1h RSI of all coins, averaged) crossed the level within the last hours: long from below (oversold, e.g. 35), short from above (overbought, e.g. 65)."/>
+                          ToolTip.Tip="Only when the market RSI (the 1h RSI averaged over all coins) crossed the level within the last hours: a long upwards (e.g. 35), a short downwards (e.g. 65)."/>
                 <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding MarketRsiCrossActive}">
                     <TextBlock Text="level" VerticalAlignment="Center" FontSize="12"/>
                     <TextBox Text="{Binding MarketRsiCrossLevel}" Width="60" Height="26" FontSize="12" Padding="6,2"/>
@@ -86,7 +93,7 @@
             <!-- Higher interval -->
             <StackPanel Spacing="4">
                 <CheckBox IsChecked="{Binding HigherIntervalActive}" Content="Coin on a higher interval" FontSize="12"
-                          ToolTip.Tip="Conditions on the coin itself on a higher interval: its RSI 14 between the two values and/or its price above or below the EMA200 of that interval. A short on a weak coin (low RSI, below the EMA200) did better in the study."/>
+                          ToolTip.Tip="Only when, on the chosen higher interval, the RSI 14 of the coin lies between the two values and its price is above or below the EMA200 of that interval (any = no EMA200 condition)."/>
                 <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding HigherIntervalActive}">
                     <ComboBox ItemsSource="{Binding Intervals}" SelectedItem="{Binding HigherInterval}" FontSize="12" MinWidth="64"/>
                     <TextBlock Text="RSI" VerticalAlignment="Center" FontSize="12"/>

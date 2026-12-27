@@ -21,6 +21,9 @@ public partial class StrategyMacSettingsViewModel : ObservableObject
     private bool _entryOnBreakMarker = false;
 
     [ObservableProperty]
+    private bool _entryOnFastSlowCross = false;
+
+    [ObservableProperty]
     private int _breakoutEntriesPerRun = 3;
 
     /// <summary>The three speeds, plus Custom for the four numbers.</summary>
@@ -55,6 +58,15 @@ public partial class StrategyMacSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private int _slowLineLookbackCandles = 10;
+
+    [ObservableProperty]
+    private decimal _minimumFastLineSlopePercentage = 0m;
+
+    [ObservableProperty]
+    private decimal _maximumFastLineSlopePercentage = 0m;
+
+    [ObservableProperty]
+    private int _fastLineLookbackCandles = 10;
 
     [ObservableProperty]
     private int _pivotLeftCandles = 5;
@@ -150,6 +162,7 @@ public partial class StrategyMacSettingsViewModel : ObservableObject
     public void LoadConfig(MacSettings settings)
     {
         EntryOnBreakMarker = settings.EntryOnBreakMarker;
+        EntryOnFastSlowCross = settings.EntryOnFastSlowCross;
         BreakoutEntriesPerRun = settings.BreakoutEntriesPerRun;
         EntryOnCloseMarker = settings.EntryOnCloseMarker;
         EntryOnOpenMarker = settings.EntryOnOpenMarker;
@@ -164,6 +177,9 @@ public partial class StrategyMacSettingsViewModel : ObservableObject
         RequireCloudWidening = settings.RequireCloudWidening;
         MinimumSlowLineSlopePercentage = settings.MinimumSlowLineSlopePercentage;
         SlowLineLookbackCandles = settings.SlowLineLookbackCandles;
+        MinimumFastLineSlopePercentage = settings.MinimumFastLineSlopePercentage;
+        MaximumFastLineSlopePercentage = settings.MaximumFastLineSlopePercentage;
+        FastLineLookbackCandles = settings.FastLineLookbackCandles;
         PivotLeftCandles = settings.PivotLeftCandles;
         PivotRightCandles = settings.PivotRightCandles;
         RsiLevelLength = settings.RsiLevelLength;
@@ -195,6 +211,7 @@ public partial class StrategyMacSettingsViewModel : ObservableObject
     public void SaveConfig(MacSettings settings)
     {
         settings.EntryOnBreakMarker = EntryOnBreakMarker;
+        settings.EntryOnFastSlowCross = EntryOnFastSlowCross;
         settings.BreakoutEntriesPerRun = BreakoutEntriesPerRun;
         settings.EntryOnCloseMarker = EntryOnCloseMarker;
         settings.EntryOnOpenMarker = EntryOnOpenMarker;
@@ -209,6 +226,9 @@ public partial class StrategyMacSettingsViewModel : ObservableObject
         settings.RequireCloudWidening = RequireCloudWidening;
         settings.MinimumSlowLineSlopePercentage = MinimumSlowLineSlopePercentage;
         settings.SlowLineLookbackCandles = SlowLineLookbackCandles;
+        settings.MinimumFastLineSlopePercentage = MinimumFastLineSlopePercentage;
+        settings.MaximumFastLineSlopePercentage = MaximumFastLineSlopePercentage;
+        settings.FastLineLookbackCandles = FastLineLookbackCandles;
         settings.PivotLeftCandles = PivotLeftCandles;
         settings.PivotRightCandles = PivotRightCandles;
         settings.RsiLevelLength = RsiLevelLength;

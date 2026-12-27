@@ -76,6 +76,10 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     public string Label { get; set; } = "";
 
     public string? Result { get; set; }
+
+    // The manual order of a prepared row (Result draft/hold/queued, database version 122): lower goes
+    // first. Null once the row has really run.
+    public int? QueuePriority { get; set; }
     public int SignalCount { get; set; }
     public int PositionCount { get; set; }
     public int PositionsOpen { get; set; }
@@ -126,6 +130,10 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     // The closed profit without the ten best trades (database version 104, RunRiskMetrics): how many
     // trades the result rests on. Null when the run had no closed trades or no position digest.
     public decimal? ProfitWithoutBestTen { get; set; }
+
+    // The System Quality Number of the closed trades (database version 123, RunRiskMetrics):
+    // sqrt(n) * average / standard deviation of the profit per trade. Null for a run without a digest.
+    public decimal? SystemQualityNumber { get; set; }
 
     // How much of the account was at work in trades (database version 110, RunCapitalUse). Null for a
     // run without an equity curve or a position digest. CapitalUseEstimated marks the digest estimate
@@ -230,6 +238,17 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     public decimal? RecoveryFactor => OpenDrawdown > 0 ? (TotalPnl ?? Profit) / OpenDrawdown.Value : null;
 
     /// <summary>
+    /// The Martin ratio (Ulcer Performance Index): the result including the open positions as a
+    /// percentage of the start capital, divided by the <see cref="UlcerIndex"/>. Profit and the depth
+    /// and length of the falls in one figure that does not depend on the other runs in the grid. Over
+    /// the run period and not per year, so only runs over the same period compare. Null without a
+    /// capital return (asset management off) or without an Ulcer index above zero.
+    /// </summary>
+    public decimal? MartinRatio => HasCapitalReturn && UlcerIndex > 0
+        ? 100m * (TotalPnl ?? Profit) / TotalStartCapital!.Value / UlcerIndex.Value
+        : null;
+
+    /// <summary>
     /// Whether the recovery factor counts in the ranking. Two thresholds keep chance out: at least
     /// <see cref="MinRankedTrades"/> closed trades, and still a profit without the ten best trades.
     /// A run that does not count stays in the grid; its recovery factor is shown greyed out.
@@ -259,27 +278,29 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     /// <summary>Greys out the recovery factor of a run that does not count.</summary>
     public double RecoveryFactorOpacity => RecoveryFactorCounts ? 1.0 : 0.4;
 
-    // The score of the run among the runs the grid shows now (RunResultsViewModel.ComputeScores).
-    // A method sets it, not a setter: CopyFrom copies every property with a setter from a freshly
-    // read row, which has no score.
-    private decimal? _score;
+    // The Score column was removed on 14-12-2026: Martin ratio and SQN took its place, and it stayed
+    // empty for every run whose recovery factor did not count
+    //// The score of the run among the runs the grid shows now (RunResultsViewModel.ComputeScores).
+    //// A method sets it, not a setter: CopyFrom copies every property with a setter from a freshly
+    //// read row, which has no score.
+    //private decimal? _score;
 
-    /// <summary>
-    /// 0..100: the average of where the run stands, among the runs that pass the filter, on the total
-    /// result (higher is better), the recovery factor (higher) and the Ulcer index (lower). Null for
-    /// a run whose recovery factor does not count, or that is filtered out.
-    /// </summary>
-    public decimal? Score => _score;
-    public string ScoreText => _score.HasValue ? _score.Value.ToString("N0") : "—";
+    ///// <summary>
+    ///// 0..100: the average of where the run stands, among the runs that pass the filter, on the total
+    ///// result (higher is better), the recovery factor (higher) and the Ulcer index (lower). Null for
+    ///// a run whose recovery factor does not count, or that is filtered out.
+    ///// </summary>
+    //public decimal? Score => _score;
+    //public string ScoreText => _score.HasValue ? _score.Value.ToString("N0") : "—";
 
-    internal void SetScore(decimal? score)
-    {
-        if (_score == score)
-            return;
-        _score = score;
-        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Score)));
-        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(ScoreText)));
-    }
+    //internal void SetScore(decimal? score)
+    //{
+        //if (_score == score)
+            //return;
+        //_score = score;
+        //PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Score)));
+        //PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(ScoreText)));
+    //}
 
     /// <summary>
     /// Return over the capital that was actually tied up: 100 * Profit / PeakInvested. This is the
@@ -362,6 +383,8 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     public string RecoveryFactorText => RecoveryFactor.HasValue ? RecoveryFactor.Value.ToString("N2") : "—";
     public string UlcerIndexText => UlcerIndex.HasValue ? UlcerIndex.Value.ToString("N2") : "—";
     public string ProfitWithoutBestTenText => ProfitWithoutBestTen.HasValue ? ProfitWithoutBestTen.Value.ToString("N2") : "—";
+    public string MartinRatioText => MartinRatio.HasValue ? MartinRatio.Value.ToString("N2") : "—";
+    public string SystemQualityNumberText => SystemQualityNumber.HasValue ? SystemQualityNumber.Value.ToString("N2") : "—";
     public string ExposurePercentageText => CapitalUseText(ExposurePercentage);
     public string RiskAdjustedReturnText => CapitalUseText(RiskAdjustedReturn);
 
@@ -636,7 +659,7 @@ public partial class RunResultsViewModel : ObservableObject
                 // collection took the selection away from the running row every 20 seconds, so a
                 // context-menu action on it did nothing or hit another row.
                 existing.CopyFrom(fresh);
-                UpdateScores();
+                //UpdateScores();
                 if (!MatchesFilter(existing))
                     RunsView.Refresh();
             }
@@ -649,14 +672,14 @@ public partial class RunResultsViewModel : ObservableObject
                 // the filtered grid was empty. The view never sees this swap; it only needs to know
                 // when the fresh row would now pass the filter.
                 Runs.ReplaceWithoutNotify(Runs.IndexOf(existing), fresh);
-                UpdateScores();
+                //UpdateScores();
                 if (MatchesFilter(fresh))
                     RunsView.Refresh();
             }
             else
             {
                 Runs.Insert(0, fresh);                 // run started after the grid loaded (newest first)
-                UpdateScores();
+                //UpdateScores();
             }
         }
         catch
@@ -677,10 +700,10 @@ public partial class RunResultsViewModel : ObservableObject
     /// keeps the grid correct for a database whose positions have been archived away.
     /// </summary>
     private const string RunSelect =
-        "SELECT r.Id, r.StartedAt, r.FinishedAt, r.BuildStamp, r.Label, r.FromDate, r.ToDate, r.Result, " +
+        "SELECT r.Id, r.StartedAt, r.FinishedAt, r.BuildStamp, r.Label, r.FromDate, r.ToDate, r.Result, r.QueuePriority, " +
         "       r.SignalCount, r.PositionCount, r.PositionsOpen, r.PositionsWon, r.PositionsLost, r.PositionsTimeout, r.PositionsCancelled, r.PositionsExpired, r.Profit, r.Invested, " +
         "       r.PeakInvested, r.PeakPositions, r.MaxDrawdownPercentage, r.PositionsLong, r.PositionsShort, r.ProfitLong, r.ProfitShort, " +
-        "       r.UnrealizedPnlLong, r.UnrealizedPnlShort, r.OpenDrawdown, r.UlcerIndex, r.ProfitWithoutBestTen, " +
+        "       r.UnrealizedPnlLong, r.UnrealizedPnlShort, r.OpenDrawdown, r.UlcerIndex, r.ProfitWithoutBestTen, r.SystemQualityNumber, " +
         "       r.AvgInvested, r.ExposurePercentage, r.CapitalUseEstimated, " +
         "       r.AverageWin, r.AverageLoss, r.AvgDurationSec, r.MinDurationSec, r.MaxDurationSec, " +
         // First and last value of the equity curve, for the unrealised and total PnL columns. CAST
@@ -748,6 +771,8 @@ public partial class RunResultsViewModel : ObservableObject
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["id"] = r => r.Id,
+            // The place in the queue of a queued run (column "Order"), null for the others
+            ["order"] = r => r.QueuePriority,
             ["signals"] = r => r.SignalCount,
             ["pos"] = r => r.FilledPositionCount,
             ["open"] = r => r.PositionsOpen,
@@ -773,9 +798,11 @@ public partial class RunResultsViewModel : ObservableObject
             ["endcap"] = r => r.HasCapitalReturn ? r.EndCapital : null,
             ["return%"] = r => r.HasCapitalReturn ? r.CapitalReturnPercentage : null,
             ["recoveryfactor"] = r => r.RecoveryFactor,
-            ["score"] = r => r.Score,
+            //["score"] = r => r.Score,
             // 1 for a run whose recovery factor counts in the ranking, 0 otherwise: "counts=1 recoveryfactor>2".
             ["counts"] = r => r.RecoveryFactorCounts ? 1 : 0,
+            ["martinratio"] = r => r.MartinRatio,
+            ["sqn"] = r => r.SystemQualityNumber,
             ["withoutbest10"] = r => r.ProfitWithoutBestTen,
             ["exposure%"] = r => r.ExposurePercentage,
             ["rar%"] = r => r.RiskAdjustedReturn,
@@ -896,77 +923,77 @@ public partial class RunResultsViewModel : ObservableObject
     private bool MatchesFilter(object item) => item is RunRow row && Passes(row, _filterWords, _filterConditions);
 
 
-    /// <summary>
-    /// Gives every run its <see cref="RunRow.Score"/> among the runs that pass the filter. A score
-    /// condition of the filter itself ("score&gt;80") is left out of that set, or the scores would
-    /// depend on the condition that tests them. Call before RunsView.Refresh, so a grid sorted on the
-    /// score sorts on the new values.
-    /// </summary>
-    private void UpdateScores()
-    {
-        List<FilterCondition> withoutScore = _filterConditions.Where(c => !c.OnScore).ToList();
-        ComputeScores(Runs, row => Passes(row, _filterWords, withoutScore));
-    }
+    ///// <summary>
+    ///// Gives every run its <see cref="RunRow.Score"/> among the runs that pass the filter. A score
+    ///// condition of the filter itself ("score&gt;80") is left out of that set, or the scores would
+    ///// depend on the condition that tests them. Call before RunsView.Refresh, so a grid sorted on the
+    ///// score sorts on the new values.
+    ///// </summary>
+    //private void UpdateScores()
+    //{
+        //List<FilterCondition> withoutScore = _filterConditions.Where(c => !c.OnScore).ToList();
+        //ComputeScores(Runs, row => Passes(row, _filterWords, withoutScore));
+    //}
 
 
-    /// <summary>
-    /// The score of each run in <paramref name="rows"/> that passes <paramref name="inSet"/> and whose
-    /// recovery factor counts: per measure the best of that set gets 100 and the worst 0 (equal values
-    /// share the average place), and the score is the average of the three measures - the total
-    /// result (TotalPnl, or the closed profit without an equity curve), the recovery factor, and the
-    /// Ulcer index (lower is better). Every other run gets no score. A set of one run scores 100.
-    /// </summary>
-    internal static void ComputeScores(IEnumerable<RunRow> rows, Func<RunRow, bool> inSet)
-    {
-        List<RunRow> all = rows.ToList();
-        List<RunRow> scored = all.Where(r => inSet(r) && r.RecoveryFactorCounts && r.UlcerIndex.HasValue).ToList();
-        HashSet<RunRow> scoredSet = [.. scored];
-        foreach (RunRow row in all)
-        {
-            if (!scoredSet.Contains(row))
-                row.SetScore(null);
-        }
-        if (scored.Count == 0)
-            return;
-        if (scored.Count == 1)
-        {
-            scored[0].SetScore(100m);
-            return;
-        }
+    ///// <summary>
+    ///// The score of each run in <paramref name="rows"/> that passes <paramref name="inSet"/> and whose
+    ///// recovery factor counts: per measure the best of that set gets 100 and the worst 0 (equal values
+    ///// share the average place), and the score is the average of the three measures - the total
+    ///// result (TotalPnl, or the closed profit without an equity curve), the recovery factor, and the
+    ///// Ulcer index (lower is better). Every other run gets no score. A set of one run scores 100.
+    ///// </summary>
+    //internal static void ComputeScores(IEnumerable<RunRow> rows, Func<RunRow, bool> inSet)
+    //{
+        //List<RunRow> all = rows.ToList();
+        //List<RunRow> scored = all.Where(r => inSet(r) && r.RecoveryFactorCounts && r.UlcerIndex.HasValue).ToList();
+        //HashSet<RunRow> scoredSet = [.. scored];
+        //foreach (RunRow row in all)
+        //{
+            //if (!scoredSet.Contains(row))
+                //row.SetScore(null);
+        //}
+        //if (scored.Count == 0)
+            //return;
+        //if (scored.Count == 1)
+        //{
+            //scored[0].SetScore(100m);
+            //return;
+        //}
 
-        Dictionary<RunRow, decimal> result = Places(scored, r => r.TotalPnl ?? r.Profit);
-        Dictionary<RunRow, decimal> recovery = Places(scored, r => r.RecoveryFactor!.Value);
-        Dictionary<RunRow, decimal> ulcer = Places(scored, r => -r.UlcerIndex!.Value);
-        foreach (RunRow row in scored)
-            row.SetScore((result[row] + recovery[row] + ulcer[row]) / 3m);
-    }
+        //Dictionary<RunRow, decimal> result = Places(scored, r => r.TotalPnl ?? r.Profit);
+        //Dictionary<RunRow, decimal> recovery = Places(scored, r => r.RecoveryFactor!.Value);
+        //Dictionary<RunRow, decimal> ulcer = Places(scored, r => -r.UlcerIndex!.Value);
+        //foreach (RunRow row in scored)
+            //row.SetScore((result[row] + recovery[row] + ulcer[row]) / 3m);
+    //}
 
 
-    // 0 for the lowest value, 100 for the highest; equal values get the average of their places.
-    private static Dictionary<RunRow, decimal> Places(List<RunRow> rows, Func<RunRow, decimal> value)
-    {
-        List<RunRow> ordered = rows.OrderBy(value).ToList();
-        Dictionary<RunRow, decimal> places = [];
-        int last = ordered.Count - 1;
-        int i = 0;
-        while (i < ordered.Count)
-        {
-            int j = i;
-            while (j + 1 < ordered.Count && value(ordered[j + 1]) == value(ordered[i]))
-                j++;
-            decimal place = 100m * (i + j) / 2m / last;
-            for (int k = i; k <= j; k++)
-                places[ordered[k]] = place;
-            i = j + 1;
-        }
-        return places;
-    }
+    //// 0 for the lowest value, 100 for the highest; equal values get the average of their places.
+    //private static Dictionary<RunRow, decimal> Places(List<RunRow> rows, Func<RunRow, decimal> value)
+    //{
+        //List<RunRow> ordered = rows.OrderBy(value).ToList();
+        //Dictionary<RunRow, decimal> places = [];
+        //int last = ordered.Count - 1;
+        //int i = 0;
+        //while (i < ordered.Count)
+        //{
+            //int j = i;
+            //while (j + 1 < ordered.Count && value(ordered[j + 1]) == value(ordered[i]))
+                //j++;
+            //decimal place = 100m * (i + j) / 2m / last;
+            //for (int k = i; k <= j; k++)
+                //places[ordered[k]] = place;
+            //i = j + 1;
+        //}
+        //return places;
+    //}
 
 
     partial void OnLabelFilterChanged(string value)
     {
         (_filterWords, _filterConditions) = ParseFilter(value, out _filterUnknown);
-        UpdateScores();
+        //UpdateScores();
         RunsView.Refresh();
         UpdateStatus();
     }
@@ -1008,7 +1035,7 @@ public partial class RunResultsViewModel : ObservableObject
             {
                 Runs.Add(row);
             }
-            UpdateScores();
+            //UpdateScores();
 
             sw.Stop();
             GlobalData.AddTextToLogTab($"RunResults.Refresh: loaded {Runs.Count} run(s) in {sw.Elapsed.TotalMilliseconds:N0} ms");
@@ -1022,8 +1049,17 @@ public partial class RunResultsViewModel : ObservableObject
     }
 
 
-    /// <summary>The message when a delete is refused because the emulator is busy.</summary>
+    /// <summary>The message when "delete all" is refused because the emulator is busy.</summary>
     public const string RunningRefusal = "The emulator is busy (a run or the queue is going) - delete runs once it has stopped. Nothing was deleted.";
+
+
+    /// <summary>
+    /// The message when a delete is refused because the selection includes the run that is going right
+    /// now (14-12-2026): only that one is refused, not every run while the emulator is busy — an
+    /// already finished run can be cleaned up while something else is still running.
+    /// </summary>
+    public static string ActiveRunRefusal(int runId) =>
+        $"Run #{runId} is going right now - delete it once it has stopped. Nothing was deleted.";
 
 
     /// <summary>
@@ -1037,12 +1073,13 @@ public partial class RunResultsViewModel : ObservableObject
         if (rows.Count == 0)
             return;
 
-        // The view refuses this while the emulator is busy; this is the last line for a run that
-        // started while the confirmation was open (31-10-2026). Deleting the running run made its
-        // signal and position inserts fail on the foreign key.
-        if (GlobalData.CurrentEmulatorRunId != null)
+        // The view refuses this when the selection includes the run going right now; this is the last
+        // line for a run that started while the confirmation was open (31-10-2026, narrowed 14-12-2026).
+        // Deleting the running run made its signal and position inserts fail on the foreign key - every
+        // OTHER run, finished or still queued, is not touched by that and can be deleted regardless.
+        if (GlobalData.CurrentEmulatorRunId is int activeId && rows.Any(r => r.Id == activeId))
         {
-            Status = RunningRefusal;
+            Status = ActiveRunRefusal(activeId);
             return;
         }
 
@@ -1054,7 +1091,7 @@ public partial class RunResultsViewModel : ObservableObject
             // Only the deleted rows out of the grid: reading every run again took seconds (12-12-2026)
             foreach (RunRow row in rows.ToList())
                 Runs.Remove(row);
-            UpdateScores();
+            //UpdateScores();
             UpdateStatus();
             Status = rows.Count == 1
                 ? $"Run #{rows[0].Id} deleted."
@@ -1152,6 +1189,7 @@ public partial class RunResultsViewModel : ObservableObject
             "FinishedLocal" => r => r.FinishedAt,
             "Duration" => r => (r.FinishedAt ?? DateTime.UtcNow) - r.StartedAt,
             "Result" => r => r.Result,
+            "QueuePriority" => r => r.QueuePriority,
             "BuildStampText" => r => r.BuildStamp,
             "SignalCount" => r => r.SignalCount,
             "PositionCount" => r => r.PositionCount,
@@ -1180,7 +1218,9 @@ public partial class RunResultsViewModel : ObservableObject
             "EndCapital" => r => r.HasCapitalReturn ? r.EndCapital : null,
             "CapitalReturnPercentage" => r => r.HasCapitalReturn ? r.CapitalReturnPercentage : null,
             "RecoveryFactor" => r => r.RecoveryFactor,
-            "Score" => r => r.Score,
+            //"Score" => r => r.Score,
+            "MartinRatio" => r => r.MartinRatio,
+            "SystemQualityNumber" => r => r.SystemQualityNumber,
             "ProfitWithoutBestTen" => r => r.ProfitWithoutBestTen,
             "ExposurePercentage" => r => r.ExposurePercentage,
             "RiskAdjustedReturn" => r => r.RiskAdjustedReturn,

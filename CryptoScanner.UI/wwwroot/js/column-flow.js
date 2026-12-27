@@ -1,13 +1,13 @@
 // Layout for the group boxes of a settings tab, the Photino twin of the Avalonia ColumnFlowPanel
 // (CryptoScanner.Config/Controls/ColumnFlowPanel.cs) - keep the rules the same.
 //
-// The boxes are placed neatly next to and under each other, in document order. A block goes next to
-// the previous box when there is room, or under the boxes of the line the previous box is on, never
-// left of where that line starts; or at the left side under every box of that line, which starts a
-// new line. When it fits nowhere, it starts a new line at the left side under everything. A block
-// never goes higher than the block before it, so the boxes read in their order, left to right and
-// top to bottom. Of all the ways to place the blocks like that, the one with the lowest total height
-// is used (of equally high ones the one that places the blocks highest and most to the left first).
+// The boxes are placed neatly next to and under each other. A block goes next to the previous box when there is room, or under the boxes of the line the previous box is
+// on, never left of where that line starts; or at the left side under every box of that line, which
+// starts a new line. When it fits nowhere, it starts a new line at the left side under everything.
+// Free room higher up, right of the line, may be used too (a box there does not start a new line):
+// the boxes are offered in their order, the exact height on the right does not matter. Of all the
+// ways to place the boxes like that, the one with the lowest total height is used (of equally high
+// ones the one that places the first boxes highest and most to the left).
 //
 // Consecutive children with the same data-flow-group form one block: they stay together, under each
 // other, in their order (the group boxes of one strategy).
@@ -61,9 +61,8 @@
         for (const x of [...new Set(xs)]) {
             if (x + size.width > availableWidth + 0.5)
                 continue;
-            // Under every box that overlaps this horizontal range, and never higher than the box
-            // before it.
-            let y = previousTop;
+            // Under every box that overlaps this horizontal range; free room higher up may be used.
+            let y = 0;
             for (const r of placed)
                 if (r.x < x + size.width && x < r.x + r.width)
                     y = Math.max(y, r.y + r.height + ROW_SPACING);
@@ -91,7 +90,8 @@
         let lineLeft = state.lineLeft, lineStart = state.lineStart;
         // A box that is not right next to the previous one starts a new line.
         const previous = state.placed[state.placed.length - 1];
-        if (!previous || Math.abs(position.y - previous.y) > 0.5 || position.x < previous.x + previous.width) {
+        // A box that goes up into free room on the right fills a gap and keeps the line.
+        if (!previous || (position.y > previous.y + 0.5 || position.x < previous.x + previous.width) && position.y >= previous.y - 0.5) {
             lineLeft = position.x;
             lineStart = placed.length - 1;
         }

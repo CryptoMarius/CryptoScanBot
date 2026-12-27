@@ -22,7 +22,7 @@
             <TextBlock Text="{Binding ExchangeText}" Margin="0,0,0,8" TextWrapping="Wrap"/>
             
             <!-- Header Row -->
-            <Grid ColumnDefinitions="30,70,100,100,100,100,100,100,100" Margin="0,0,0,8"
+            <Grid ColumnDefinitions="30,70,100,100,100,100,100,100,100,100" Margin="0,0,0,8"
                   Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
                 
                 <TextBlock Grid.Column="0" Text="" VerticalAlignment="Center" HorizontalAlignment="Center"/>
@@ -32,9 +32,11 @@
                 <TextBlock Grid.Column="4" Text="Amount" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,4,0,4" HorizontalAlignment="Center"/>
                 <TextBlock Grid.Column="5" Text="Percentage" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,4,0,4" HorizontalAlignment="Center"
                            ToolTip.Tip="Entry as a percentage of the whole account (cash plus open positions at the current price), so the stake grows and shrinks with the account. The amount is the minimum entry. Only used with asset management on; without it the amount is the entry."/>
-                <TextBlock Grid.Column="6" Text="Color" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,4,0,4" HorizontalAlignment="Center"/>
-                <TextBlock Grid.Column="7" Text="Symbols" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,4,0,4" HorizontalAlignment="Center"/>
-                <TextBlock Grid.Column="8" Text="At exchange" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,4,0,4" HorizontalAlignment="Center"
+                <TextBlock Grid.Column="6" Text="Risk %" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,4,0,4" HorizontalAlignment="Center"
+                           ToolTip.Tip="What one position may lose at its stop-loss, as a percentage of the whole account. The entry amount is worked out from it, with the DCA's and the fees counted in. The whole position never takes more than 10% of the account, and the amount is the minimum entry. Without a stop-loss the amount is the entry. 0 = off. Only used with asset management on, and the percentage is then not used."/>
+                <TextBlock Grid.Column="7" Text="Color" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,4,0,4" HorizontalAlignment="Center"/>
+                <TextBlock Grid.Column="8" Text="Symbols" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,4,0,4" HorizontalAlignment="Center"/>
+                <TextBlock Grid.Column="9" Text="At exchange" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,4,0,4" HorizontalAlignment="Center"
                            ToolTip.Tip="How many coins the exchange has with this quote, switched on or off. Symbols is how many of them the scanner fetches now."/>
             </Grid>
 
@@ -51,7 +53,7 @@
                 <!-- Individual quote item template -->
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Grid ColumnDefinitions="30,70,100,100,100,100,100,100,100" RowDefinitions="Auto" Margin="0,0,0,8">
+                        <Grid ColumnDefinitions="30,70,100,100,100,100,100,100,100,100" RowDefinitions="Auto" Margin="0,0,0,8">
                             
                             <!-- Checkbox -->
                             <CheckBox Grid.Column="0" IsChecked="{Binding IsEnabled}" VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -77,21 +79,26 @@
                                            HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center"/>
 
                             <!-- Percentage -->
-                            <TextBox Grid.Column="5" Text="{Binding Percentage, Mode=TwoWay}" 
+                            <TextBox Grid.Column="5" Text="{Binding Percentage, Mode=TwoWay}" IsEnabled="{Binding IsPercentageUsed}" 
+                                           Height="26" FontSize="12" Padding="6,2" CornerRadius="4" BorderThickness="0"
+                                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center"/>
+
+                            <!-- Risk per trade -->
+                            <TextBox Grid.Column="6" Text="{Binding RiskPercentage, Mode=TwoWay}"
                                            Height="26" FontSize="12" Padding="6,2" CornerRadius="4" BorderThickness="0"
                                            HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center"/>
 
                             <!-- BackgroundColor -->
-                            <controls:ColorPicker Grid.Column="6" Color="{Binding BackgroundColor}" 
+                            <controls:ColorPicker Grid.Column="7" Color="{Binding BackgroundColor}" 
                                          Height="24" Width="100" HorizontalAlignment="Stretch"/>
 
                             <!-- Symbol count (right aligned) -->
-                            <TextBlock Grid.Column="7" Text="{Binding SymbolCount, StringFormat='{}{0} symbols'}"
+                            <TextBlock Grid.Column="8" Text="{Binding SymbolCount, StringFormat='{}{0} symbols'}"
                                        FontWeight="SemiBold" FontSize="12" 
                                        HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center"/>
 
                             <!-- What the exchange has with this quote, fetched or not -->
-                            <TextBlock Grid.Column="8" Text="{Binding OfferedCount}"
+                            <TextBlock Grid.Column="9" Text="{Binding OfferedCount}"
                                        FontSize="12"
                                        HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center"/>
                         </Grid>

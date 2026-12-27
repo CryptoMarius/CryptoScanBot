@@ -263,6 +263,12 @@
         <Style Selector="DataGrid /template/ DataGridRowsPresenter#PART_RowsPresenter">
             <Setter Property="Grid.RowSpan" Value="1"/>
             <Setter Property="Grid.ColumnSpan" Value="2"/>
+            <!-- The presenter widens its own Clip to the full extent of its rows (ArrangeOverride of
+                 DataGridRowsPresenter, 11.3.13), so a row cut off at the bottom was drawn into the
+                 scrollbar row, under the transparent track of the horizontal scrollbar. That happens
+                 when the grid gets taller after scrolling (a window resize, the label above the grid).
+                 Clipping to its own bounds keeps the scrollbar strip clean (13-12-2026). -->
+            <Setter Property="ClipToBounds" Value="True"/>
         </Style>
 
         <Style Selector="DataGridColumnHeader">

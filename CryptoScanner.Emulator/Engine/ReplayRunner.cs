@@ -845,13 +845,17 @@ public sealed class ReplayRunner
             // from here instead of from the last interim state (12-12-2026). The loop only breaks
             // between two minutes, so the state is whole. Before the capital of the end below: that one
             // would overwrite the capital of this day, which a run that goes on takes at the start of the day.
+            // Whether that interim state was written. FinishRun then keeps it and ignores the state of the
+            // end, so building that one as well only doubled the wait after a Stop (14-12-2026: 10 s each).
+            bool stopStateSaved = false;
             if (ct.IsCancellationRequested && lastTradedClose is CandleTime stoppedAt && stoppedAt < replayTo
                 && GlobalData.CurrentEmulatorRunId != null)
             {
                 // A Stop during the loading of a chunk leaves the clock on the end of that chunk
                 if (emulatorClock != null)
                     emulatorClock.UtcNow = stoppedAt.ToDateTime();
-                SaveCheckpoint(exchange, symbols, config.ToDate);
+                //SaveCheckpoint(exchange, symbols, config.ToDate);
+                stopStateSaved = SaveCheckpoint(exchange, symbols, config.ToDate);
             }
 
             // The last point of the capital line: the balances as the run leaves them. The clock is
@@ -869,9 +873,10 @@ public sealed class ReplayRunner
                 // Since 12-12-2026 with what the run store holds, and written by FinishRun together with
                 // the run row, in one transaction
                 // The ZigZags up to the last minute first, as every stored state (see FeedAllZigZags)
-                if (GlobalData.CurrentEmulatorRunId != null)
+                // Not after a Stop whose interim state was saved: that state is the one the run keeps.
+                if (GlobalData.CurrentEmulatorRunId != null && !stopStateSaved)
                     await FeedAllZigZagsAsync(symbols, "end");
-                if (GlobalData.CurrentEmulatorRunId != null)
+                if (GlobalData.CurrentEmulatorRunId != null && !stopStateSaved)
                     EmulatorDb.PendingRunState = StepTiming.Measure("run state at the end", () => RunStateSnapshot.Build(exchange, symbols,
                         GlobalData.Clock.UtcNow, ct.IsCancellationRequested, RunStore.CaptureState(), target: null));
             }
@@ -1017,8 +1022,11 @@ public sealed class ReplayRunner
     }
 
 
-    /// <summary>The interim state of right now, with the run row, in one transaction (EmulatorDb.SaveCheckpoint).</summary>
-    private void SaveCheckpoint(CryptoScanner.Core.Model.CryptoExchange exchange, List<CryptoSymbol> symbols, DateTime target)
+    /// <summary>
+    /// The interim state of right now, with the run row, in one transaction (EmulatorDb.SaveCheckpoint).
+    /// Returns whether it was written.
+    /// </summary>
+    private bool SaveCheckpoint(CryptoScanner.Core.Model.CryptoExchange exchange, List<CryptoSymbol> symbols, DateTime target)
     {
         try
         {
@@ -1026,18 +1034,19 @@ public sealed class ReplayRunner
             // have seen and a run that goes on from here needs none of the candles that leave memory
             FeedAllZigZagsAsync(symbols, "interim state").GetAwaiter().GetResult();
 
-            StepTiming.Measure("interim state", () =>
+            return StepTiming.Measure("interim state", () =>
             {
                 DateTime at = GlobalData.Clock.UtcNow;
                 string state = RunStateSnapshot.Build(exchange, symbols, at, stopped: false, RunStore.CaptureState(), target)
                     ?? throw new InvalidOperationException("the state is empty");
-                EmulatorDb.SaveCheckpoint(at, state, marketStateRecorder?.ToJson());
+                return EmulatorDb.SaveCheckpoint(at, state, marketStateRecorder?.ToJson());
             });
         }
         catch (Exception ex)
         {
             // An interim state is insurance; the run goes on without it
             GlobalData.AddErrorToLogTab($"Interim state not saved: {ex.Message}");
+            return false;
         }
     }
 
@@ -1061,6 +1070,47 @@ public sealed class ReplayRunner
             measured.WriteMarkers();
         else
             GlobalData.AddTextToLogTab("Barometer: not every candle was saved, so the series is not marked as whole and the next run measures it again");
+    }
+
+
+    /// <summary>
+    /// Write the barometer candles ($BMP/$BMX) a run leaves in memory to the candle store: the last chunk
+    /// of a measuring run (BarometerReplay.SaveAndPruneMeasured writes the others between two chunks), the
+    /// minutes a reused series measured again, and a chunk that could not be written between two chunks.
+    /// Returns whether every one was written.
+    /// <para>
+    /// Replaces the save of every candle in memory after each run (14-12-2026). That took 16 to 27
+    /// seconds on 238 symbols and wrote nothing new: during a run no candle is fetched from the exchange
+    /// (ZoneCandleEngine.FetchFrom returns before it, and zones only read the candle store), and the
+    /// candles of the coins were read from that same store. Fetching is "Fetch candles", which saves itself.
+    /// </para>
+    /// </summary>
+    public static bool SaveBarometerCandles()
+    {
+        CryptoScanner.Core.Model.CryptoExchange? exchange = GlobalData.ActiveExchange;
+        if (exchange == null)
+            return false;
+
+        long start = Stopwatch.GetTimestamp();
+        bool allSaved = true;
+        int saved = 0;
+        foreach (CryptoSymbol symbol in exchange.SymbolListName.Values.Where(s => s.IsBarometerSymbol()).ToList())
+        {
+            try
+            {
+                using CandleDatabase database = new(exchange);
+                database.Open();
+                CandleDatabase.SaveCandlesForSymbol(database.Connection, symbol);
+                saved++;
+            }
+            catch (Exception error)
+            {
+                allSaved = false;
+                GlobalData.AddErrorToLogTab($"Barometer: writing {symbol.Name} at the end of the run failed ({error.Message})");
+            }
+        }
+        GlobalData.AddTextToLogTab($"Barometer candles saved: {saved} symbol(s) in {Stopwatch.GetElapsedTime(start).TotalSeconds:F1}s");
+        return allSaved;
     }
 
 

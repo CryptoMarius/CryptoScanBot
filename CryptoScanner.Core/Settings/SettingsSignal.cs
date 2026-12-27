@@ -65,13 +65,15 @@ public class SettingsSignal
     public bool LogMinimalVolume { get; set; } = false;
     public bool LogMinimalPrice { get; set; } = false;
 
+    // The bb.center and bb.upper checks were removed on 13-12-2026: never used. Settings files that still
+    // hold them load fine (unknown names are skipped); the emulator lets queue entries with them off pass.
     // Fine tuning (later)
-    public int AboveBollingerBandsSma { get; set; } = 1;
-    public bool AboveBollingerBandsSmaCheck { get; set; } = false;
+    //public int AboveBollingerBandsSma { get; set; } = 1;
+    //public bool AboveBollingerBandsSmaCheck { get; set; } = false;
 
     // Fine tuning (later)
-    public int AboveBollingerBandsUpper { get; set; } = 1;
-    public bool AboveBollingerBandsUpperCheck { get; set; } = false;
+    //public int AboveBollingerBandsUpper { get; set; } = 1;
+    //public bool AboveBollingerBandsUpperCheck { get; set; } = false;
 
     // Fine tuning (later)
     // Candles zonder volume

@@ -27,11 +27,17 @@ public partial class QuoteItem : ObservableObject
     [ObservableProperty]
     private decimal percentage;
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPercentageUsed))]
+    private decimal riskPercentage;
+    [ObservableProperty]
     private Color backgroundColor;
     [ObservableProperty]
     private int symbolCount;
     [ObservableProperty]
     private int offeredCount;
+
+    /// <summary>The percentage of the account is not used while a risk per trade is filled in</summary>
+    public bool IsPercentageUsed => RiskPercentage <= 0;
 
     public QuoteItem(CryptoQuoteData quoteData)
     {
@@ -42,6 +48,7 @@ public partial class QuoteItem : ObservableObject
         MinPrice = quoteData.MinimalPrice;
         Amount = quoteData.EntryAmount;
         Percentage = (decimal)quoteData.EntryPercentage;
+        RiskPercentage = (decimal)quoteData.RiskPercentage;
         BackgroundColor = quoteData.DisplayColor.ToAvaloniaColor();
         SymbolCount = quoteData.SymbolList.Count;
         OfferedCount = Core.Core.GlobalData.OfferedForQuote(quoteData.Name);
@@ -131,6 +138,7 @@ public partial class QuoteTabViewModel : ObservableObject
             quoteData.MinimalPrice = quote.MinPrice;
             quoteData.EntryAmount = quote.Amount;
             quoteData.EntryPercentage = (float)quote.Percentage;
+            quoteData.RiskPercentage = (float)quote.RiskPercentage;
             quoteData.DisplayColor = quote.BackgroundColor.ToCoreColor();
         }
 

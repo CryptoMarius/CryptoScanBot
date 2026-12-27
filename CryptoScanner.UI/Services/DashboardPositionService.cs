@@ -323,6 +323,9 @@ public class DashboardPositionService
             builder.AppendLine("min(position.Percentage) as MinPercentage,");
             builder.AppendLine("avg(position.Percentage) as AvgPercentage,");
             builder.AppendLine("max(position.Percentage) as MaxPercentage,");
+            // Profit is stored as TEXT (see the Invested comment above), so min/max need the same CAST.
+            builder.AppendLine("min(CAST(position.Profit as REAL)) as MinProfit,");
+            builder.AppendLine("max(CAST(position.Profit as REAL)) as MaxProfit,");
             builder.AppendLine("sum(position.Invested) as Invested,");
             builder.AppendLine("sum(position.Returned) as Returned,");
             builder.AppendLine("sum(position.Commission) as Commission,");
@@ -361,6 +364,8 @@ public class DashboardPositionService
                         MinPercentage = row.MinPercentage,
                         AvgPercentage = row.AvgPercentage,
                         MaxPercentage = row.MaxPercentage,
+                        MinProfit = row.MinProfit,
+                        MaxProfit = row.MaxProfit,
                         MinDuration = row.MinDuration,
                         AvgDuration = row.AvgDuration,
                         MaxDuration = row.MaxDuration,
@@ -408,6 +413,8 @@ public class DashboardPositionService
         public decimal MinPercentage { get; set; }
         public decimal AvgPercentage { get; set; }
         public decimal MaxPercentage { get; set; }
+        public decimal MinProfit { get; set; }
+        public decimal MaxProfit { get; set; }
         public double MinDuration { get; set; }
         public double AvgDuration { get; set; }
         public double MaxDuration { get; set; }
@@ -441,6 +448,11 @@ public class DailyPositionData
     public decimal MinPercentage { get; set; }
     public decimal AvgPercentage { get; set; }
     public decimal MaxPercentage { get; set; }
+
+    // The smallest and largest profit (in money) of a single closed position that day,
+    // used as the wicks of the candle the dashboard draws for this day.
+    public decimal MinProfit { get; set; }
+    public decimal MaxProfit { get; set; }
     public double MinDuration { get; set; }
     public double AvgDuration { get; set; }
     public double MaxDuration { get; set; }

@@ -126,6 +126,21 @@ public class MacSettings : SettingsSignalStrategyBase
     public bool EntryOnBreakMarker { get; set; } = false;
 
     /// <summary>
+    /// The fast line crossing the SLOW line, not the second one: a far rarer, bigger trend reversal
+    /// than the Open marker above.
+    /// <para>
+    /// Unlike the four markers above, this is not something the indicator itself draws - it is a
+    /// separate idea, measured on its own (see Mac.md). It fires while the cloud may still point
+    /// the old way, which is why it is exempt from the cloud gate the same way the line cross and
+    /// the close cross are.
+    /// </para>
+    /// </summary>
+    [SettingCaption("Signal on fast line / slow line cross",
+        Tooltip = "The fast line crossing the slow line. A far rarer, bigger crossing than the Open "
+            + "marker above, and not something the indicator itself draws.")]
+    public bool EntryOnFastSlowCross { get; set; } = false;
+
+    /// <summary>
     /// How many break entries one POSITION may carry, counted from the candle the fast line crossed
     /// the second.
     /// <para>
@@ -269,6 +284,43 @@ public class MacSettings : SettingsSignalStrategyBase
         Tooltip = "Over how many candles the movement of the slow line is measured. Changing this "
             + "rebuilds the indicator, like the line lengths do.")]
     public int SlowLineLookbackCandles { get; set; } = 10;
+
+    /// <summary>
+    /// How far the fast line has to have moved over <see cref="FastLineLookbackCandles"/> candles,
+    /// as a percentage of its own value, in the direction of the trade. Zero switches the check off.
+    /// <para>
+    /// Drives the fast/slow cross, not the trend weight the slow line slope above gives: how much
+    /// MOMENTUM the fast line itself carries at the moment it crosses. Works together with
+    /// <see cref="MaximumFastLineSlopePercentage"/> as a band rather than a bare minimum - measured
+    /// on 1D 3463 crossings, a slope under about 4% is noise and one over about 12.5% has usually
+    /// already run its course, so the middle of the range is where the edge sits.
+    /// </para>
+    /// </summary>
+    [SettingCaption("Minimum fast line slope %", SubHeader = "Fast line",
+        Tooltip = "How far the fast line has to have moved over the lookback, as a percentage of "
+            + "its own value, in the direction of the trade. Zero switches the check off.")]
+    public decimal MinimumFastLineSlopePercentage { get; set; } = 0m;
+
+    /// <summary>
+    /// How far the fast line may have moved AT MOST over <see cref="FastLineLookbackCandles"/>
+    /// candles, in the direction of the trade. Zero switches the check off.
+    /// <para>
+    /// Together with <see cref="MinimumFastLineSlopePercentage"/> this makes the slope a BAND: a
+    /// crossing on a fast line already this steep has likely run its course rather than just
+    /// started, and measured it performs about as poorly as one with no slope at all.
+    /// </para>
+    /// </summary>
+    [SettingCaption("Maximum fast line slope %", Indented = true,
+        Tooltip = "How far the fast line may have moved at most over the lookback, as a percentage "
+            + "of its own value, in the direction of the trade. Zero switches the check off. A "
+            + "crossing already this steep has likely run its course.")]
+    public decimal MaximumFastLineSlopePercentage { get; set; } = 0m;
+
+    /// <summary>Over how many candles that movement is measured.</summary>
+    [SettingCaption("Fast line lookback candles", Indented = true,
+        Tooltip = "Over how many candles the movement of the fast line is measured. Changing this "
+            + "rebuilds the indicator, like the line lengths do.")]
+    public int FastLineLookbackCandles { get; set; } = 10;
 
     /// <summary>
     /// How many candles left and right of a candle have to be lower (higher) before it counts as a

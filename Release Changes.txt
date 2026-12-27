@@ -1,6 +1,14 @@
 CryptoScanBot release historie:
 
-13-12-2026 2.7.0
+27-12-2026 2.7.0
+- Instellingen: Per quote-munt een "Risk %": wat een positie mag verliezen op zijn stop-loss, als percentage van het account; het instapbedrag wordt daaruit berekend met de DCA's en de kosten, nooit meer dan 10% van het account per positie (uit bij 0; niet bij echt handelen)
+- Strategie mac: Een vijfde signaal, de snelle lijn die de trage lijn kruist (uit), met een band op de helling van de snelle lijn en een ster in de chart
+- Signalen: Signalen van de zone-strategieën (dlz, fvg, smc) blijven niet meer vijf keer zo lang staan
+- Instellingen: De controles bb.center en bb.upper zijn weg; ze stonden altijd uit
+- Scanner: Het saldo-overzicht telt de totale waarde in de referentiemunt van de beurs (USDC, USD of EUR) en niet meer in USDT, met de decimalen van die munt
+- Candles: Kraken Perpetual nam candles buiten het gevraagde venster over als antwoord; die worden nu overgeslagen
+- Scanner: De grafiek winst per dag is een candle: de body is de netto winst, de wicks de beste en de slechtste positie van die dag
+- Chart: Terugscrollen in de chart van een positie laadt meer candles in plaats van lege ruimte
 - Trader: De stop-loss wordt voor de minimale ordergrootte gewogen op wat hij echt sluit, dus de instap plus de DCA's die eerst worden geraakt; een brede band liet de stop bij een kleine positie ten onrechte afketsen
 - Signalen: De controle op de verandering over 24 uur werd bij 2m-signalen in de scanner overgeslagen, omdat de candles daar maar 9 tot 17 uur terug reiken; die controle werkt nu op de 1m-candles
 - Candles: Coinbase past candles achteraf aan; de laatste 10 dagen worden bij elke run opnieuw opgevraagd en afwijkende minuten vervangen

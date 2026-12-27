@@ -21,6 +21,20 @@ public class RunRowPnlTests
     }
 
     [TestMethod]
+    public void MartinRatio_IsReturnOnStartCapitalOverUlcerIndex()
+    {
+        // HyperLiquid run 252: 2.000 USDC to 2.900, Ulcer index 3,59
+        RunRow row = new() { Profit = 928m, EquityStart = 2000m, EquityEnd = 2900m, StartCapital = 2000, QuoteCoinCount = 1, UseAssetManagement = true, UlcerIndex = 3.59m };
+        Assert.AreEqual(12.53m, Math.Round(row.MartinRatio!.Value, 2));
+        Assert.AreEqual(12.53m.ToString("N2"), row.MartinRatioText);
+
+        // Without asset management the start capital says nothing, without an Ulcer index there is nothing to divide by
+        Assert.IsNull(new RunRow { EquityStart = 2000m, EquityEnd = 2900m, StartCapital = 2000, QuoteCoinCount = 1, UseAssetManagement = false, UlcerIndex = 3.59m }.MartinRatio);
+        Assert.IsNull(new RunRow { EquityStart = 2000m, EquityEnd = 2900m, StartCapital = 2000, QuoteCoinCount = 1, UseAssetManagement = true }.MartinRatio);
+        Assert.AreEqual("—", new RunRow().MartinRatioText);
+    }
+
+    [TestMethod]
     public void WithoutEquityCurve_BothAreEmpty()
     {
         RunRow row = new() { Profit = 50m };

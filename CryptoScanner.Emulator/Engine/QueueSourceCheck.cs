@@ -88,6 +88,9 @@ public static class QueueSourceCheck
         // Renamed to UseNewIndicatorHub on 01-08-2026 and removed on 08-08-2026: the hub is the only path
         ["Signal.UseIndicatorHub"] = 1m,
         ["Signal.UseNewIndicatorHub"] = 1m,
+        // The bb.center and bb.upper checks, removed on 13-12-2026: never used, always off
+        ["Signal.AboveBollingerBandsSmaCheck"] = 0m,
+        ["Signal.AboveBollingerBandsUpperCheck"] = 0m,
     };
 
     // The settings block of a strategy in the Signal settings before the plugins (Session0). Found by the

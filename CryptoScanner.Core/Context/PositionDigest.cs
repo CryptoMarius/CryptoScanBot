@@ -126,7 +126,26 @@ public static class PositionDigest
             Number(r.SignalPrice, 12),
             Number(r.SlPercentage, 2),
             Number(r.OpenPnl, 4),
+            // Since 14-12-2026, for the chart of an emulator run (CryptoPositionDigest.Columns)
+            Number(r.ExitPrice, 12),
+            Number(r.TakeProfitPrice, 12),
+            Number(r.StopPrice, 12),
+            Fills(r.Fills),
         ];
+    }
+
+
+    /// <summary>
+    /// The filled entry and DCA orders as [minutes, price, quote], in time order (the memory and the
+    /// table may hand them in another order); null without any.
+    /// </summary>
+    private static List<object?[]>? Fills(List<RunPosition.RunFill> fills)
+    {
+        if (fills.Count == 0)
+            return null;
+        return fills.OrderBy(f => f.FilledAt).ThenBy(f => f.Price).ThenBy(f => f.Quote)
+            .Select(f => new object?[] { Minutes(f.FilledAt), Number(f.Price, 12), Number(f.Quote, 2) })
+            .ToList();
     }
 
 

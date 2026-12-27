@@ -2398,6 +2398,9 @@ code {
     min-width: 0;
     height: 100%;
     position: relative;
+    /* Gives this wrapper its own stacking context, so the negative z-index of its candle wick
+       (below) stays behind this wrapper's own bar instead of escaping to the whole chart. */
+    z-index: 0;
 }
 
 .chart-bar-centered .chart-bar-wrapper {
@@ -2441,6 +2444,19 @@ code {
 
 .chart-bar-red {
     background: var(--red);
+}
+
+/* The candle wick of the profits-per-day chart: a thin line behind the bar (the candle body),
+   spanning the best and the worst single closed position of that day. Positioned with "bottom"
+   and "height" in percent of the whole chart-bar-wrapper, like the body halves next to it. */
+.chart-candle-wick {
+    position: absolute;
+    left: 50%;
+    width: 2px;
+    transform: translateX(-50%);
+    /* Negative, so within the wrapper's own stacking context (above) it paints below the bar's
+       chart-bar-upper/chart-bar-lower, which are non-positioned and have no z-index of their own. */
+    z-index: -1;
 }
 
 

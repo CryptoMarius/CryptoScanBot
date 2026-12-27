@@ -86,11 +86,17 @@
             </Grid>
 
             <!-- ─── Main content ────────────────────────────────────────────────────────── -->
-            <Grid Margin="8" RowDefinitions="Auto,Auto,Auto,Auto,*" RowSpacing="8">
+            <!--<Grid Margin="8" RowDefinitions="Auto,Auto,Auto,Auto,*" RowSpacing="8">-->
+            <!-- Tighter since 13-12-2026: the data folder moved next to the buttons, the hidden header
+                 row is gone (its row spacing still took room) and the margins above the buttons and
+                 above the tabs are smaller. -->
+            <Grid Margin="8,0,8,4" RowDefinitions="Auto,Auto,*" RowSpacing="4">
 
                 <!-- ─── Command bar (buttons) ─────────────────────────────────────────────── -->
-                <Border Grid.Row="0" Padding="8" BorderBrush="#606060" BorderThickness="0,0,0,1">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                <!--<Border Grid.Row="0" Padding="8" BorderBrush="#606060" BorderThickness="0,0,0,1">-->
+                <Border Grid.Row="0" Padding="0,2,0,6" BorderBrush="#606060" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="Auto,*">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
                         <Button Content="Change database..."
                                 Command="{Binding ChangeDatabaseCommand}"
                                 CommandParameter="{Binding $parent[Window]}"
@@ -149,23 +155,38 @@
                                        VerticalAlignment="Center"/>
                         </Border>
                     </StackPanel>
+
+                    <!-- ─── Data folder, behind the buttons (13-12-2026; was a row of its own) ──── -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="Data folder:" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding DataFolder}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DataFolder}"/>
+                    </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- ─── Header (title + hint) ─────────────────────────────────────────────── -->
+                <!--
                 <StackPanel Grid.Row="1" Margin="4,0,0,0" IsVisible="false">
                     <TextBlock FontSize="20" FontWeight="Bold" Text="CryptoScanBot Emulator"/>
                     <TextBlock FontSize="11" Foreground="Gray"
                                Text="Backtest replay over a dedicated data folder. Edit settings.json via Configure; symbols and dates via Run parameters."/>
                 </StackPanel>
+                -->
 
                 <!-- ─── Paths (Data folder) ────────────────────────────────────────────── -->
+                <!--
                 <Grid Grid.Row="2" Margin="4,0,0,0" ColumnDefinitions="120,*" RowDefinitions="Auto">
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="Data folder:"/>
                     <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding DataFolder}" TextWrapping="Wrap" FontWeight="SemiBold"/>
                 </Grid>
+                -->
 
                 <!-- ─── Status panel (progress) ───────────────────────────────────────────── -->
-                <Border Grid.Row="3" BorderBrush="#808080" BorderThickness="1" Padding="10" CornerRadius="3">
+                <!--<Border Grid.Row="3" BorderBrush="#808080" BorderThickness="1" Padding="10" CornerRadius="3">-->
+                <!-- No frame since 13-12-2026 -->
+                <Border Grid.Row="1" Padding="0,2">
+
                     <Grid RowDefinitions="Auto" ColumnDefinitions="Auto,*" ColumnSpacing="6">
                         <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding ProgressLabel}"/>
                         <ProgressBar Grid.Row="0" Grid.Column="1"
@@ -177,7 +198,14 @@
                 </Border>
 
                 <!-- ─── Tabs: Log + Results (charts etc. can slot in later) ───────────────── -->
-                <TabControl Grid.Row="4">
+                <!--<TabControl Grid.Row="4">-->
+                <TabControl Grid.Row="2" Padding="0">
+                    <!-- The Fluent tab headers are 48px high; 36 is enough and leaves room for the grid -->
+                    <TabControl.Styles>
+                        <Style Selector="TabItem">
+                            <Setter Property="MinHeight" Value="36"/>
+                        </Style>
+                    </TabControl.Styles>
                     <TabItem Header="Results">
                         <views:RunResultsView DataContext="{Binding RunResults}"/>
                     </TabItem>

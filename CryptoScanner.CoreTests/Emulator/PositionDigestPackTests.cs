@@ -85,6 +85,36 @@ public class PositionDigestPackTests
         Assert.AreEqual(10.0m, metrics.Value.LongestLoserDays);
         Assert.AreEqual(-150.0m, metrics.Value.WorstPositionPercentage);
         Assert.AreEqual(0m, metrics.Value.ProfitWithoutBestTen);        // only three trades, all among the best ten
+        // sqrt(3) * average(2, -1, -6) / sample standard deviation = 1.732 * -1.667 / 4.041
+        Assert.AreEqual(-0.7143m, metrics.Value.SystemQualityNumber);
+    }
+
+
+    /// <summary>
+    /// The System Quality Number weighs the number of trades in: the same trades four times over
+    /// doubles it (sqrt of four times as many), and it needs at least two trades with some spread.
+    /// </summary>
+    [TestMethod]
+    public void SystemQualityNumberGrowsWithTheNumberOfTrades()
+    {
+        (DateTime, DateTime?, double?, double)[] once =
+        [
+            (new DateTime(2026, 1, 2), new DateTime(2026, 1, 3), 3.0, 10),
+            (new DateTime(2026, 1, 4), new DateTime(2026, 1, 5), -1.0, 10),
+        ];
+        RunRiskMetrics? small = RunRiskMetrics.FromDigest(Digest(once), new DateTime(2026, 1, 1), new DateTime(2026, 2, 1));
+        RunRiskMetrics? large = RunRiskMetrics.FromDigest(Digest([.. once, .. once, .. once, .. once]), new DateTime(2026, 1, 1), new DateTime(2026, 2, 1));
+
+        Assert.IsNotNull(small);
+        Assert.IsNotNull(large);
+        // Two trades: average 1, sample standard deviation 2.828, sqrt(2) * 1 / 2.828 = 0.5
+        Assert.AreEqual(0.5m, small.Value.SystemQualityNumber);
+        // Eight trades with the same average, a slightly smaller sample deviation (n - 1): a bit more than twice
+        Assert.IsTrue(large.Value.SystemQualityNumber > 2 * small.Value.SystemQualityNumber, $"{large.Value.SystemQualityNumber}");
+
+        // One trade, or trades without any spread: no number
+        Assert.IsNull(RunRiskMetrics.FromDigest(Digest(once[0]), new DateTime(2026, 1, 1), new DateTime(2026, 2, 1))!.Value.SystemQualityNumber);
+        Assert.IsNull(RunRiskMetrics.FromDigest(Digest(once[0], once[0]), new DateTime(2026, 1, 1), new DateTime(2026, 2, 1))!.Value.SystemQualityNumber);
     }
 
 

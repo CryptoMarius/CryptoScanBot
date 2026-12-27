@@ -383,10 +383,17 @@ public partial class RunPositionsViewModel : ObservableObject
             if (Has(row, iv) && intervals.TryGetValue(row[iv].GetInt32(), out string? intervalName))
                 position.Interval = intervalName;
             // Minutes since CandleTime.Epoch, stored as UTC like the Position table
+            //if (Has(row, open))
+            //    position.CreateTime = DateTime.SpecifyKind(CandleTime.Epoch.AddMinutes(row[open].GetInt64()), DateTimeKind.Unspecified);
+            //if (Has(row, close))
+            //    position.CloseTime = DateTime.SpecifyKind(CandleTime.Epoch.AddMinutes(row[close].GetInt64()), DateTimeKind.Unspecified);
+            // Marked UTC (14-12-2026), as the Position table gives them through DateTimeHandler: these times
+            // also go to the chart as the window of the position, and an Unspecified time was taken for local
+            // time there, which put the window an hour early in winter.
             if (Has(row, open))
-                position.CreateTime = DateTime.SpecifyKind(CandleTime.Epoch.AddMinutes(row[open].GetInt64()), DateTimeKind.Unspecified);
+                position.CreateTime = DateTime.SpecifyKind(CandleTime.Epoch.AddMinutes(row[open].GetInt64()), DateTimeKind.Utc);
             if (Has(row, close))
-                position.CloseTime = DateTime.SpecifyKind(CandleTime.Epoch.AddMinutes(row[close].GetInt64()), DateTimeKind.Unspecified);
+                position.CloseTime = DateTime.SpecifyKind(CandleTime.Epoch.AddMinutes(row[close].GetInt64()), DateTimeKind.Utc);
             //if (position.Invested > 0)
             //    position.Percentage = position.Profit / position.Invested * 100m;
             // On the scale of the Position column since 31-10-2026 (TradeTools: 100 = break-even, the

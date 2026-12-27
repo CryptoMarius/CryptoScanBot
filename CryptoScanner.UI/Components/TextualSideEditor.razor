@@ -239,7 +239,7 @@
     <div class="settings-group" style="min-width: 200px;" title="Extra conditions for stepping in, all off by default. A signal of this side only leads to a trade when every condition that is switched on is met; otherwise the signal is skipped.">
         <div class="settings-group-header">Entry filters (@SideLabel)</div>
         <div class="settings-group-body">
-            <div class="field" style="margin: 4px 0;" title="Only step in when Bitcoin moved by an amount you choose over the last hours. Set how many hours to look back and the lowest and highest BTC change in %.&#10;&#10;Examples for long:&#10;-3 to 100 = no new long after BTC fell more than 3% (wait until the fall is over).&#10;-100 to -1 = only a long after BTC fell at least 1% (buy the dip).&#10;&#10;When the BTC price is not known yet, the signal is not blocked.">
+            <div class="field" style="margin: 4px 0;" title="Only when the change of BTC over the last hours lies between the two values (in %).&#10;&#10;Example long, 24 hours, -3 to 100: no long after BTC fell more than 3% in 24 hours.&#10;Example long, 24 hours, -100 to -1: only a long after BTC fell at least 1%.">
                 <input type="checkbox" class="input-checkbox" @bind="Side.BtcMoveActive" />
                 <label style="margin: 0 6px 0 4px;">BTC move, last</label>
                 <input type="number" class="input-number" step="1" min="1" @bind="Side.BtcMoveHours" style="width: 55px;" disabled="@(!Side.BtcMoveActive)" title="How many hours back the BTC change is measured, e.g. 24." />
@@ -250,7 +250,7 @@
                 <span style="margin: 0 4px;">%</span>
             </div>
             @* BTC EMA slope (07-12-2026) *@
-            <div class="field" style="margin: 4px 0;" title="Only step in while the EMA of Bitcoin points the way you choose: the % change of the EMA over the last closed candles of the interval must lie between the lowest and highest value.&#10;&#10;As a long/short switch, e.g. EMA 10 on 8h over 1 candle:&#10;long: -0.2 to 100 = long while the EMA rises or falls only a little.&#10;short: -100 to -0.2 = short while the EMA clearly falls.&#10;&#10;When the BTC candles are not known yet, the signal is not blocked.">
+            <div class="field" style="margin: 4px 0;" title="Only when the EMA of BTC changed between the two values (in %) over the last closed candles of the interval.&#10;&#10;Example long, EMA 10 on 8h over 1 candle, -0.2 to 100: no long while the BTC EMA clearly falls.&#10;Example short, same EMA, -100 to -0.2: only a short while it clearly falls.">
                 <input type="checkbox" class="input-checkbox" @bind="Side.BtcEmaActive" />
                 <label style="margin: 0 6px 0 4px;">BTC EMA</label>
                 <input type="number" class="input-number" step="1" min="2" @bind="Side.BtcEmaPeriod" style="width: 50px;" disabled="@(!Side.BtcEmaActive)" title="The length of the EMA, e.g. 10, 20 or 50." />
@@ -269,25 +269,25 @@
                 <input type="number" class="input-number" step="0.1" @bind="Side.BtcEmaMax" style="width: 65px;" disabled="@(!Side.BtcEmaActive)" title="Highest allowed slope in %, e.g. -0.2 for a short. Use 100 for no upper limit." />
                 <span style="margin: 0 4px;">%</span>
             </div>
-            <div class="field" style="margin: 4px 0;" title="Only step in on the ticked days of the week, in UTC.">
+            <div class="field" style="margin: 4px 0;" title="Only on the ticked days.&#10;&#10;Example: only Sa and Su ticked = nothing from Monday to Friday.">
                 <input type="checkbox" class="input-checkbox" @bind="Side.WeekdaysActive" />
                 <label style="margin: 0 6px 0 4px;">Weekdays (UTC)</label>
                 @foreach (var day in WeekdayOrder)
                 {
                     int index = day.Index;
                     <input type="checkbox" class="input-checkbox" checked="@Side.WeekdaysAllowed[index]" disabled="@(!Side.WeekdaysActive)"
-                           @onchange="e => Side.WeekdaysAllowed[index] = (bool)(e.Value ?? false)" />
-                    <label style="margin: 0 6px 0 2px;">@day.Name</label>
+                           @onchange="e => Side.WeekdaysAllowed[index] = (bool)(e.Value ?? false)" title="@day.Tip" />
+                    <label style="margin: 0 6px 0 2px;" title="@day.Tip">@day.Name</label>
                 }
             </div>
-            <div class="field" style="margin: 4px 0;" title="Only step in when the market RSI (1h RSI of all coins, averaged) crossed the level within the last hours: long from below (oversold, e.g. 35), short from above (overbought, e.g. 65).">
+            <div class="field" style="margin: 4px 0;" title="Only when the market RSI (the 1h RSI averaged over all coins) crossed the level within the last hours: a long upwards (e.g. 35), a short downwards (e.g. 65).">
                 <input type="checkbox" class="input-checkbox" @bind="Side.MarketRsiCrossActive" />
                 <label style="margin: 0 6px 0 4px;">Market RSI came out of the zone, level</label>
                 <input type="number" class="input-number" step="1" @bind="Side.MarketRsiCrossLevel" style="width: 55px;" disabled="@(!Side.MarketRsiCrossActive)" />
                 <label style="margin: 0 4px;">within hours</label>
                 <input type="number" class="input-number" step="1" min="1" @bind="Side.MarketRsiCrossHours" style="width: 55px;" disabled="@(!Side.MarketRsiCrossActive)" />
             </div>
-            <div class="field" style="margin: 4px 0;" title="Conditions on the coin itself on a higher interval: its RSI 14 between the two values and/or its price above or below the EMA200 of that interval. A short on a weak coin (low RSI, below the EMA200) did better in the study.">
+            <div class="field" style="margin: 4px 0;" title="Only when, on the chosen higher interval, the RSI 14 of the coin lies between the two values and its price is above or below the EMA200 of that interval (any = no EMA200 condition).">
                 <input type="checkbox" class="input-checkbox" @bind="Side.HigherIntervalActive" />
                 <label style="margin: 0 6px 0 4px;">Coin on</label>
                 <select class="input-select" @bind="Side.HigherInterval" disabled="@(!Side.HigherIntervalActive)">
@@ -343,8 +343,17 @@
     private static readonly string[] MarketStateIntervals = ["1h", "2h", "3h", "4h"];
     private static readonly string[] HigherIntervals = ["30m", "1h", "2h", "4h", "1d"];
     private static readonly string[] BtcEmaIntervals = ["4h", "6h", "8h", "12h", "1d"];
-    private static readonly (int Index, string Name)[] WeekdayOrder =
-        [(1, "Mo"), (2, "Tu"), (3, "We"), (4, "Th"), (5, "Fr"), (6, "Sa"), (0, "Su")];
+    //private static readonly (int Index, string Name)[] WeekdayOrder =
+    //    [(1, "Mo"), (2, "Tu"), (3, "We"), (4, "Th"), (5, "Fr"), (6, "Sa"), (0, "Su")];
+    // Each day box has its own hint since 13-12-2026: what ticked and not ticked mean, and when the UTC day runs
+    private static readonly (int Index, string Name, string Tip)[] WeekdayOrder =
+        [(1, "Mo", "When ticked, allow trading on Monday."),
+         (2, "Tu", "When ticked, allow trading on Tuesday."),
+         (3, "We", "When ticked, allow trading on Wednesday."),
+         (4, "Th", "When ticked, allow trading on Thursday."),
+         (5, "Fr", "When ticked, allow trading on Friday."),
+         (6, "Sa", "When ticked, allow trading on Saturday."),
+         (0, "Su", "When ticked, allow trading on Sunday.")];
 
     [Parameter, EditorRequired]
     public TextualSideData Side { get; set; } = null!;

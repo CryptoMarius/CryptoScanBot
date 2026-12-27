@@ -4,14 +4,16 @@ using Avalonia.Controls;
 namespace CryptoScanner.Config.Controls;
 
 /// <summary>
-/// Places group boxes of different sizes neatly next to and under each other, in the order of the
-/// children. Every child goes to the highest place where it fits in the available width (of equally
-/// high places the leftmost): next to the previous box when there is room, otherwise under the boxes
-/// of the line the previous box is on, never left of where that line starts; or at the left side under
-/// every box of that line, which starts a new line. When it fits nowhere, it starts a new line at the
-/// left side under everything. A child never goes higher than the
-/// child before it, so the boxes read in their order, left to right and top to bottom. A WrapPanel makes every row as high as its highest box and leaves the area under the
-/// small boxes empty; here a box fills that area when it fits.
+/// Places group boxes of different sizes neatly next to and under each other. A child goes next to
+/// the previous box when there is room, or under the boxes of the line the previous box is
+/// on, never left of where that line starts; or at the left side under every box of that line, which
+/// starts a new line. When it fits nowhere, it starts a new line at the left side under everything.
+/// Free room higher up, right of the line, may be used too (a box there does not start a new line):
+/// the boxes are offered in their order, the exact height on the right does not matter. Of all the
+/// ways to place the boxes like that, the one with the lowest total height is used (of equally high
+/// ones the one that places the first boxes highest and most to the left).
+/// A WrapPanel makes every row as high as its highest box and leaves the area under the small boxes
+/// empty; here a box fills that area when it fits.
 /// Children keep their own size. Consecutive children with the same
 /// <see cref="FlowGroupProperty">FlowGroup</see> form one block that stays together, under each other
 /// (a StackPanel does the same).
@@ -188,9 +190,8 @@ public sealed class ColumnFlowLayout
             if (x + size.Width > availableWidth + 0.5)
                 continue;
 
-            // Under every box that overlaps this horizontal range, and never higher than the box
-            // before it.
-            double y = previousTop;
+            // Under every box that overlaps this horizontal range; free room higher up may be used.
+            double y = 0;
             foreach (Rect r in placed)
             {
                 if (r.X < x + size.Width && x < r.Right)
@@ -228,7 +229,8 @@ public sealed class ColumnFlowLayout
         int lineStart = state.LineStart;
 
         // A box that is not right next to the previous one starts a new line.
-        if (state.Placed.Length == 0 || Math.Abs(position.Y - state.Placed[^1].Y) > 0.5 || position.X < state.Placed[^1].Right)
+        // A box that goes up into free room on the right fills a gap and keeps the line.
+        if (state.Placed.Length == 0 || (position.Y > state.Placed[^1].Y + 0.5 || position.X < state.Placed[^1].Right) && position.Y >= state.Placed[^1].Y - 0.5)
         {
             lineLeft = position.X;
             lineStart = placed.Length - 1;

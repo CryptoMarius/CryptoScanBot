@@ -143,26 +143,27 @@ public class SignalCreate
         }
 
 
+        // The bb.center and bb.upper checks were removed on 13-12-2026: never used
         // Er moet een beetje beweging in de BB zitten (niet enkel op de onderste bb ofzo)
-        if (GlobalData.Settings.Signal.AboveBollingerBandsSmaCheck)
-        {
-            if (GlobalData.Settings.Signal.AboveBollingerBandsSma > 0 && signal.AboveBollingerBandsSma < GlobalData.Settings.Signal.AboveBollingerBandsSma)
-            {
-                reaction = string.Format("te weinig candles die boven de BB.Sma uitsteken ({0} van 60 candles)", signal.AboveBollingerBandsSma);
-                return false;
-            }
-        }
+        //if (GlobalData.Settings.Signal.AboveBollingerBandsSmaCheck)
+        //{
+        //    if (GlobalData.Settings.Signal.AboveBollingerBandsSma > 0 && signal.AboveBollingerBandsSma < GlobalData.Settings.Signal.AboveBollingerBandsSma)
+        //    {
+        //        reaction = string.Format("te weinig candles die boven de BB.Sma uitsteken ({0} van 60 candles)", signal.AboveBollingerBandsSma);
+        //        return false;
+        //    }
+        //}
 
 
         // Vervolg op voorgaande wens op beweging in de BB (met het liefst een aantal uitschieters)
-        if (GlobalData.Settings.Signal.AboveBollingerBandsUpperCheck)
-        {
-            if (GlobalData.Settings.Signal.AboveBollingerBandsUpper > 0 && signal.AboveBollingerBandsUpper < GlobalData.Settings.Signal.AboveBollingerBandsUpper)
-            {
-                reaction = string.Format("te weinig candles die boven de BB.Upper uitsteken ({0} van 60 candles)", signal.AboveBollingerBandsUpper);
-                return false;
-            }
-        }
+        //if (GlobalData.Settings.Signal.AboveBollingerBandsUpperCheck)
+        //{
+        //    if (GlobalData.Settings.Signal.AboveBollingerBandsUpper > 0 && signal.AboveBollingerBandsUpper < GlobalData.Settings.Signal.AboveBollingerBandsUpper)
+        //    {
+        //        reaction = string.Format("te weinig candles die boven de BB.Upper uitsteken ({0} van 60 candles)", signal.AboveBollingerBandsUpper);
+        //        return false;
+        //    }
+        //}
 
 
         reaction = "";

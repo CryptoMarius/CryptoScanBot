@@ -706,6 +706,14 @@ public class EmulatorQueueEntry
     public decimal? EntryPercentage { get; set; }
 
     /// <summary>
+    /// What one position may lose at its stop-loss as a percentage of the whole account, for this run
+    /// only, on every quote coin. The entry amount is worked out from it (RiskSizing.EntryAmount), with
+    /// <see cref="EntryAmount"/> as the floor and in place of <see cref="EntryPercentage"/>. Null or
+    /// omitted is off. Only works with asset management on.
+    /// </summary>
+    public decimal? RiskPercentage { get; set; }
+
+    /// <summary>
     /// Trading/risk config (SL, TP, DCA). Takes precedence over the entry-level
     /// StopLossPercentage/TpList/DcaList properties.
     /// </summary>

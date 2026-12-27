@@ -55,7 +55,8 @@ public class CommandPositionCreate : CommandBase
 
                 // Enough stuff to take position? + entryAmount
                 // reserveForDca: a new position commits the entry and every DCA level behind it.
-                var resultAvailableAssets = AssetTools.CheckAvailableAssets(GlobalData.ActiveExchange!, symbol, reserveForDca: true);
+                var resultAvailableAssets = AssetTools.CheckAvailableAssets(GlobalData.ActiveExchange!, symbol, reserveForDca: true,
+                    risk: new RiskSizing.Input(tradeSide, null, null, strategy, null));
                 if (!resultAvailableAssets.success)
                 {
                     GlobalData.AddTextToLogTab($"{symbol.Name} {resultAvailableAssets.reaction}");

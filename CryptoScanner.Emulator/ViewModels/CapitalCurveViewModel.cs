@@ -73,11 +73,14 @@ public partial class CapitalCurveViewModel : ObservableObject
 
     // The three check boxes above the chart: which lines of the strip under the capital are drawn
     // (07-12-2026). A switch only hides or shows the series of the chart on screen, nothing is loaded again.
+    // Line and EMA 24 start off since 13-12-2026: with all four on the chart had too many lines at once
     [ObservableProperty]
-    private bool _showStripLine = true;
+    //private bool _showStripLine = true;
+    private bool _showStripLine = false;
 
     [ObservableProperty]
-    private bool _showStripEma24 = true;
+    //private bool _showStripEma24 = true;
+    private bool _showStripEma24 = false;
 
     [ObservableProperty]
     private bool _showStripEma72 = true;

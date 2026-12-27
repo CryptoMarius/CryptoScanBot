@@ -1334,7 +1334,8 @@ public class TradeTools
     /// <summary>
     /// Bepaal het entry bedrag
     /// </summary>
-    public static decimal GetEntryAmount(CryptoSymbol symbol, Model.CryptoExchange? activeExchange)
+    /// <param name="risk">Where the stop-loss and the DCA's go, for an entry worked out from the risk per trade</param>
+    public static decimal GetEntryAmount(CryptoSymbol symbol, Model.CryptoExchange? activeExchange, RiskSizing.Input? risk = null)
     {
         // Opmerking: Er is geen percentage bij papertrading mogelijk (of we moeten een werkende papertrade asset management implementeren)
         // That working paper-trade asset management now exists: the balances are maintained on every
@@ -1353,6 +1354,9 @@ public class TradeTools
         // Without asset management there is no balance to take a percentage of (see
         // AssetTools.CheckAvailableAssets), so the check and the order both use the plain amount.
         decimal amount = symbol.QuoteData!.EntryAmount;
+        // The risk per trade goes before the percentage of the account (27-12-2026)
+        if (symbol.QuoteData.RiskPercentage > 0 && activeExchange != null && GlobalData.Settings.Trading.UseAssetManagement)
+            return RiskSizing.EntryAmount(symbol, activeExchange, risk, out _);
         if (symbol.QuoteData.EntryPercentage > 0 && activeExchange != null && GlobalData.Settings.Trading.UseAssetManagement)
         {
             decimal? accountValue = AssetSnapshotTools.AccountValue(activeExchange, symbol.Quote);

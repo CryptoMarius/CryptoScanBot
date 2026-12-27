@@ -20,10 +20,14 @@ namespace CryptoScanner.Core.Context;
 /// <item>the worst position is the lowest profit as a percentage of its own invested amount (0..100 scale);</item>
 /// <item>the longest loser is the longest a losing position was open, in days (0 when nothing lost);</item>
 /// <item>the profit without the ten best trades says how many trades the result rests on.</item>
+/// <item>the System Quality Number (since database version 123): the square root of the number of
+/// closed trades times their average profit divided by the standard deviation of that profit. It
+/// weighs the number of trades in: the same average and spread over four times as many trades
+/// doubles it. Null with fewer than two trades or when every trade made the same.</item>
 /// </list>
 /// </summary>
 public readonly record struct RunRiskMetrics(int MonthsInProfit, int MonthsTotal, decimal? LongestLoserDays, decimal? WorstPositionPercentage,
-    decimal ProfitWithoutBestTen)
+    decimal ProfitWithoutBestTen, decimal? SystemQualityNumber = null)
 {
     /// <summary>The metrics of one run, or null when its digest has no closed trades to judge.</summary>
     public static RunRiskMetrics? FromDigest(string? digestJson, DateTime fromDate, DateTime toDate)
@@ -75,9 +79,32 @@ public readonly record struct RunRiskMetrics(int MonthsInProfit, int MonthsTotal
 
         int monthsInProfit = months.Count(m => perMonth.GetValueOrDefault(m) > 0);
         double withoutBestTen = profits.Sum() - profits.OrderByDescending(p => p).Take(10).Sum();
+        //return new RunRiskMetrics(monthsInProfit, months.Count,
+        //    Math.Round((decimal)longestLoser, 1), worst == null ? null : Math.Round((decimal)worst.Value, 1),
+        //    Math.Round((decimal)withoutBestTen, 4));
         return new RunRiskMetrics(monthsInProfit, months.Count,
             Math.Round((decimal)longestLoser, 1), worst == null ? null : Math.Round((decimal)worst.Value, 1),
-            Math.Round((decimal)withoutBestTen, 4));
+            Math.Round((decimal)withoutBestTen, 4), SystemQuality(profits));
+    }
+
+
+    /// <summary>
+    /// The System Quality Number of the closed trades: sqrt(n) * average / standard deviation, the
+    /// sample standard deviation (n - 1). Null with fewer than two trades or no spread at all.
+    /// </summary>
+    internal static decimal? SystemQuality(IReadOnlyList<double> profits)
+    {
+        int count = profits.Count;
+        if (count < 2)
+            return null;
+
+        double average = profits.Average();
+        double sumOfSquares = profits.Sum(p => (p - average) * (p - average));
+        double deviation = Math.Sqrt(sumOfSquares / (count - 1));
+        if (deviation <= 0 || double.IsNaN(deviation))
+            return null;
+
+        return Math.Round((decimal)(Math.Sqrt(count) * average / deviation), 4);
     }
 
 

@@ -234,6 +234,7 @@ public static class ExchangeSettingsStore
                 MinimalPrice = row.MinimalPrice,
                 EntryAmount = row.EntryAmount,
                 EntryPercentage = (float)row.EntryPercentage,
+                RiskPercentage = (float)row.RiskPercentage,
             };
             try
             {
@@ -275,6 +276,7 @@ public static class ExchangeSettingsStore
                 MinimalPrice = quoteData.MinimalPrice,
                 EntryAmount = quoteData.EntryAmount,
                 EntryPercentage = quoteData.EntryPercentage,
+                RiskPercentage = quoteData.RiskPercentage,
                 DisplayColor = quoteData.DisplayColor.ToString(),
             };
             database.Connection.Insert(row, transaction);
@@ -455,6 +457,7 @@ public static class ExchangeSettingsStore
         public decimal MinimalPrice { get; set; }
         public decimal EntryAmount { get; set; }
         public double EntryPercentage { get; set; }
+        public double RiskPercentage { get; set; }
         public string DisplayColor { get; set; } = "";
     }
 }

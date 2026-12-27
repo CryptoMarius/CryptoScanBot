@@ -85,10 +85,46 @@ public static partial class EmulatorDb
         PendingMarketState = null;
         lock (liveLock)
             liveRun = null;
+        // The Results grid shows the run as going from the first moment on, not as "interrupted, saved up
+        // to ..." until the first interim numbers are in after the warmup (14-12-2026). Only in memory:
+        // the row itself keeps its result, so a crash now still leaves it resumable.
+        try
+        {
+            using var database = new CryptoDatabase();
+            database.Open();
+            CryptoEmulatorRun? row = database.Connection.Get<CryptoEmulatorRun>(runId);
+            if (row != null)
+            {
+                row.FinishedAt = null;
+                row.Result = GoingResult(Continuing);
+                lock (liveLock)
+                    liveRun = row;
+            }
+        }
+        catch (Exception ex)
+        {
+            GlobalData.AddTextToLogTab($"Run #{runId}: the row could not be read for the Results grid ({ex.Message})");
+        }
         GlobalData.CurrentEmulatorRunId = runId;
         ScannerLog.StartRunLog(runId);
         GlobalData.AddTextToLogTab($"Run #{runId} goes on from {from:yyyy-MM-dd HH:mm} up to {toDate:yyyy-MM-dd} " +
             (extension ? "(extension)" : "(resumed after an interruption)"));
+    }
+
+
+    /// <summary>
+    /// The result the Results grid shows while a run goes on from its stored state: "extending to ..."
+    /// for an extension, "running (resumed from ...)" for a run taken up again after an interruption.
+    /// </summary>
+    private static string? GoingResult(Continuation? continuation)
+    {
+        if (continuation == null)
+            return null;
+        if (continuation.Extension)
+            return $"extending to {continuation.ToDate:yyyy-MM-dd}";
+        string from = continuation.From.TimeOfDay == TimeSpan.Zero
+            ? continuation.From.ToString("yyyy-MM-dd") : continuation.From.ToString("yyyy-MM-dd HH:mm");
+        return $"running (resumed from {from})";
     }
 
 
@@ -160,7 +196,11 @@ public static partial class EmulatorDb
         run.FinishedAt = null;
         // Same words as the "Extend to…" choice of the Results tab (12-12-2026)
         //run.Result = Continuing != null ? $"going on to {Continuing.ToDate:yyyy-MM-dd}" : run.Result;
-        run.Result = Continuing != null ? $"extending to {Continuing.ToDate:yyyy-MM-dd}" : run.Result;
+        //run.Result = Continuing != null ? $"extending to {Continuing.ToDate:yyyy-MM-dd}" : run.Result;
+        // A resume after an interruption says "running", an extension "extending to" (14-12-2026)
+        // A plain run says "running" too, instead of leaving the last checkpoint's "saved up to ..."
+        // showing in the grid until the next one (14-12-2026)
+        run.Result = Continuing != null ? GoingResult(Continuing) : "running";
         if (runTarget is DateTime target)
             run.ToDate = target;
         if (!ComputeRunStats(run, LoadRunData(database, run.Id)))
@@ -176,18 +216,19 @@ public static partial class EmulatorDb
     /// in one transaction. The row says <see cref="SavedUpToPrefix"/>; its run configuration keeps the
     /// end date it is going to.
     /// </summary>
-    internal static void SaveCheckpoint(DateTime at, string state, string? marketState)
+    /// <returns>Whether the state was written (false: no run, or its numbers could not be computed).</returns>
+    internal static bool SaveCheckpoint(DateTime at, string state, string? marketState)
     {
         int? runId = GlobalData.CurrentEmulatorRunId;
         if (runId == null)
-            return;
+            return false;
 
         using var database = new CryptoDatabase();
         database.Open();
 
         CryptoEmulatorRun? run = database.Connection.Get<CryptoEmulatorRun>(runId.Value);
         if (run == null)
-            return;
+            return false;
         run.FinishedAt = null;
         run.ToDate = at;
         //run.Result = SavedUpToPrefix + at.ToString("yyyy-MM-dd");
@@ -195,7 +236,7 @@ public static partial class EmulatorDb
         string when = at.TimeOfDay == TimeSpan.Zero ? at.ToString("yyyy-MM-dd") : at.ToString("yyyy-MM-dd HH:mm");
         run.Result = SavedUpToPrefix + when;
         if (!ComputeRunStats(run, LoadRunData(database, run.Id)))
-            return;
+            return false;
         if (marketState != null)
             run.MarketStateJson = marketState;
 
@@ -209,6 +250,7 @@ public static partial class EmulatorDb
         if (Continuing != null)
             Continuing.SavedUpTo = at;
         GlobalData.AddTextToLogTab($"Run #{run.Id}: interim state saved up to {when}");
+        return true;
     }
 
 

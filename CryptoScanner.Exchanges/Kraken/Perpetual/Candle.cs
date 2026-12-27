@@ -71,6 +71,16 @@ public class Candle(ExchangeBase api) : CandleBase(api), ICandle
                 if (CheckFutureCandleReceived(kline.Timestamp, symbol, interval, kline.ClosePrice))
                     continue;
 
+                // Kraken's trade-based klines endpoint can answer a window with no trades in it by
+                // skipping ahead to whatever candles it does have, far outside the window that was
+                // asked for - measured on CATIUSD.PERP 02-01-2026: three requests with an increasing
+                // fetchFrom all came back with the same 1000 candles ending 05-01-2026 00:29, none of
+                // them inside the window asked for. A candle outside our own [fetchFrom, maxTime] is
+                // not an answer to this request; it gets fetched again once the loop reaches it.
+                CandleTime klineTime = CandleTime.AlignFromDateTime(kline.Timestamp, interval.Duration);
+                if (klineTime < fetchFrom || klineTime > maxTime)
+                    continue;
+
                 // Kraken reports the volume of a candle in BASE units, while the scanner stores the
                 // QUOTE volume everywhere else (Binance QuoteVolume, Okx VolumeCurrencyQuote, and
                 // the kline ticker of this exchange which sums price x quantity per trade). Convert

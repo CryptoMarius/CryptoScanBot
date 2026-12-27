@@ -442,7 +442,11 @@ public partial class ChartWindowViewModel : ObservableObject
 #pragma warning disable CS0618 // Type or member is obsolete
         chart.MouseMove += PlotModel_MouseMove; // Declared obsolete, but since there is no suggestion how to solve it (ridiculous)
         chart.MouseDown += PlotModel_MouseDown; // Declared obsolete, but since there is no suggestion how to solve it (ridiculous)
-        chart.Axes[0].AxisChanged += (s, e) => UpdateAxisTicks(chart.Axes[0]);
+        chart.Axes[0].AxisChanged += (s, e) =>
+        {
+            UpdateAxisTicks(chart.Axes[0]);
+            ExtendWindowBackwardIfNeeded(chart.Axes[0]);
+        };
 #pragma warning restore CS0618 // Type or member is obsolete
 
         return chart;
@@ -1366,9 +1370,19 @@ public partial class ChartWindowViewModel : ObservableObject
             // there (Marius, 15-10-2026: "ik wil de ruwe lijst niet eens zien")
             Points.Draw(model, mainIndicator.ZigZagList, Session.MinDate, Session.MaxDate, group);
 
+        // The window this refresh is for: part of the "positions"/"signals" keys below, so switching to
+        // another position (another WindowStart/WindowEnd, or another WindowEmulatorRunId) always
+        // redraws them. Without this, Toggle's key only depended on the ShowSignals/ShowPositions
+        // checkbox (plus, for positions, which sub-panels are open) - a value that does not change when
+        // the emulator's position grid opens a DIFFERENT position of the same symbol/interval in the
+        // same chart window, so Toggle reported "nothing changed" and the stale (or empty) overlay of
+        // the previous position was left standing while the candles underneath it were redrawn fine
+        // (14-12-2026).
+        string windowKey = $"{WindowStart:O}|{WindowEnd:O}|{WindowEmulatorRunId}";
+
         // Draw signals
         group = "signals";
-        if (Toggle(model, group, Session.ShowSignals))
+        if (Toggle(model, group, Session.ShowSignals, windowKey))
             //Signals.Draw(model, SignalList, Session.MinDate, Session.MaxDate, group);
             // Up to the end of the running candle, as the positions and the Photino chart: a 5m
             // signal inside the running hour belongs on the 1h chart now, not once the hour closed
@@ -1386,7 +1400,7 @@ public partial class ChartWindowViewModel : ObservableObject
             .Where(a => a.Key == "stoch" || a.Key == "macd" || a.Key == "volume" || a.Key == BarometerOverlay.AxisKey)
             .Select(a => a.Key)
             .ToList();
-        if (Toggle(model, group, Session.ShowPositions, string.Join(",", subPanelAxisKeys)))
+        if (Toggle(model, group, Session.ShowPositions, windowKey + "|" + string.Join(",", subPanelAxisKeys)))
         {
             RemoveFromChart(model, group);
             // Same bound as the load: open levels run on to the end of the running candle, not to
@@ -1438,6 +1452,13 @@ public partial class ChartWindowViewModel : ObservableObject
     // Set when the symbol, interval or window changed, cleared once ZoomLast fitted the chart on it.
     // An overlay toggle, a colour change or the auto refresh keeps the zoom and position the user set.
     private bool _zoomToLastPending = true;
+
+    // Position charts only load [position lifetime ± WindowMarginCandles] (see PrepareSessionDataAsync)
+    // so a multi-month run's tens of thousands of candles aren't all pulled in at once. Set by
+    // ExtendWindowBackwardIfNeeded once the user pans/zooms within WindowMarginCandles of that left
+    // edge: the CandleTime the window must now reach back to. Null while no backfill is outstanding;
+    // reset to null whenever the symbol, interval or window changes (a new position starts fresh).
+    private CandleTime? _backfillMinDate;
     private readonly Avalonia.Threading.DispatcherTimer _autoRefreshTimer;
     private string _dataSignature = "";
 
@@ -2017,8 +2038,10 @@ public partial class ChartWindowViewModel : ObservableObject
             UpdateAxisTicks(chart.Axes[0]);
             lastCandleTime = CandleTime.MinValue;
 
-            // Another symbol, interval or window: fit the chart on the candles again
+            // Another symbol, interval or window: fit the chart on the candles again, and forget any
+            // backward scroll into the previous position's history.
             _zoomToLastPending = true;
+            _backfillMinDate = null;
         }
 
         // Reset the min and maxdate so the refresh draws the new candles and attributes.
@@ -2034,7 +2057,12 @@ public partial class ChartWindowViewModel : ObservableObject
             // emulator keeps the start: its clock is the replay, not the moment of looking.
             DateTime windowEnd = WindowEnd ?? (GlobalData.IsEmulatorMode ? WindowStart.Value : GlobalData.Clock.UtcNow);
             CandleTime end = CandleTime.AlignFromDateTime(windowEnd, interval.Duration);
-            Session.MinDate = start - WindowMarginCandles * interval.Duration;
+            CandleTime marginMinDate = start - WindowMarginCandles * interval.Duration;
+            // The user may have scrolled further back than the position's own margin
+            // (ExtendWindowBackwardIfNeeded) — keep whichever reaches further back.
+            Session.MinDate = _backfillMinDate.HasValue && _backfillMinDate.Value < marginMinDate
+                ? _backfillMinDate.Value
+                : marginMinDate;
             Session.MaxDate = end + WindowMarginCandles * interval.Duration;
         }
         else
@@ -2149,6 +2177,41 @@ public partial class ChartWindowViewModel : ObservableObject
             ScannerLog.Logger.Error(error, $"chart window candle load failed for {symbol.Name} {interval.Name}");
             GlobalData.AddTextToLogTab($"chart window candle load failed for {symbol.Name} {interval.Name}: {error.Message}");
         }
+    }
+
+    /// <summary>
+    /// Watches the x-axis of a position chart (<see cref="WindowStart"/> set). Panning/zooming used to
+    /// just show empty space once the user went past <see cref="Session.MinDate"/>, because that edge
+    /// was only ever computed once, from the position's own lifetime (see PrepareSessionDataAsync).
+    /// Once the visible range comes within <see cref="WindowMarginCandles"/> candles of the loaded left
+    /// edge, this records how far back the window now needs to reach and asks for a refresh — which
+    /// recomputes Session.MinDate (honouring <see cref="_backfillMinDate"/>), reloads that range via
+    /// <see cref="LoadWindowCandlesFromDb"/> and redraws, all without resetting the zoom/pan the user
+    /// set (RequestRefresh leaves <see cref="_zoomToLastPending"/> alone).
+    /// </summary>
+    private void ExtendWindowBackwardIfNeeded(Axis axis)
+    {
+        if (!WindowStart.HasValue || Interval == null || Symbol == null)
+            return;
+
+        double visibleMin = double.IsNaN(axis.ActualMinimum) ? axis.Minimum : axis.ActualMinimum;
+        if (double.IsNaN(visibleMin) || visibleMin < 0)
+            return;
+
+        uint duration = Interval.Duration;
+        uint minutes = (uint)visibleMin;
+        CandleTime visible = new CandleTime(minutes - minutes % duration);
+
+        uint marginMinutes = WindowMarginCandles * duration;
+        CandleTime needed = visible.Minutes > marginMinutes ? visible - marginMinutes : CandleTime.MinValue;
+
+        if (needed >= Session.MinDate)
+            return; // the loaded window already reaches far enough back
+        if (_backfillMinDate.HasValue && needed >= _backfillMinDate.Value)
+            return; // already requested at least this far back
+
+        _backfillMinDate = needed;
+        RequestRefresh();
     }
 
     public void HideAnnototionCursor()

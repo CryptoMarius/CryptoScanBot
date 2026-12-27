@@ -132,11 +132,23 @@
                    TextWrapping="Wrap" FontSize="11"/>
 
         <!-- Buttons -->
-        <StackPanel Grid.Row="7" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Content="Cancel" Click="OnCancel" MinWidth="80"/>
-            <Button Content="OK" Click="OnOk" MinWidth="80"
-                    Background="#3A8D3A" Foreground="White"/>
-        </StackPanel>
+        <Grid Grid.Row="7" ColumnDefinitions="*,Auto">
+            <!-- Prepares this configuration as an EmulatorRun row instead of starting it: Draft while
+                 still being put together, Hold when parked on purpose, Queue when released to run its
+                 turn (14-12-2026). None of the three touch CryptoScanBot-Emulator.json or start anything -
+                 OK (right side) is still the only button that does that. -->
+            <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left" Spacing="8"
+                        ToolTip.Tip="Save this configuration as a prepared run instead of starting it now">
+                <Button Content="Save as draft" Click="OnSaveAsDraft" MinWidth="100"/>
+                <Button Content="Hold" Click="OnSaveAsHold" MinWidth="80"/>
+                <Button Content="Queue" Click="OnSaveAsQueued" MinWidth="80"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                <Button Content="Cancel" Click="OnCancel" MinWidth="80"/>
+                <Button Content="OK" Click="OnOk" MinWidth="80"
+                        Background="#3A8D3A" Foreground="White"/>
+            </StackPanel>
+        </Grid>
 
     </Grid>
     </Border>

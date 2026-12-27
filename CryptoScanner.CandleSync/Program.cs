@@ -448,8 +448,18 @@ internal static partial class Program
             Stopwatch vacuumWatch = new();
             long vacuumMegabytes = 0;
             string? line;
+            long lastVacuumMinute = -1;
             using (Timer clock = new(_ =>
             {
+                // Redirected output (candle-sync-all.cmd sends everything to its log and the window) turns every
+                // status into a line of its own: there the clock shows once a minute instead of every second
+                if (vacuumWatch.IsRunning && Console.IsOutputRedirected)
+                {
+                    long minute = (long)vacuumWatch.Elapsed.TotalMinutes;
+                    if (minute == lastVacuumMinute)
+                        return;
+                    lastVacuumMinute = minute;
+                }
                 if (vacuumWatch.IsRunning)
                     //Status($"Vacuum of {exchangeName}.db ({vacuumMegabytes:N0} MB) busy for {vacuumWatch.Elapsed:mm\\:ss}…");
                     // With hours: Binance Spot took 76 minutes on 10-12-2026 and the clock went back to 00:01

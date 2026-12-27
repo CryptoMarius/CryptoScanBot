@@ -121,8 +121,13 @@ public class RunResultsLabelFilterTests
         // Text columns: the label is the word filter, the rest are dates, names and durations of the run itself.
         string[] textColumns = ["Started", "Build", "Label", "Period", "Finished", "Duration", "Result"];
         List<string> missing = [];
+        // A column that is commented out in the view (the Score column since 14-12-2026) is not a column
+        string withoutComments = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(view), "<!--.*?-->", "",
+            System.Text.RegularExpressions.RegexOptions.Singleline);
+        //foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
+        //    File.ReadAllText(view), "<DataGrid(?:Text|Template)Column Header=\"([^\"]+)\""))
         foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
-            File.ReadAllText(view), "<DataGrid(?:Text|Template)Column Header=\"([^\"]+)\""))
+            withoutComments, "<DataGrid(?:Text|Template)Column Header=\"([^\"]+)\""))
         {
             string header = match.Groups[1].Value;
             if (!textColumns.Contains(header) && !RunResultsViewModel.FilterFields.ContainsKey(RunResultsViewModel.FilterName(header)))

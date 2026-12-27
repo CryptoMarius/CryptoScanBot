@@ -132,11 +132,16 @@
             </div>
         </div>
 
-        <!-- Profits per day -->
+        <!-- Profits per day, as a candle: the body is the day's net profit (0 to TotalProfit, same
+             number the bar used to show), the wicks are the best and the worst single closed
+             position that day - so a netto-winning day that still held a loser (or the other way
+             round) shows through the wicks instead of disappearing into the net total. -->
         <div class="dashboard-chart-box">
             <div class="chart-title">Profits per day</div>
             @{
-                var maxAbsProfit = (double)chartDays.Max(d => Math.Abs(d.TotalProfit));
+                // The axis has to fit the wicks too, not just the bodies: a day's single best or
+                // worst position can reach further than its net result.
+                var maxAbsProfit = (double)chartDays.Max(d => Math.Max(Math.Abs(d.TotalProfit), Math.Max(Math.Abs(d.MinProfit), Math.Abs(d.MaxProfit))));
                 if (maxAbsProfit == 0)
                 {
                     // Without profit there is nothing to scale on, and a range of 0..1 would put
@@ -166,7 +171,15 @@
                                 // Percentage of one half of the plot, which is exactly the axis maximum.
                                 var pct = profitAxis.Max > 0 ? (100.0 * (double)Math.Abs(day.TotalProfit) / profitAxis.Max) : 0;
                                 var isProfit = day.TotalProfit >= 0;
-                                <div class="chart-bar-wrapper" title="@day.Date.ToString("dd-MM-yyyy"): @day.TotalProfit.ToString("N2")">
+                                // The wick always reaches at least the body (0/TotalProfit): a day's
+                                // best or worst position never shrinks the candle, only extends it.
+                                // Both are expressed directly as "bottom" of the whole wrapper (0% =
+                                // its bottom edge, 50% = the zero line, 100% = its top edge), the same
+                                // way the gridlines above are positioned.
+                                var wickTopPct = 50 + (profitAxis.Max > 0 ? 100.0 * Math.Max((double)day.MaxProfit, Math.Max(0, (double)day.TotalProfit)) / profitAxis.Max / 2 : 0);
+                                var wickBottomPct = 50 + (profitAxis.Max > 0 ? 100.0 * Math.Min((double)day.MinProfit, Math.Min(0, (double)day.TotalProfit)) / profitAxis.Max / 2 : 0);
+                                <div class="chart-bar-wrapper" title="@day.Date.ToString("dd-MM-yyyy"): netto @day.TotalProfit.ToString("N2"), beste @day.MaxProfit.ToString("N2"), slechtste @day.MinProfit.ToString("N2")">
+                                    <div class="chart-candle-wick @(isProfit ? "chart-bar-green" : "chart-bar-red")" style="bottom:@(Css(wickBottomPct))%;height:@(Css(wickTopPct - wickBottomPct))%"></div>
                                     @if (isProfit)
                                     {
                                         <div class="chart-bar-upper">

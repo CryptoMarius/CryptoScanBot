@@ -672,6 +672,16 @@ public partial class MainWindowViewModel : ObservableObject
         {
             while (!_stopRequested && !_stopAfterRun)
             {
+                // A row prepared via the GUI (Result "queued") goes before a folder file: releasing one
+                // is a one-off the user chose to run now, not a batch left to work through unattended.
+                // No file involved - it already carries its own full configuration and settings.
+                if (await TryRunNextQueuedRowAsync())
+                {
+                    if (_stopRequested || _stopAfterRun)
+                        return;
+                    continue;
+                }
+
                 string? file = EmulatorQueueFolder.PickNext(folder, DateTime.UtcNow, EmulatorQueueFolder.SettleTime, stuck);
                 if (file == null)
                 {
@@ -1528,6 +1538,79 @@ public partial class MainWindowViewModel : ObservableObject
 
 
     /// <summary>
+    /// Runs the next prepared row (Result "queued", lowest QueuePriority first) straight from the
+    /// database - no file involved (14-12-2026). Unlike a folder entry it already carries its own full
+    /// configuration and settings (ConfigJson/SettingsJson, the same shape a finished run stores), so
+    /// there is nothing to merge against a base configuration: the simple single-run path, the same
+    /// shape as <see cref="StartAsync"/>, not the folder batch's per-entry merge logic. The row keeps
+    /// its own Id when it runs (<see cref="EmulatorDb.StartRun"/>'s reuseRunId) so it stays in its place
+    /// in the Results grid instead of getting a fresh one. An "Extend to…" queues onto the extended
+    /// run's own row the same way (<see cref="EmulatorRunConfig.ExtendRunId"/> = that row's own Id) - RunOnceAsync
+    /// then goes on from its stored state in place (ContinueRunAsync) instead of starting fresh.
+    /// Called from the queue folder's watch loop whenever it is idle; returns whether a row was found
+    /// and run, so the caller knows whether to poll the folder instead.
+    /// </summary>
+    private async Task<bool> TryRunNextQueuedRowAsync()
+    {
+        CryptoEmulatorRun? row = EmulatorDb.LoadNextQueuedRow();
+        if (row == null)
+            return false;
+
+        EmulatorRunConfig config;
+        try
+        {
+            config = System.Text.Json.JsonSerializer.Deserialize<EmulatorRunConfig>(row.ConfigJson)
+                ?? throw new InvalidOperationException("empty configuration");
+        }
+        catch (Exception ex)
+        {
+            GlobalData.AddErrorToLogTab(
+                $"Queued run #{row.Id} \"{row.Label}\": stored configuration cannot be read ({ex.Message}) — put on hold, fix it via Edit first");
+            EmulatorDb.SetQueueStatus(row.Id, EmulatorDb.HoldResult, null);
+            return true;
+        }
+
+        string exchangeName = string.IsNullOrWhiteSpace(config.ExchangeName)
+            ? GlobalData.Settings.General.ExchangeName : config.ExchangeName;
+        if (!GlobalData.ExchangeListName.TryGetValue(exchangeName, out var exchange))
+        {
+            GlobalData.AddErrorToLogTab($"Queued run #{row.Id} \"{row.Label}\": no such exchange \"{exchangeName}\" — put on hold");
+            EmulatorDb.SetQueueStatus(row.Id, EmulatorDb.HoldResult, null);
+            return true;
+        }
+        GlobalData.ActiveExchange = exchange;
+        BindRunExchange(exchange, config.ExchangeName);
+
+        GlobalData.AddTextToLogTab($"Queued run #{row.Id}: starting \"{row.Label}\"");
+        //Status = $"Queued run #{row.Id}: {row.Label}";
+        // An extension says which run it extends and up to when, in front, beside the progress bar as
+        // well: the label is long and the words that said so were at its very end (14-12-2026). The run
+        // it extends is this very row (EmulatorRerunQueue.QueueExtend queues onto the run's own Id, no
+        // second row, 14-12-2026), so there is nothing else to name here.
+        string? extendText = config.ExtendRunId != null
+            ? $"Extending to {config.ToDate:yyyy-MM-dd}"
+            : null;
+        Status = extendText != null ? $"{extendText}: {row.Label}" : $"Queued run #{row.Id}: {row.Label}";
+        _queueProgress = extendText ?? $"queued run #{row.Id}";
+        OnPropertyChanged(nameof(ProgressLabel));
+
+        QueueBaseline.Install(row.SettingsJson);
+        bool completed;
+        try
+        {
+            completed = await RunOnceAsync(config, force: true, extendRunId: config.ExtendRunId, reuseRunId: row.Id);
+        }
+        finally
+        {
+            QueueBaseline.Restore();
+            _queueProgress = "";
+            OnPropertyChanged(nameof(ProgressLabel));
+        }
+        return true;
+    }
+
+
+    /// <summary>
     /// Drives a single replay end-to-end: applies the run overrides, opens an EmulatorRun row,
     /// runs the TickRunner and records the outcome. Shared by <see cref="StartAsync"/> (one run)
     /// and <see cref="RunAllAlgorithmsAsync"/> (one run per algorithm) — neither touches
@@ -1540,7 +1623,7 @@ public partial class MainWindowViewModel : ObservableObject
     /// A new run whose run configuration and settings match a run that was interrupted after an interim
     /// state goes on from that state instead of starting anew (12-12-2026).
     /// </para>
-    private async Task<bool> RunOnceAsync(EmulatorRunConfig config, bool force = false, int? extendRunId = null)
+    private async Task<bool> RunOnceAsync(EmulatorRunConfig config, bool force = false, int? extendRunId = null, int? reuseRunId = null)
     {
         ProgressValue = 0;
         Status = $"Starting run \"{config.Label}\"";
@@ -1616,7 +1699,7 @@ public partial class MainWindowViewModel : ObservableObject
 
             string? gitSha = GetGitShortSha();
             run = EmulatorDb.StartRun(configJson, config.FromDate, config.ToDate, config.Label,
-                settingsJson, gitSha, GetBuildStamp());
+                settingsJson, gitSha, GetBuildStamp(), reuseRunId);
             _lastStartedRunId = run.Id;
             GlobalData.AddTextToLogTab($"Run #{run.Id} \"{config.Label}\" started: {config.Symbols.Count} symbol(s) {config.FromDate:yyyy-MM-dd} → {config.ToDate:yyyy-MM-dd}");
 
@@ -1674,8 +1757,12 @@ public partial class MainWindowViewModel : ObservableObject
             // was fetched, avoiding a needless refetch next time.
             try
             {
-                GlobalData.AddTextToLogTab("Run: persisting fetched candles to database");
-                bool candlesSaved = await CandleDatabase.SaveCandlesAsync();
+                //GlobalData.AddTextToLogTab("Run: persisting fetched candles to database");
+                //bool candlesSaved = await CandleDatabase.SaveCandlesAsync();
+                // Only the barometer candles since 14-12-2026: a run fetches nothing from the exchange (the
+                // DLZ note above dates from before ZoneCandleEngine.FetchFrom stopped fetching during a
+                // run), so saving every candle in memory took 16-27 s and wrote nothing new.
+                bool candlesSaved = await Task.Run(ReplayRunner.SaveBarometerCandles);
 
                 // The barometer marker last, and only for a completed run whose candles are all on
                 // disk: it tells the next run the stored series is whole. Written at the start of the

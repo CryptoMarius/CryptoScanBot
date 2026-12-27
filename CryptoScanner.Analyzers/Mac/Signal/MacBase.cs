@@ -103,7 +103,8 @@ public class MacBase : SignalCreateBase
         DcaLevels = null;
         MacSettings settings = Settings;
         if (!settings.EntryOnOpenMarker && !settings.EntryOnCrossMarker
-            && !settings.EntryOnCloseMarker && !settings.EntryOnBreakMarker)
+            && !settings.EntryOnCloseMarker && !settings.EntryOnBreakMarker
+            && !settings.EntryOnFastSlowCross)
         {
             ExtraText = "no signal marker is switched on";
             return false;
@@ -123,7 +124,8 @@ public class MacBase : SignalCreateBase
         MacCandleData? macPrev = null;
         bool lineCrossed = false;
         bool closeCrossedSecond = false;
-        if ((settings.EntryOnCrossMarker || settings.EntryOnCloseMarker)
+        bool fastSlowCrossed = false;
+        if ((settings.EntryOnCrossMarker || settings.EntryOnCloseMarker || settings.EntryOnFastSlowCross)
             && GetPrevCandle(CandleLast, out candlePrev) && candlePrev != null)
         {
             macPrev = candlePrev.CandleData!.GetPluginData<MacCandleData>();
@@ -131,16 +133,19 @@ public class MacBase : SignalCreateBase
                 lineCrossed = SecondLineCrossedTheThird(mac, macPrev);
             if (settings.EntryOnCloseMarker)
                 closeCrossedSecond = CloseCrossedTheSecondLine(mac, macPrev, candlePrev);
+            if (settings.EntryOnFastSlowCross)
+                fastSlowCrossed = FastCrossedTheSlow(mac, macPrev);
         }
 
         // Cheapest test first: on most candles the cloud simply points the other way. It holds for
         // both triggers - a cross ends with the cloud on our side, a breakout wants it there too.
         //
-        // The two CROSSINGS are exempt, and for the same reason: both fire while the cloud still
-        // points the other way. The line cross runs ahead of the cloud, and the close crossing the
-        // second line is the very marker the strategy draws to CLOSE the opposite position - by
-        // definition the cloud is then still pointing that opposite way.
-        if (!lineCrossed && !closeCrossedSecond && !IsCloudOnOurSide(mac))
+        // Three crossings are exempt, and for the same reason: all three fire while the cloud of
+        // the Open marker (fast against the SECOND line) may still point the other way. The line
+        // cross runs ahead of that cloud, the close crossing the second line is the very marker the
+        // strategy draws to CLOSE the opposite position, and the fast line crossing the SLOW line
+        // is a cloud-defining event of its own rather than one the Open marker's cloud confirms.
+        if (!lineCrossed && !closeCrossedSecond && !fastSlowCrossed && !IsCloudOnOurSide(mac))
         {
             ExtraText = SignalSide == CryptoTradeSide.Long
                 ? "cloud points down, a long wants the fast ema above the second one"
@@ -176,6 +181,33 @@ public class MacBase : SignalCreateBase
                 return false;
             }
             slopeText = $", slow line {slope:N2}%";
+        }
+
+        // The fast line's own momentum, as a band rather than a minimum: too flat is noise, too
+        // steep is a move that has likely already run its course.
+        string fastSlopeText = "";
+        if (settings.MinimumFastLineSlopePercentage > 0 || settings.MaximumFastLineSlopePercentage > 0)
+        {
+            if (mac.FastSlopePercentage == null)
+            {
+                ExtraText = "the fast line has no slope yet";
+                return false;
+            }
+            decimal fastSlope = (decimal)mac.FastSlopePercentage.Value;
+            decimal directional = SignalSide == CryptoTradeSide.Long ? fastSlope : -fastSlope;
+            if (settings.MinimumFastLineSlopePercentage > 0 && directional < settings.MinimumFastLineSlopePercentage)
+            {
+                ExtraText = $"fast line only {directional:N2}% over {settings.FastLineLookbackCandles} candles, "
+                    + $"{settings.MinimumFastLineSlopePercentage}% wanted";
+                return false;
+            }
+            if (settings.MaximumFastLineSlopePercentage > 0 && directional > settings.MaximumFastLineSlopePercentage)
+            {
+                ExtraText = $"fast line {directional:N2}% over {settings.FastLineLookbackCandles} candles, "
+                    + $"already past the {settings.MaximumFastLineSlopePercentage}% maximum";
+                return false;
+            }
+            fastSlopeText = $", fast line {directional:N2}%";
         }
 
         string rsiText = "";
@@ -234,6 +266,21 @@ public class MacBase : SignalCreateBase
                 missed = crossReason;
             }
         }
+        if (trigger.Length == 0 && settings.EntryOnFastSlowCross)
+        {
+            if (fastSlowCrossed)
+            {
+                trigger = SignalSide == CryptoTradeSide.Long
+                    ? "fast line crossed over the slow line"
+                    : "fast line crossed under the slow line";
+            }
+            else
+            {
+                missed = missed.Length > 0
+                    ? $"{missed}; the fast line stayed on its side of the slow line"
+                    : "the fast line stayed on its side of the slow line";
+            }
+        }
         if (trigger.Length == 0 && settings.EntryOnBreakMarker)
         {
             if (BrokeTheLevel(settings, mac, out string levelText, out string breakReason))
@@ -273,7 +320,7 @@ public class MacBase : SignalCreateBase
         if (!EntryStopAndProfit(settings, mac, close, out string stopText))
             return false;
 
-        ExtraText = $"{trigger}, cloud {cloudWidth:N2}% wide{cloudText}{slopeText}{rsiText}{volumeText}{stopText}";
+        ExtraText = $"{trigger}, cloud {cloudWidth:N2}% wide{cloudText}{slopeText}{fastSlopeText}{rsiText}{volumeText}{stopText}";
         return true;
     }
 
@@ -542,6 +589,27 @@ public class MacBase : SignalCreateBase
         }
         reason = "";
         return true;
+    }
+
+
+    /// <summary>
+    /// The fast line crossing the SLOW line directly - a different, far rarer event than the Open
+    /// marker's fast-over-second cross. Computed independently rather than relying on the Open
+    /// marker's cloud, because this trigger is exempt from that cloud gate: at the exact moment of
+    /// this crossing the fast/second cloud may still point either way.
+    /// </summary>
+    private bool FastCrossedTheSlow(MacCandleData mac, MacCandleData? macPrev)
+    {
+        if (mac.EmaFast == null || mac.SmaSlow == null
+            || macPrev?.EmaFast == null || macPrev.SmaSlow == null)
+            return false;
+        double fast = mac.EmaFast.Value;
+        double slow = mac.SmaSlow.Value;
+        double fastPrev = macPrev.EmaFast.Value;
+        double slowPrev = macPrev.SmaSlow.Value;
+        return SignalSide == CryptoTradeSide.Long
+            ? fastPrev <= slowPrev && fast > slow
+            : fastPrev >= slowPrev && fast < slow;
     }
 
 

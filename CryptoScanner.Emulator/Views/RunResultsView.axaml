@@ -8,15 +8,29 @@
              x:DataType="vm:RunResultsViewModel">
 
     <!--<Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">-->
-    <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6">
+    <!--<Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6">-->
+    <!-- Since 13-12-2026 the label of the selected run sits next to the filter (row 0) -->
+    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">
 
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*" ColumnSpacing="12">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
             <!-- Refresh and "Delete all runs" moved into the context menu of the grid (04-10-2026). -->
             <TextBlock Text="Filter:" VerticalAlignment="Center"/>
+            <!-- The watermark held an example filter until 14-12-2026 ("e.g. dbr counts=1 recoveryfactor>2
+                 totalpnl>0"): after clearing the box with Delete that grey example read as a filter that
+                 was still there. The examples stay in the tooltip. -->
+            <!--<TextBox Width="420" Text="{Binding LabelFilter}"
+                     Watermark="label words and conditions, e.g. dbr counts=1 recoveryfactor&gt;2 totalpnl&gt;0"-->
             <TextBox Width="420" Text="{Binding LabelFilter}"
-                     Watermark="label words and conditions, e.g. dbr counts=1 recoveryfactor&gt;2 totalpnl&gt;0"
+                     Watermark="(no filter - all runs; hover for help)"
                      ToolTip.Tip="Shows only the runs whose label contains every word, in any order and case.&#10;A word with an operator (&gt; &lt; &gt;= &lt;= = !=) is a condition on a number column. Its name is the column header without spaces and dots, in any case:&#10;  recoveryfactor&gt;2  totalpnl&gt;0  drawdown%&lt;20  win%&gt;=50  peakcap&lt;5000  (two on one field give a range: drawdown%&gt;5 drawdown%&lt;20)&#10;One name without a column: counts=1 keeps the runs whose recovery factor counts in the ranking (not greyed).&#10;Avg dur., Min dur. and Max dur. are tested in days: avgdur&gt;2.&#10;An unknown name is reported in the status line under the grid.&#10;Empty shows all runs."/>
         </StackPanel>
+
+        <!-- The label of the selected run, next to the filter in a box of a fixed height of three lines
+             (13-12-2026): always there, also without a selection, so the grid stays where it is -->
+        <TextBlock Grid.Column="1" Name="SelectedRunLabel" TextWrapping="Wrap" FontSize="13"
+                   MaxLines="3" Height="54" TextTrimming="CharacterEllipsis" VerticalAlignment="Top"/>
+        </Grid>
 
         <!-- HorizontalScrollBarVisibility is forced to Visible: on Auto the grid never showed its
              horizontal scrollbar, so the columns on the right could not be reached (05-09-2026).
@@ -27,9 +41,10 @@
         <!-- The rows come through RunsView (the label filter), an untyped collection view, so the
              column bindings cannot be compiled against RunRow any more: x:CompileBindings off. -->
         <!-- The label of the selected run in full, wrapped: in the grid a long label is cut off (12-12-2026) -->
-        <TextBlock Grid.Row="1" Name="SelectedRunLabel" TextWrapping="Wrap" FontSize="13" IsVisible="False"/>
+        <!--<TextBlock Grid.Row="1" Name="SelectedRunLabel" TextWrapping="Wrap" FontSize="13" IsVisible="False"/>-->
 
-        <DataGrid Grid.Row="2"
+        <!--<DataGrid Grid.Row="2"-->
+        <DataGrid Grid.Row="1"
                   Name="RunsGrid"
                   ItemsSource="{Binding RunsView}"
                   x:CompileBindings="False"
@@ -57,15 +72,29 @@
                     <MenuItem Header="Show emulator config" Click="OnShowEmulatorConfigClick"/>
                     <MenuItem Header="Export scanner settings…" Click="OnExportSettingsClick"/>
                     <MenuItem Header="Take over these settings…" Click="OnTakeOverSettingsClick" Tag="DisabledWhileBusy"/>
+                    <MenuItem Header="Configure like this…" Click="OnConfigureLikeThisClick"
+                              ToolTip.Tip="Opens the run-parameters dialog filled with this run's own settings, to tweak and save as a prepared run (draft/hold/queued)"/>
                     <MenuItem Header="Run again (first in the queue)…" Click="OnRunAgainClick"/>
                     <MenuItem Header="Extend to…" Click="OnExtendClick"/>
+                    <Separator/>
+                    <!-- A prepared row only (Result draft/hold/queued, 14-12-2026) - see OnRunsContextMenuOpening. -->
+                    <MenuItem Header="Hold" Click="OnHoldClick"
+                              ToolTip.Tip="Parks a draft or queued run on purpose - it is skipped until released again"/>
+                    <MenuItem Header="Release (queue)" Click="OnReleaseClick"
+                              ToolTip.Tip="Puts a draft or held run at the end of the queue, ready for its turn"/>
+                    <MenuItem Header="Move to top" Click="OnMoveTopClick"/>
+                    <MenuItem Header="Move up" Click="OnMoveUpClick"/>
+                    <MenuItem Header="Move down" Click="OnMoveDownClick"/>
+                    <MenuItem Header="Move to bottom" Click="OnMoveBottomClick"/>
                     <Separator/>
                     <MenuItem Header="Copy selected rows (for Excel)" Click="OnCopyRowsClick"/>
                     <MenuItem Header="Copy all rows (for Excel)"      Click="OnCopyAllRowsClick"/>
                     <MenuItem Header="Export selected rows to Excel" Click="OnExportSelectedToExcelClick"/>
                     <MenuItem Header="Export all rows to Excel"      Click="OnExportAllToExcelClick"/>
                     <Separator/>
-                    <MenuItem Header="Delete run(s)…" Click="OnDeleteRunClick" Tag="DisabledWhileBusy"/>
+                    <!-- Not DisabledWhileBusy (14-12-2026): only the run going right now is refused, by
+                         OnDeleteRunClick itself - any other selected run may be deleted while busy. -->
+                    <MenuItem Header="Delete run(s)…" Click="OnDeleteRunClick"/>
                     <MenuItem Header="Delete all runs…" Click="OnDeleteAllRunsClick" Tag="DisabledWhileBusy"/>
                 </ContextMenu>
             </DataGrid.ContextMenu>
@@ -93,6 +122,9 @@
                 <!-- Since a recognised repeat no longer gets a row, Result is "completed", "cancelled" or
                      "failed: <error>" (31-10-2026). -->
                 <DataGridTextColumn Header="Result" Binding="{Binding Result}" SortMemberPath="Result" Width="85"/>
+                <!-- Only meaningful on a prepared row (Result draft/hold/queued, 14-12-2026): its place
+                     in line among the others queued - see "Move up/down/top/bottom" on the context menu. -->
+                <DataGridTextColumn Header="Order" Binding="{Binding QueuePriority}" SortMemberPath="QueuePriority" Width="55"/>
                 <DataGridTemplateColumn Header="Signals" Width="65" SortMemberPath="SignalCount">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
@@ -292,10 +324,28 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
+                <!-- The Score column, removed on 14-12-2026 (Martin ratio and SQN took its place):
                 <DataGridTemplateColumn Header="Score" Width="60" SortMemberPath="Score">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding ScoreText}"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                -->
+                <!-- Martin ratio: Total PnL as a percentage of the start capital / the Ulcer index. SQN:
+                     the System Quality Number of the closed trades, which weighs the number of trades in. -->
+                <DataGridTemplateColumn Header="Martin ratio" Width="90" SortMemberPath="MartinRatio">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding MartinRatioText}"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="SQN" Width="60" SortMemberPath="SystemQualityNumber">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding SystemQualityNumberText}"/>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
@@ -362,7 +412,8 @@
 			</DataGrid.Columns>
         </DataGrid>
 
-        <TextBlock Grid.Row="3" Text="{Binding Status}" Foreground="Gray" FontSize="11"/>
+        <!--<TextBlock Grid.Row="3" Text="{Binding Status}" Foreground="Gray" FontSize="11"/>-->
+        <TextBlock Grid.Row="2" Text="{Binding Status}" Foreground="Gray" FontSize="11"/>
 
     </Grid>
 

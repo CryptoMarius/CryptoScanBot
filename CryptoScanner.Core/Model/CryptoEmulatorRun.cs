@@ -57,8 +57,16 @@ public class CryptoEmulatorRun
     // </para>
     public DateTime? BuildStamp { get; set; }
 
-    // "completed", "cancelled", "failed: <reason>" — set when the run ends.
+    // "completed", "cancelled", "failed: <reason>" — set when the run ends. Also doubles as the status
+    // of a run that is prepared but has not run yet: "draft" (still being put together), "hold"
+    // (parked on purpose) or "queued" (released, waiting its turn) - see EmulatorDb.DraftResult and
+    // friends. Cleared back to null the moment the row actually starts.
     public string? Result { get; set; }
+
+    // The manual order of a "queued" row: lower goes first. Null once the row has really run, and for
+    // every run from before database version 122 (14-12-2026) - it is a place in the waiting list, not
+    // a property of a finished run.
+    public int? QueuePriority { get; set; }
 
     public int SignalCount { get; set; }
     public int PositionCount { get; set; }
@@ -147,6 +155,9 @@ public class CryptoEmulatorRun
 
     /// <summary>The closed profit without the ten best trades: negative means the result rests on a handful of trades.</summary>
     public decimal? ProfitWithoutBestTen { get; set; }
+
+    /// <summary>The System Quality Number of the closed trades (database version 123, see RunRiskMetrics): sqrt(n) * average / standard deviation of the profit per trade.</summary>
+    public decimal? SystemQualityNumber { get; set; }
 
     // How much of the account was at work in trades (see RunCapitalUse), worked out at run end since
     // database version 110. Null for a run without an equity curve or a digest.
@@ -317,5 +328,12 @@ public static class CryptoPositionDigest
         // Null for a closed position (its result is "profit"), for an entry that never filled, and
         // in digests written before that day.
         "price", "sl", "openPnl",
+        // Appended 14-12-2026, so the chart of an emulator run can draw a position from the digest
+        // (the Position table only ever held the latest run, and since 11-12-2026 not even that):
+        // "exit" is the average price of the orders that closed the position, "tp" the take profit
+        // and "stop" the stop-loss trigger as they were last placed (a parked trailing take profit
+        // left out), and "fills" the filled entry and DCA orders as [minutes, price, quote] in time
+        // order. Null when there was none, and in digests written before that day.
+        "exit", "tp", "stop", "fills",
     ];
 }

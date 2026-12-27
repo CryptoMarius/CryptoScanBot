@@ -261,7 +261,11 @@ public class Positions
                         case CryptoPartPurpose.TakeProfit:
                             double x1 = CandleTime.FromDateTime(step.CreateTime).Minutes;
                             double xEndTp = step.CloseTime == null ? maxDate.Minutes + 2 : CandleTime.FromDateTime(step.CloseTime!.Value).Minutes;
-                            if (!parkedTakeProfit)
+                            //if (!parkedTakeProfit)
+                            //    AddPiece($"tp-{positionPart.PartNumber}", $"take profit-{positionPart.PartNumber}", stepColor, x1, xEndTp, step.Price, sideStyle);
+                            // No price: a position drawn from an older digest of an emulator run, which
+                            // knows the stop but not the take profit (14-12-2026)
+                            if (!parkedTakeProfit && step.Price > 0)
                                 AddPiece($"tp-{positionPart.PartNumber}", $"take profit-{positionPart.PartNumber}", stepColor, x1, xEndTp, step.Price, sideStyle);
 
                             //if (step.CloseTime.HasValue && step.StopPrice.HasValue && step.AveragePrice == step.StopPrice)
@@ -301,6 +305,9 @@ public class Positions
                     // Extend the vertical line if needed
                     // (not to a parked price, that would stretch the marker to ten times the entry)
                     if (parkedTakeProfit)
+                        continue;
+                    // (nor to no price at all, see the take profit above)
+                    if (step.Price <= 0)
                         continue;
                     //if (position.Side == CryptoTradeSide.Long)
                     //{

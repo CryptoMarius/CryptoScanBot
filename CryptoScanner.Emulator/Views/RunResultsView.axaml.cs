@@ -11,6 +11,7 @@ using CryptoScanner.Config.Views;
 using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Services;
 using CryptoScanner.Core.Settings;
+using CryptoScanner.Emulator;
 using CryptoScanner.Emulator.Engine;
 using CryptoScanner.Emulator.Services;
 using CryptoScanner.Emulator.ViewModels;
@@ -143,15 +144,22 @@ public partial class RunResultsView : UserControl
 
 
     /// <summary>The label of the selected run in full above the grid, wrapped (12-12-2026).</summary>
+    /// <remarks>
+    /// Since 13-12-2026 the label sits next to the filter in a box of a fixed height that is always
+    /// there, so the grid no longer moves down by a different amount for every label. A label longer
+    /// than the box ends in an ellipsis; the tooltip shows it whole.
+    /// </remarks>
     private void ShowSelectedRunLabel()
     {
         if (RunsGrid.SelectedItem is RunRow row)
         {
             SelectedRunLabel.Text = string.IsNullOrWhiteSpace(row.Label) ? $"#{row.Id}" : $"#{row.Id}  {row.Label}";
-            SelectedRunLabel.IsVisible = true;
+            //SelectedRunLabel.IsVisible = true;
         }
         else
-            SelectedRunLabel.IsVisible = false;
+            SelectedRunLabel.Text = "";
+            //SelectedRunLabel.IsVisible = false;
+        ToolTip.SetTip(SelectedRunLabel, string.IsNullOrEmpty(SelectedRunLabel.Text) ? null : SelectedRunLabel.Text);
     }
 
 
@@ -420,12 +428,90 @@ public partial class RunResultsView : UserControl
         }
 
         RunRow row = rows[0];
-        string? newLabel = await PromptTextAsync(owner, $"Edit label — run #{row.Id}", "Label (remark):", row.Label);
+        // A dedicated, wide, multi-line editor (14-12-2026): PromptTextAsync's single narrow line was
+        // awkward for a label that has grown into a small paragraph, as many of them have.
+        string? newLabel = await PromptLabelAsync(owner, $"Edit label — run #{row.Id}", row.Label);
         if (newLabel is null)   // cancelled / closed
             return;
 
         viewModel.UpdateLabel(row.Id, newLabel.Trim());
         ShowSelectedRunLabel();
+    }
+
+
+    /// <summary>
+    /// A wide, resizable, multi-line text editor - unlike <see cref="PromptTextAsync"/> (one narrow
+    /// line), built for editing a label that has grown long. Ctrl+Enter confirms; plain Enter starts a
+    /// new line, as it should in a text box that wraps.
+    /// </summary>
+    private static async Task<string?> PromptLabelAsync(Window owner, string title, string initialText)
+    {
+        string? result = null;
+
+        var textBox = new TextBox
+        {
+            Text = initialText,
+            MinWidth = 640,
+            MinHeight = 120,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalContentAlignment = VerticalAlignment.Top,
+        };
+        var okButton = new Button { Content = "OK", MinWidth = 80, IsDefault = false };
+        var cancelButton = new Button { Content = "Cancel", MinWidth = 80, IsCancel = true };
+
+        var dialog = new Window
+        {
+            Title = title,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = true,
+            ShowInTaskbar = false,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(16),
+                Spacing = 14,
+                Children =
+                {
+                    new TextBlock { Text = "Label (remark) — Ctrl+Enter to confirm:" },
+                    textBox,
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { okButton, cancelButton },
+                    },
+                },
+            },
+        };
+
+        okButton.Click += (_, _) =>
+        {
+            result = textBox.Text ?? "";
+            dialog.Close();
+        };
+        cancelButton.Click += (_, _) =>
+        {
+            result = null;
+            dialog.Close();
+        };
+        textBox.KeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Enter && args.KeyModifiers == KeyModifiers.Control)
+            {
+                result = textBox.Text ?? "";
+                dialog.Close();
+            }
+        };
+        dialog.Opened += (_, _) =>
+        {
+            textBox.Focus();
+            textBox.CaretIndex = textBox.Text?.Length ?? 0;
+        };
+
+        await dialog.ShowDialog(owner);
+        return result;
     }
 
 
@@ -567,10 +653,13 @@ public partial class RunResultsView : UserControl
 
 
     /// <summary>
-    /// Extends the selected runs to a later end date: a dialog with the end date (by default the end of
-    /// the candles that are in), which runs can be extended and which not with the reason, and whether
-    /// the queue file goes last (default) or first in the queue (EmulatorRerunQueue.WriteExtend).
-    /// The run goes on from the state it stored at its end; its row is completed with the new period.
+    /// Extends the selected runs to a later end date: a dialog with the end date (by default the one
+    /// last confirmed here, else the end of the candles that are in), which runs can be extended and
+    /// which not with the reason, and whether it goes last (default) or first in line
+    /// (<see cref="EmulatorRerunQueue.QueueExtend"/>). No queue file and no second row: the run's own
+    /// row is put on "queued" directly, its own numbers overwritten once it runs again. A run WITH a
+    /// stored end-of-run state goes on from there in place; a run WITHOUT one gets a full fresh replay
+    /// of its own period to the new date, instead of being refused.
     /// </summary>
     private async void OnExtendClick(object? sender, RoutedEventArgs e)
     {
@@ -585,37 +674,41 @@ public partial class RunResultsView : UserControl
             return;
         }
 
-        DateTime defaultEnd = EmulatorRerunQueue.CandlesEnd() ?? DateTime.UtcNow.Date;
+        // The date last confirmed here, so repeated extends agree on the same date; only the first
+        // time (or after that memory is gone) does it fall back to the end of the candles that are in.
+        DateTime defaultEnd = LastFolderMemory.LoadExtendDefaultDate() ?? EmulatorRerunQueue.CandlesEnd() ?? DateTime.UtcNow.Date;
         (DateTime ToDate, bool First)? choice = await AskExtendAsync(owner, [.. rows.Select(r => r.Id)], defaultEnd);
         if (choice == null)
             return;
+        LastFolderMemory.SaveExtendDefaultDate(choice.Value.ToDate);
 
-        EmulatorRerunQueue.Result result;
+        EmulatorRerunQueue.ExtendResult result;
         try
         {
-            result = EmulatorRerunQueue.WriteExtend([.. rows.Select(r => r.Id)], choice.Value.ToDate, choice.Value.First);
+            result = EmulatorRerunQueue.QueueExtend([.. rows.Select(r => r.Id)], choice.Value.ToDate, choice.Value.First);
         }
         catch (Exception ex)
         {
             viewModel.Status = $"Extend failed: {ex.Message}";
-            GlobalData.AddErrorToLogTab($"Extend: the queue file could not be written — {ex.GetType().Name}: {ex.Message}");
+            GlobalData.AddErrorToLogTab($"Extend: could not prepare the run(s) — {ex.GetType().Name}: {ex.Message}");
             return;
         }
 
         foreach (string skipped in result.Skipped)
             GlobalData.AddErrorToLogTab($"Extend: {skipped}");
-        if (result.FilePath == null)
+        if (result.Queued.Count == 0)
         {
             viewModel.Status = "Extend: none of the selected runs can be extended — see the log.";
             return;
         }
 
-        string name = Path.GetFileName(result.FilePath);
-        GlobalData.AddTextToLogTab($"Extend: {result.Queued.Count} run(s) to {choice.Value.ToDate:yyyy-MM-dd} in {name} ({string.Join(", ", result.Queued.Select(id => "#" + id))})");
-        viewModel.Status = $"Extend: {result.Queued.Count} run(s) queued {(choice.Value.First ? "first" : "last")} in {name}"
+        GlobalData.AddTextToLogTab($"Extend: {result.Queued.Count} run(s) to {choice.Value.ToDate:yyyy-MM-dd} queued "
+            + $"{(choice.Value.First ? "first" : "last")} ({string.Join(", ", result.Queued.Select(id => "#" + id))})");
+        viewModel.Status = $"Extend: {result.Queued.Count} run(s) queued {(choice.Value.First ? "first" : "last")}"
             + (result.Skipped.Count > 0 ? $", {result.Skipped.Count} skipped (see the log)" : "");
+        viewModel.Refresh();
 
-        // Idle: start the queue folder. A queue that is going picks the file up by itself.
+        // Idle: start the queue folder. It also drains queued rows first, before it looks at the folder.
         if (!IsEmulatorBusy() && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel main
             && main.RunQueueFolderCommand.CanExecute(null))
             main.RunQueueFolderCommand.Execute(null);
@@ -650,10 +743,12 @@ public partial class RunResultsView : UserControl
             int can = 0;
             foreach (int id in runIds)
             {
-                string? reason = EmulatorRerunQueue.ExtendReason(id, date.Value);
+                string? reason = EmulatorRerunQueue.ExtendReason(id, date.Value, out bool hasState);
                 if (reason == null)
                     can++;
-                lines.Add(reason == null ? $"#{id}: can be extended" : $"#{id}: cannot — {reason}");
+                lines.Add(reason == null
+                    ? hasState ? $"#{id}: can be extended" : $"#{id}: can be extended (no stored state — replayed fresh)"
+                    : $"#{id}: cannot — {reason}");
             }
             runsText.Text = string.Join("\n", lines);
             extendButton.IsEnabled = can > 0;
@@ -676,8 +771,9 @@ public partial class RunResultsView : UserControl
                 {
                     new TextBlock
                     {
-                        Text = "The run goes on from the state it stored at its end, up to this date (the date itself is not replayed). "
-                            + $"The default is the end of the candles that are in ({defaultEnd:yyyy-MM-dd}).",
+                        Text = "A run with a stored end-of-run state goes on from there, up to this date (the date itself is not "
+                            + "replayed). A run without one is replayed fresh over its own period, to this date, as a new run next "
+                            + "to it. Queued directly - no queue file.",
                         MaxWidth = 520,
                         TextWrapping = TextWrapping.Wrap,
                     },
@@ -713,6 +809,109 @@ public partial class RunResultsView : UserControl
         await dialog.ShowDialog(owner);
         return result;
     }
+
+
+    /// <summary>
+    /// Opens the run-parameters dialog pre-filled with this run's own configuration and settings
+    /// (14-12-2026) - tweak and save as a prepared run (draft/hold/queued) with the three new buttons;
+    /// OK still starts it right away, overwriting CryptoScanBot-Emulator.json like any other run.
+    /// </summary>
+    private async void OnConfigureLikeThisClick(object? sender, RoutedEventArgs e)
+    {
+        List<RunRow> rows = RunsGrid.SelectedItems.OfType<RunRow>().ToList();
+        if (TopLevel.GetTopLevel(this) is not Window owner)
+            return;
+        if (DataContext is not RunResultsViewModel viewModel)
+            return;
+        if (rows.Count != 1)
+        {
+            viewModel.Status = "Select a single run to configure like it.";
+            return;
+        }
+
+        string? reason = EmulatorRerunQueue.LoadRunAsConfig(rows[0].Id, out EmulatorRunConfig? config, out string? settingsJson);
+        if (reason != null || config == null)
+        {
+            viewModel.Status = $"Configure like this: {reason ?? "the stored configuration cannot be read"}";
+            return;
+        }
+
+        var window = new RunConfigWindow(config, settingsJson, existingRunId: null);
+        if (await window.ShowDialog<bool>(owner))
+            viewModel.Refresh();
+    }
+
+
+    /// <summary>The selected rows that are still prepared (draft/hold/queued) - the rest is left out, with a status line if any were.</summary>
+    private List<RunRow> SelectedPrepared(RunResultsViewModel viewModel)
+    {
+        List<RunRow> rows = RunsGrid.SelectedItems.OfType<RunRow>().ToList();
+        List<RunRow> prepared = [.. rows.Where(r => r.Result != null && EmulatorDb.PendingResults.Contains(r.Result))];
+        if (prepared.Count == 0)
+            viewModel.Status = "Select one or more prepared runs (draft/hold/queued).";
+        else if (prepared.Count < rows.Count)
+            viewModel.Status = $"{rows.Count - prepared.Count} of the selected run(s) are not prepared (draft/hold/queued) and were left out.";
+        return prepared;
+    }
+
+
+    private void OnHoldClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not RunResultsViewModel viewModel)
+            return;
+        List<RunRow> rows = SelectedPrepared(viewModel);
+        if (rows.Count == 0)
+            return;
+
+        foreach (RunRow row in rows)
+            EmulatorDb.SetQueueStatus(row.Id, EmulatorDb.HoldResult, null);
+        viewModel.Status = $"{rows.Count} run(s) put on hold";
+        viewModel.Refresh();
+    }
+
+
+    private void OnReleaseClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not RunResultsViewModel viewModel)
+            return;
+        List<RunRow> rows = SelectedPrepared(viewModel);
+        if (rows.Count == 0)
+            return;
+
+        int next = EmulatorDb.NextQueuePriority();
+        foreach (RunRow row in rows)
+            EmulatorDb.SetQueueStatus(row.Id, EmulatorDb.QueuedResult, next++);
+        viewModel.Status = $"{rows.Count} run(s) released - queued, last in line";
+        viewModel.Refresh();
+
+        // Idle: start the queue folder, which also drains queued rows first.
+        if (!IsEmulatorBusy() && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel main
+            && main.RunQueueFolderCommand.CanExecute(null))
+            main.RunQueueFolderCommand.Execute(null);
+    }
+
+
+    private void MoveQueued(EmulatorDb.QueueMove move, string verb)
+    {
+        if (DataContext is not RunResultsViewModel viewModel)
+            return;
+        List<RunRow> rows = SelectedPrepared(viewModel);
+        List<RunRow> queued = [.. rows.Where(r => r.Result == EmulatorDb.QueuedResult)];
+        if (queued.Count == 0)
+        {
+            viewModel.Status = "Select one or more QUEUED runs to reorder - a draft or hold has no place in that list.";
+            return;
+        }
+
+        EmulatorDb.MoveQueued([.. queued.Select(r => r.Id)], move);
+        viewModel.Status = $"{queued.Count} run(s) moved {verb}";
+        viewModel.Refresh();
+    }
+
+    private void OnMoveTopClick(object? sender, RoutedEventArgs e) => MoveQueued(EmulatorDb.QueueMove.Top, "to the top");
+    private void OnMoveUpClick(object? sender, RoutedEventArgs e) => MoveQueued(EmulatorDb.QueueMove.Up, "up");
+    private void OnMoveDownClick(object? sender, RoutedEventArgs e) => MoveQueued(EmulatorDb.QueueMove.Down, "down");
+    private void OnMoveBottomClick(object? sender, RoutedEventArgs e) => MoveQueued(EmulatorDb.QueueMove.Bottom, "to the bottom");
 
 
     private async void OnTakeOverSettingsClick(object? sender, RoutedEventArgs e)
@@ -807,7 +1006,7 @@ public partial class RunResultsView : UserControl
         // Since 31-10-2026 also Cancelled (after Timeout) and Capital use estimated (after RAR %): the
         // "ca." mark of the grid no longer goes along inside the cells.
         sb.AppendLine("Id\tLabel\tPeriod\tStarted\tBuild\tFinished\tDuration\tResult\tSignals\tPositions\tOpen\tWon\tLost\tTimeout\tCancelled\tExpired\tWin%\tProfit\tUnrealized PnL\tTotal PnL\tTotal PnL Long\tTotal PnL Short\tProfit%\tInvested\t" +
-            "Peak cap.\tPeak pos\tPeak %\tDrawdown %\tUlcer index\tStart cap.\tEnd cap.\tReturn %\tRecovery factor\tCounts\tWithout best 10\tExposure %\tRAR %\tCapital use estimated\tLong\tProfit long\tShort\tProfit short\tBest case\tWorst case\tAvg dur.\tMin dur.\tMax dur.");
+            "Peak cap.\tPeak pos\tPeak %\tDrawdown %\tUlcer index\tStart cap.\tEnd cap.\tReturn %\tRecovery factor\tCounts\tMartin ratio\tSQN\tWithout best 10\tExposure %\tRAR %\tCapital use estimated\tLong\tProfit long\tShort\tProfit short\tBest case\tWorst case\tAvg dur.\tMin dur.\tMax dur.");
 
         // The cells the way the Excel export writes them (31-10-2026): figures as plain numbers on
         // 0..100 with two decimals, no "%" or "ca." in the cell, empty instead of a dash, durations in
@@ -851,6 +1050,8 @@ public partial class RunResultsView : UserControl
             sb.Append(CopyNumber(r.RecoveryFactor)).Append('\t');
             // The greyed-out mark of the grid does not survive a paste, so it goes along as a column.
             sb.Append(r.RecoveryFactorCounts ? "yes" : "no").Append('\t');
+            sb.Append(CopyNumber(r.MartinRatio)).Append('\t');
+            sb.Append(CopyNumber(r.SystemQualityNumber)).Append('\t');
             sb.Append(CopyNumber(r.ProfitWithoutBestTen)).Append('\t');
             sb.Append(CopyNumber(r.ExposurePercentage)).Append('\t');
             sb.Append(CopyNumber(r.RiskAdjustedReturn)).Append('\t');
@@ -911,11 +1112,12 @@ public partial class RunResultsView : UserControl
         if (DataContext is not RunResultsViewModel viewModel)
             return;
 
-        // Refused while the emulator is busy (31-10-2026): the running run itself could be deleted,
-        // after which its inserts failed on the foreign key and FinishRun wrote to a missing row.
-        if (IsEmulatorBusy())
+        // Refused only when the selection includes the run going right now (31-10-2026, narrowed
+        // 14-12-2026): that one's inserts would fail on the foreign key once its row is gone. Every
+        // other run, finished or still queued, may be deleted while the emulator is otherwise busy.
+        if (GlobalData.CurrentEmulatorRunId is int busyId1 && rows.Any(r => r.Id == busyId1))
         {
-            viewModel.Status = RunResultsViewModel.RunningRefusal;
+            viewModel.Status = RunResultsViewModel.ActiveRunRefusal(busyId1);
             return;
         }
 
@@ -935,9 +1137,9 @@ public partial class RunResultsView : UserControl
             return;
 
         // A run may have been started while the confirmation was open
-        if (IsEmulatorBusy())
+        if (GlobalData.CurrentEmulatorRunId is int busyId2 && rows.Any(r => r.Id == busyId2))
         {
-            viewModel.Status = RunResultsViewModel.RunningRefusal;
+            viewModel.Status = RunResultsViewModel.ActiveRunRefusal(busyId2);
             return;
         }
 

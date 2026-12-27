@@ -870,6 +870,7 @@ public class CryptoDatabase : IDisposable
                 "MinimalPrice TEXT NOT NULL," +
                 "EntryAmount TEXT NOT NULL," +
                 "EntryPercentage REAL NOT NULL," +
+                "RiskPercentage REAL NOT NULL DEFAULT 0," +
                 "DisplayColor TEXT NOT NULL," +
                 "FOREIGN KEY(ExchangeId) REFERENCES Exchange(Id)" +
             ")");

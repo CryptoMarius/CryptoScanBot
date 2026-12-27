@@ -50,6 +50,15 @@
 - Nooit een inactiviteits- of stiltecontrole per symbool of per abonnement bouwen (`SilentSymbolCatchUp` is daarom op 11-10-2026 verwijderd).
 - Voordat een munt als "dood" of "stil" wordt gezien: eerst bij de exchange nagaan of hij gedelist of afgewikkeld is (status in exchangeInfo / contracts). Geen code bouwen op een diagnose die niet is nagegaan.
 
+## Afsluiten van een beurt
+- Dit staat hier omdat de regel steeds werd gemist zolang hij alleen in memory stond — niet omdat hij per ongeluk ontbrak.
+- Twee aparte momenten, dus twee aparte `date '+%d-%m-%Y %H:%M'`-aanroepen, nooit één keer opvragen en hergebruiken voor beide regels en nooit een tijd gokken of onthouden uit een eerdere beurt:
+  1. Zodra het eigenlijke werk klaar en geverifieerd is (vóór de toelichting): `date` draaien en direct de regel `opdracht klaar dd-mm-yyyy hh:mm` schrijven.
+  2. Helemaal aan het einde van ELKE beurt (ook een kort antwoord, ook na een wrap_up-box): nogmaals `date` draaien en als allerlaatste regel `klaar dd-mm-yyyy hh:mm` schrijven.
+- Reden voor twee losse aanroepen: de tijd tussen "werk klaar" en "hele antwoord klaar" (de toelichting) kan minuten of langer duren doordat voortgang niet altijd zichtbaar is; met één hergebruikte tijd is dat verschil onzichtbaar.
+- Beide regels zijn letterlijk, elk op een eigen regel, kleine letters, geen leesteken, niets anders op die regel en niets erna.
+- Een samenvatting, waarschuwing, test-tip of openstaand punt mag nooit de laatste regel zijn: die komt vóór `klaar`, nooit erna of ertussen.
+
 ## Rechten
 - Claude heeft **volledige lees- en schrijftoegang** tot alle bestanden in deze repository.
 - Claude mag elk bestand lezen, aanmaken, bewerken en verwijderen zonder extra toestemming te vragen.

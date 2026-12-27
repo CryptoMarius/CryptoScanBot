@@ -251,6 +251,20 @@ public class RunStatisticsEquivalenceTests : TestBase
         AssertSameRow(runOld, runMemory, "memory");
         Console.WriteLine($"{compared} columns compared");
 
+        // The columns appended on 14-12-2026 are not in the old queries: the tables and the memory
+        // against each other on every column, and the new ones filled
+        AssertSameJson(PositionDigest.Unpack(runTable.PositionDigestJson), PositionDigest.Unpack(runMemory.PositionDigestJson), "tables against memory: digest");
+        using (JsonDocument digest = JsonDocument.Parse(PositionDigest.Unpack(runMemory.PositionDigestJson)!))
+        {
+            List<string> columns = [.. digest.RootElement.GetProperty("cols").EnumerateArray().Select(c => c.GetString()!)];
+            int exit = columns.IndexOf("exit"), fills = columns.IndexOf("fills");
+            JsonElement first = digest.RootElement.GetProperty("rows")[0], second = digest.RootElement.GetProperty("rows")[1];
+            Assert.AreEqual(10.0, first[exit].GetDouble(), 1e-9, "the price of the sell that closed it");
+            Assert.AreEqual(1, first[fills].GetArrayLength());
+            Assert.AreEqual(2, second[fills].GetArrayLength(), "the entry and the DCA");
+            Assert.AreEqual(10.0, second[fills][1][1].GetDouble(), 1e-9, "the price of the DCA");
+        }
+
         DeleteRuns(database, runOld.Id, runMemory.Id);
     }
 
@@ -286,7 +300,8 @@ public class RunStatisticsEquivalenceTests : TestBase
             compared++;
 
             if (property.Name == nameof(CryptoEmulatorRun.PositionDigestJson))
-                AssertSameJson(PositionDigest.Unpack((string?)a), PositionDigest.Unpack((string?)b), what);
+                //AssertSameJson(PositionDigest.Unpack((string?)a), PositionDigest.Unpack((string?)b), what);
+                AssertSameDigest(PositionDigest.Unpack((string?)a), PositionDigest.Unpack((string?)b), what);
             else if (property.Name == nameof(CryptoEmulatorRun.DcaBreakdownJson))
                 AssertSameJson((string?)a, (string?)b, what);
             else if (a is decimal || b is decimal || a is double || b is double)
@@ -306,6 +321,37 @@ public class RunStatisticsEquivalenceTests : TestBase
                 Assert.AreEqual(Convert.ToString(a, CultureInfo.InvariantCulture), Convert.ToString(b, CultureInfo.InvariantCulture), what);
         }
         return compared;
+    }
+
+
+    /// <summary>
+    /// Two digests the same on the columns of <paramref name="expected"/>: a digest of the old queries
+    /// has no columns appended since (14-12-2026), so <paramref name="actual"/> may have more.
+    /// </summary>
+    private static void AssertSameDigest(string? expected, string? actual, string what)
+    {
+        if (expected == null || actual == null)
+        {
+            Assert.AreEqual(expected, actual, what);
+            return;
+        }
+        using JsonDocument a = JsonDocument.Parse(expected), b = JsonDocument.Parse(actual);
+        AssertSameElement(a.RootElement.GetProperty("v"), b.RootElement.GetProperty("v"), $"{what}.v");
+        List<string?> ca = [.. a.RootElement.GetProperty("cols").EnumerateArray().Select(c => c.GetString())];
+        List<string?> cb = [.. b.RootElement.GetProperty("cols").EnumerateArray().Select(c => c.GetString())];
+        Assert.IsTrue(cb.Count >= ca.Count, $"{what}: fewer columns");
+        CollectionAssert.AreEqual(ca, cb.Take(ca.Count).ToList(), $"{what}.cols");
+        JsonElement ra = a.RootElement.GetProperty("rows"), rb = b.RootElement.GetProperty("rows");
+        Assert.AreEqual(ra.GetArrayLength(), rb.GetArrayLength(), $"{what}.rows");
+        // The old queries write the column names of today with the values of then: the length of
+        // their rows says how many columns they have
+        for (int i = 0; i < ra.GetArrayLength(); i++)
+        {
+            int count = ra[i].GetArrayLength();
+            Assert.IsTrue(rb[i].GetArrayLength() >= count, $"{what}.rows[{i}]: fewer values");
+            for (int j = 0; j < count; j++)
+                AssertSameElement(ra[i][j], rb[i][j], $"{what}.rows[{i}].{(j < cb.Count ? cb[j] : j.ToString())}");
+        }
     }
 
 

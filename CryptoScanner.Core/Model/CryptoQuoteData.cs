@@ -22,6 +22,9 @@ public class CryptoQuoteData
     public decimal EntryAmount { get; set; }
     // Trading: The initial entry percentage of PF
     public float EntryPercentage { get; set; }
+    // Trading: what a position may lose at its stop-loss, as a percentage of the account. The entry amount
+    // is worked out from it (RiskSizing) and EntryPercentage is not used. 0 = off.
+    public float RiskPercentage { get; set; }
 
     // Color of the base coin in signal grid
     public CoreColor DisplayColor { get; set; } = CoreColor.FromArgb(0x00, 0xFF, 0x95, 0xA5);

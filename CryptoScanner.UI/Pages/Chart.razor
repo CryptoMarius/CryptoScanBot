@@ -265,6 +265,13 @@
     private CryptoCandleList? _windowCandles;
     private string _windowCandlesBuiltFor = "";
 
+    // Set by OnChartScrolledBackward once the user pans/zooms within WindowMarginCandles of the
+    // loaded left edge: the CandleTime the window must now reach back to. Null while no backfill is
+    // outstanding; reset to null whenever the symbol, interval or window changes (a new position
+    // starts fresh). Mirrors ChartWindowViewModel's _backfillMinDate (Avalonia chart).
+    private CandleTime? _backfillMinDate;
+    private DotNetObjectReference<Chart>? _dotNetRef;
+
     // Double top/bottom rectangles, filled while building the zigzag overlays
     private readonly List<ChartDataService.ChartRect> _dtbZones = [];
     private readonly List<ChartDataService.ChartRect> _srZones = [];
@@ -524,6 +531,7 @@
         _windowEnd = null;
         _windowCandles = null;
         _windowCandlesBuiltFor = "";
+        _backfillMinDate = null;
         if (SymbolService.SelectedWindowStart != null || SymbolService.SelectedWindowEnd != null)
             SymbolService.SetSelectedSymbol(SymbolService.SelectedSymbol, SymbolService.SelectedInterval, null, null);
     }
@@ -723,9 +731,10 @@
             // the rest of the application was dark.
             var theme = ThemeHelper.ToCssTheme(GlobalData.Settings.General.Theme);
 
+            _dotNetRef ??= DotNetObjectReference.Create(this);
             try
             {
-                await JS.InvokeVoidAsync("ChartWidget.init", theme);
+                await JS.InvokeVoidAsync("ChartWidget.init", theme, _dotNetRef);
                 _initialized = true;
                 await LoadChartAsync();
                 StartAutoRefresh();
@@ -754,7 +763,7 @@
         {
             try
             {
-                await JS.InvokeVoidAsync("ChartWidget.init", ThemeHelper.ToCssTheme(GlobalData.Settings.General.Theme));
+                await JS.InvokeVoidAsync("ChartWidget.init", ThemeHelper.ToCssTheme(GlobalData.Settings.General.Theme), _dotNetRef);
                 await LoadChartAsync();
             }
             catch (JSException) { }
@@ -1043,6 +1052,7 @@
                 _selectedInterval = interval!;
             _windowStart = SymbolService.SelectedWindowStart;
             _windowEnd = SymbolService.SelectedWindowEnd;
+            _backfillMinDate = null;
             RefreshSymbolOptions();
             SaveSession();
             StateHasChanged();
@@ -1054,6 +1064,7 @@
     private async Task OnIntervalChanged()
     {
         SaveSession();
+        _backfillMinDate = null;
         await ResetChartViewAsync();
         await LoadChartAsync();
     }
@@ -1729,6 +1740,39 @@
     }
 
     /// <summary>
+    /// Called from chart-widget.js (subscribeVisibleTimeRangeChange) once the user pans/zooms a
+    /// position chart within WindowMarginCandles of the loaded left edge — that edge is otherwise
+    /// only ever computed once, from the position's own lifetime (see WindowRange). Records how far
+    /// back the window now needs to reach and reloads, which picks the wider range up in WindowRange
+    /// and reads it via LoadWindowCandles — without calling ResetChartViewAsync, so the zoom/pan the
+    /// user set is left alone (chart-widget.js only re-applies it when _pendingFit is set).
+    /// </summary>
+    [JSInvokable]
+    public async Task OnChartScrolledBackward(double visibleFromUnixSeconds)
+    {
+        if (_windowStart == null || _currentSymbol == null)
+            return;
+        if (!Enum.TryParse<CryptoIntervalPeriod>(_selectedInterval, out var period)
+            || !GlobalData.IntervalListPeriod.TryGetValue(period, out CryptoInterval? interval))
+            return;
+
+        CandleTime visible;
+        try { visible = CandleTime.FromUnixSeconds((long)visibleFromUnixSeconds).AlignToIntervalMinutes(interval.Duration); }
+        catch (ArgumentOutOfRangeException) { return; } // before candles.db's epoch — nothing to load there anyway
+
+        uint marginMinutes = WindowMarginCandles * interval.Duration;
+        CandleTime needed = visible.Minutes > marginMinutes ? visible - marginMinutes : CandleTime.MinValue;
+
+        if (needed >= WindowRange(interval).DrawFrom)
+            return; // the loaded window already reaches far enough back
+        if (_backfillMinDate.HasValue && needed >= _backfillMinDate.Value)
+            return; // already requested at least this far back
+
+        _backfillMinDate = needed;
+        await LoadChartAsync();
+    }
+
+    /// <summary>
     /// The stretch of history the active position window covers, on this interval.
     /// <para>
     /// draw = what ends up on screen, the position's lifetime plus WindowMarginCandles of context
@@ -1748,7 +1792,12 @@
         CandleTime start = CandleTime.AlignFromDateTime(_windowStart!.Value, duration);
         CandleTime end = CandleTime.AlignFromDateTime(_windowEnd ?? GlobalData.Clock.UtcNow, duration);
 
-        CandleTime drawFrom = start - WindowMarginCandles * duration;
+        CandleTime marginMinDate = start - WindowMarginCandles * duration;
+        // The user may have scrolled further back than the position's own margin
+        // (OnChartScrolledBackward) — keep whichever reaches further back.
+        CandleTime drawFrom = _backfillMinDate.HasValue && _backfillMinDate.Value < marginMinDate
+            ? _backfillMinDate.Value
+            : marginMinDate;
         CandleTime drawTo = end + WindowMarginCandles * duration;
         return (
             drawFrom - WindowCalcWarmupCandles * duration,
@@ -2384,5 +2433,7 @@
             _ = JS.InvokeVoidAsync("ChartWidget.dispose");
         }
         catch { }
+        _dotNetRef?.Dispose();
+        _dotNetRef = null;
     }
 }

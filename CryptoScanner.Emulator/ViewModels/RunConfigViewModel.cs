@@ -189,6 +189,27 @@ public partial class RunConfigViewModel : ObservableObject
     }
 
 
+    /// <summary>
+    /// Replaces the current selection with exactly <paramref name="symbols"/>: used to pre-fill the
+    /// dialog from an existing run's configuration ("Configure like this…") instead of
+    /// CryptoScanBot-Emulator.json. A symbol not (yet) on the active exchange is added to the list as
+    /// well, same as the constructor does, so it is never silently dropped.
+    /// </summary>
+    public void SelectSymbols(IEnumerable<string> symbols)
+    {
+        var selected = new HashSet<string>(symbols, StringComparer.OrdinalIgnoreCase);
+        foreach (SymbolSelectionItem item in _allSymbols)
+            item.IsSelected = selected.Remove(item.Name);
+        // Whatever is left in "selected" was not in the list at all (not on the active exchange)
+        foreach (string name in selected)
+            AddSymbol(name, true);
+
+        _allSymbols.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        ApplyFilter();
+        UpdateSummary();
+    }
+
+
     /// <summary>Select every symbol currently visible under the filter.</summary>
     [RelayCommand]
     private void SelectAllFiltered()

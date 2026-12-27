@@ -101,63 +101,87 @@ public static class EmulatorRerunQueue
     }
 
 
-    /// <summary>
-    /// Builds the entries that EXTEND <paramref name="runIds"/> to <paramref name="toDate"/>
-    /// (<see cref="EmulatorQueueEntry.Extend"/>) and writes them to the Queue folder: first in the queue
-    /// (a priority file, like "Run again") or last (a name that sorts after every other file). A run
-    /// that cannot be extended is left out with the reason (<see cref="ExtendReason"/>).
-    /// </summary>
-    public static Result WriteExtend(IReadOnlyList<int> runIds, DateTime toDate, bool first)
+    /// <summary>The outcome of <see cref="QueueExtend"/>: no file is involved, so there is no FilePath.</summary>
+    public sealed class ExtendResult
     {
-        Result result = new();
-        List<EmulatorQueueEntry> entries = [];
+        /// <summary>The Ids of the prepared ("queued") rows written - the run extended, NOT the new row's Id.</summary>
+        public List<int> Queued { get; } = [];
 
-        foreach (int runId in runIds)
+        /// <summary>The runs that could not be extended, with the reason.</summary>
+        public List<string> Skipped { get; } = [];
+    }
+
+
+    /// <summary>
+    /// Puts run <paramref name="runIds"/> itself on hold as a prepared row (Result "queued"), for each
+    /// id <see cref="ExtendReason"/> allows - no queue file and no second row (14-12-2026): the run's
+    /// own row gets the extend configuration and goes to "queued" directly
+    /// (<see cref="EmulatorDb.SavePreparedRun"/> given its OWN Id), ordered before everything already
+    /// queued when <paramref name="first"/>, otherwise after, in the order given. Its own numbers are
+    /// overwritten once it runs again, same as any run that is re-measured - RunStateJson/MarketStateJson
+    /// are left untouched by that (SavePreparedRun), so a run WITH stored state can still go on from it.
+    /// <para>
+    /// A run WITH stored state goes on from where it left off, up to <paramref name="toDate"/>
+    /// (<see cref="EmulatorRunConfig.ExtendRunId"/> = its own Id, RunOnceAsync -> ContinueRunAsync). A
+    /// run WITHOUT stored state is replayed fresh over its own period, up to the new
+    /// <paramref name="toDate"/>, with the run's own settings - an ordinary queued run on its own row,
+    /// nothing to continue from.
+    /// </para>
+    /// </summary>
+    public static ExtendResult QueueExtend(IReadOnlyList<int> runIds, DateTime toDate, bool first)
+    {
+        ExtendResult result = new();
+
+        using var database = new CryptoDatabase();
+        database.Open();
+        int edge = first
+            ? (database.Connection.ExecuteScalar<int?>(
+                  "select min(QueuePriority) from EmulatorRun where Result = @result", new { result = EmulatorDb.QueuedResult }) ?? 0)
+                - runIds.Count
+            : (database.Connection.ExecuteScalar<int?>(
+                  "select max(QueuePriority) from EmulatorRun where Result = @result", new { result = EmulatorDb.QueuedResult }) ?? 0)
+                + 1;
+
+        for (int i = 0; i < runIds.Count; i++)
         {
-            string? cannot = ExtendReason(runId, toDate);
+            int runId = runIds[i];
+            string? cannot = ExtendReason(runId, toDate, out bool hasState);
             RunData? run = cannot == null ? Load(runId) : null;
-            if (cannot != null || run == null)
+            if (cannot != null || run == null || string.IsNullOrWhiteSpace(run.ConfigJson))
             {
                 result.Skipped.Add($"#{runId}: {cannot ?? "not found"}");
                 continue;
             }
 
-            //string? reason = BuildEntry(run, out EmulatorQueueEntry? entry);
-            //if (entry == null)
-            //{
-            //    result.Skipped.Add($"#{runId}: {reason}");
-            //    continue;
-            //}
-            //string label = string.IsNullOrWhiteSpace(run.Label) ? entry.Algorithm ?? "" : run.Label.Trim();
-            //entry.Label = $"{label} (extended to {toDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, #{run.Id.ToString(CultureInfo.InvariantCulture)})";
-            //entry.Extend = run.Id;
-            //entry.ToDate = toDate;
-            //entry.ReplacesRun = null;
-            //entries.Add(entry);
-            // Only the run, the end date and a label: the rest comes from the run itself when the
-            // queue reads the entry (ExpandExtend)
-            string? reason = BuildEntry(run, out EmulatorQueueEntry? check);
-            if (check == null)
+            EmulatorRunConfig? config;
+            try
             {
-                result.Skipped.Add($"#{runId}: {reason}");
+                config = JsonSerializer.Deserialize<EmulatorRunConfig>(run.ConfigJson, ReadOptions);
+            }
+            catch (JsonException ex)
+            {
+                result.Skipped.Add($"#{runId}: the stored configuration cannot be read: {ex.Message}");
                 continue;
             }
-            entries.Add(new EmulatorQueueEntry
+            if (config == null)
             {
-                Label = $"run #{run.Id.ToString(CultureInfo.InvariantCulture)} extended to {toDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}",
-                Extend = run.Id,
-                ToDate = toDate,
-            });
+                result.Skipped.Add($"#{runId}: the stored configuration cannot be read");
+                continue;
+            }
+
+            string label = string.IsNullOrWhiteSpace(run.Label) ? "" : run.Label.Trim();
+            string runIdText = runId.ToString(CultureInfo.InvariantCulture);
+            config.ToDate = toDate;
+            config.ExtendRunId = hasState ? runId : null;
+            config.Label = hasState
+                ? $"{label} (run #{runIdText} extended to {toDate:yyyy-MM-dd})"
+                : $"{label} (run #{runIdText} replayed fresh to {toDate:yyyy-MM-dd}, no stored state)";
+
+            string configJson = JsonSerializer.Serialize(config, WriteOptions);
+            // The run's OWN Id (14-12-2026): no second row, its own numbers are meant to be overwritten.
+            EmulatorDb.SavePreparedRun(runId, config.Label, configJson, run.SettingsJson, EmulatorDb.QueuedResult, edge + i);
             result.Queued.Add(runId);
         }
-
-        if (entries.Count == 0)
-            return result;
-
-        string ids = string.Join("-", result.Queued.Take(5)) + (result.Queued.Count > 5 ? "-etc" : "");
-        // "zz-" sorts after every numbered file and after the z1-/z2- bulk files
-        string prefix = first ? EmulatorQueueFolder.PriorityPrefix : "zz-";
-        result.FilePath = WriteFile(entries, $"{prefix}verlengen-tot-{toDate:yyyyMMdd}-{DateTime.Now:yyyyMMdd-HHmmss}-{ids}");
         return result;
     }
 
@@ -201,11 +225,14 @@ public static class EmulatorRerunQueue
 
     /// <summary>
     /// Why run <paramref name="runId"/> cannot be extended to <paramref name="toDate"/>, or null when it
-    /// can: it needs a state stored at its end by a build from 12-12-2026 on, and must not have ended on
-    /// a Stop.
+    /// can. <paramref name="hasState"/> says how: true goes on from the state stored at its end (a build
+    /// from 12-12-2026 on); false (14-12-2026) means there is none, so it is a fresh full replay of the
+    /// run's own period with <paramref name="toDate"/> as the new end instead - still "can be extended",
+    /// just by a different route (<see cref="QueueExtend"/>).
     /// </summary>
-    public static string? ExtendReason(int runId, DateTime toDate)
+    public static string? ExtendReason(int runId, DateTime toDate, out bool hasState)
     {
+        hasState = false;
         try
         {
             using var database = new CryptoDatabase();
@@ -214,14 +241,17 @@ public static class EmulatorRerunQueue
                 "select Result, FinishedAt, RunStateJson from EmulatorRun where Id = @runId", new { runId });
             if (row == default)
                 return "not found";
+            if (row.Result != null && EmulatorDb.PendingResults.Contains(row.Result))
+                return "this is a prepared run, not one that has run yet";
             if (row.FinishedAt == null)
                 return "the run is still going";
             bool interrupted = row.Result != null && row.Result.StartsWith(EmulatorDb.InterruptedSavedPrefix, StringComparison.Ordinal);
             if (row.Result != "completed" && !interrupted)
                 return $"the run did not complete ({row.Result})";
             if (string.IsNullOrEmpty(row.State))
-                return "no stored state (a run from before 12-12-2026): run it again once, after that it can be extended";
+                return null; // No state: QueueExtend replays the run's own period fresh, up to toDate.
 
+            hasState = true;
             using RunStateRestore state = RunStateRestore.Parse(row.State);
             if (state.Stopped)
                 return "the run ended on a Stop";
@@ -314,6 +344,44 @@ public static class EmulatorRerunQueue
         database.Open();
         return database.Connection.QueryFirstOrDefault<RunData>(
             "select Id, Label, ConfigJson, SettingsJson from EmulatorRun where Id = @id", new { id = runId });
+    }
+
+
+    /// <summary>
+    /// The full configuration and settings of run <paramref name="runId"/>, the same shape
+    /// <see cref="EmulatorDb.StartRun"/> stores for any run and the run-config dialog edits - used to
+    /// prefill that dialog from an existing run ("Configure like this…") and, with the dates and label
+    /// tweaked, to prepare a draft/hold/queued row from it. Null with the reason when the run's own
+    /// stored configuration cannot be read.
+    /// </summary>
+    public static string? LoadRunAsConfig(int runId, out EmulatorRunConfig? config, out string? settingsJson)
+    {
+        config = null;
+        settingsJson = null;
+
+        RunData? run = Load(runId);
+        if (run == null)
+            return $"run #{runId} does not exist";
+        if (string.IsNullOrWhiteSpace(run.ConfigJson))
+            return "the run has no stored run configuration";
+
+        try
+        {
+            config = JsonSerializer.Deserialize<EmulatorRunConfig>(run.ConfigJson, ReadOptions);
+        }
+        catch (JsonException ex)
+        {
+            return $"the stored configuration cannot be read: {ex.Message}";
+        }
+        if (config == null)
+            return "the stored configuration cannot be read";
+
+        if (!string.IsNullOrWhiteSpace(run.Label))
+            config.Label = run.Label.Trim();
+        // A fresh start, not a continuation of whichever run this was copied from
+        config.ExtendRunId = null;
+        settingsJson = run.SettingsJson;
+        return null;
     }
 
 

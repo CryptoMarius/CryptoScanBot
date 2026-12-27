@@ -52,7 +52,7 @@ public class ExcelRunsDump : ExcelBase
             "Signals", "Positions", "Open", "Won", "Lost", "Timeout", "Cancelled", "Expired", "Win %",
             "Profit", "Unrealized PnL", "Total PnL", "Total PnL Long", "Total PnL Short", "Profit %",
             "Invested", "Peak cap.", "Peak pos", "Peak %", "Drawdown %", "Drawdown USDT", "Ulcer index",
-            "Start cap.", "End cap.", "Return %", "Recovery factor", "Counts", "Without best 10",
+            "Start cap.", "End cap.", "Return %", "Recovery factor", "Counts", "Martin ratio", "SQN", "Without best 10",
             "Exposure %", "RAR %", "Capital use estimated",
             "Long", "Profit long", "Short", "Profit short", "Average win", "Average loss", "Best case", "Worst case",
             "Avg dur.", "Min dur.", "Max dur.",
@@ -110,6 +110,8 @@ public class ExcelRunsDump : ExcelBase
             WriteCell(sheet, column++, row, r.RecoveryFactor, CellStyleAmount);
             // The greyed-out mark of the grid as a column of its own
             WriteCell(sheet, column++, row, r.RecoveryFactorCounts ? "yes" : "no");
+            WriteCell(sheet, column++, row, r.MartinRatio, CellStyleAmount);
+            WriteCell(sheet, column++, row, r.SystemQualityNumber, CellStyleAmount);
             WriteCell(sheet, column++, row, r.ProfitWithoutBestTen, CellStyleAmount);
 
             WriteCell(sheet, column++, row, r.ExposurePercentage, CellStyleAmount);

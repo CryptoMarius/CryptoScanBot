@@ -52,17 +52,18 @@ public partial class AnalyzerCommonViewModel : ObservableObject
     [ObservableProperty]
     private bool _showInvalidSignals = false;
 
+    // The bb.center and bb.upper checks were removed on 13-12-2026: never used
     // Fine tuning (later)
-    [ObservableProperty]
-    private int _aboveBollingerBandsSma = 1;
-    [ObservableProperty]
-    private bool _aboveBollingerBandsSmaCheck = false;
+    //[ObservableProperty]
+    //private int _aboveBollingerBandsSma = 1;
+    //[ObservableProperty]
+    //private bool _aboveBollingerBandsSmaCheck = false;
 
     // Fine tuning (later)
-    [ObservableProperty]
-    private int _aboveBollingerBandsUpper = 1;
-    [ObservableProperty]
-    private bool _aboveBollingerBandsUpperCheck = false;
+    //[ObservableProperty]
+    //private int _aboveBollingerBandsUpper = 1;
+    //[ObservableProperty]
+    //private bool _aboveBollingerBandsUpperCheck = false;
 
     // Fine tuning (later)
     // Candles zonder volume
@@ -109,10 +110,11 @@ public partial class AnalyzerCommonViewModel : ObservableObject
         CandlesWithFlatPrice = settings.CandlesWithFlatPrice;
         CandlesWithZeroVolumeCheck = settings.CandlesWithZeroVolumeCheck;
         CandlesWithZeroVolume = settings.CandlesWithZeroVolume;
-        AboveBollingerBandsSmaCheck = settings.AboveBollingerBandsSmaCheck;
-        AboveBollingerBandsSma = settings.AboveBollingerBandsSma;
-        AboveBollingerBandsUpperCheck = settings.AboveBollingerBandsUpperCheck;
-        AboveBollingerBandsUpper = settings.AboveBollingerBandsUpper;
+        // The bb.center and bb.upper checks were removed on 13-12-2026: never used
+        //AboveBollingerBandsSmaCheck = settings.AboveBollingerBandsSmaCheck;
+        //AboveBollingerBandsSma = settings.AboveBollingerBandsSma;
+        //AboveBollingerBandsUpperCheck = settings.AboveBollingerBandsUpperCheck;
+        //AboveBollingerBandsUpper = settings.AboveBollingerBandsUpper;
     }
 
     internal void SaveConfig(SettingsSignal settings, SettingsGeneral general)
@@ -141,9 +143,10 @@ public partial class AnalyzerCommonViewModel : ObservableObject
         settings.CandlesWithFlatPrice = CandlesWithFlatPrice;
         settings.CandlesWithZeroVolumeCheck = CandlesWithZeroVolumeCheck;
         settings.CandlesWithZeroVolume = CandlesWithZeroVolume;
-        settings.AboveBollingerBandsSmaCheck = AboveBollingerBandsSmaCheck;
-        settings.AboveBollingerBandsSma = AboveBollingerBandsSma;
-        settings.AboveBollingerBandsUpperCheck = AboveBollingerBandsUpperCheck;
-        settings.AboveBollingerBandsUpper = AboveBollingerBandsUpper;
+        // The bb.center and bb.upper checks were removed on 13-12-2026: never used
+        //settings.AboveBollingerBandsSmaCheck = AboveBollingerBandsSmaCheck;
+        //settings.AboveBollingerBandsSma = AboveBollingerBandsSma;
+        //settings.AboveBollingerBandsUpperCheck = AboveBollingerBandsUpperCheck;
+        //settings.AboveBollingerBandsUpper = AboveBollingerBandsUpper;
     }
 }

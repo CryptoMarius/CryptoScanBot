@@ -44,11 +44,22 @@ public class PositionDigestAdverseTests
         //Assert.AreEqual("adverse", CryptoPositionDigest.Columns[^2]);
         //Assert.AreEqual("funding", CryptoPositionDigest.Columns[^1]);
         // "price", "sl" and "openPnl" were appended behind it on 26-11-2026
-        Assert.AreEqual("event", CryptoPositionDigest.Columns[^6]);
-        Assert.AreEqual("adverse", CryptoPositionDigest.Columns[^5]);
-        Assert.AreEqual("funding", CryptoPositionDigest.Columns[^4]);
-        Assert.AreEqual("price", CryptoPositionDigest.Columns[^3]);
-        Assert.AreEqual("sl", CryptoPositionDigest.Columns[^2]);
-        Assert.AreEqual("openPnl", CryptoPositionDigest.Columns[^1]);
+        //Assert.AreEqual("event", CryptoPositionDigest.Columns[^6]);
+        //Assert.AreEqual("adverse", CryptoPositionDigest.Columns[^5]);
+        //Assert.AreEqual("funding", CryptoPositionDigest.Columns[^4]);
+        //Assert.AreEqual("price", CryptoPositionDigest.Columns[^3]);
+        //Assert.AreEqual("sl", CryptoPositionDigest.Columns[^2]);
+        //Assert.AreEqual("openPnl", CryptoPositionDigest.Columns[^1]);
+        // "exit", "tp", "stop" and "fills" were appended behind it on 14-12-2026
+        Assert.AreEqual("event", CryptoPositionDigest.Columns[^10]);
+        Assert.AreEqual("adverse", CryptoPositionDigest.Columns[^9]);
+        Assert.AreEqual("funding", CryptoPositionDigest.Columns[^8]);
+        Assert.AreEqual("price", CryptoPositionDigest.Columns[^7]);
+        Assert.AreEqual("sl", CryptoPositionDigest.Columns[^6]);
+        Assert.AreEqual("openPnl", CryptoPositionDigest.Columns[^5]);
+        Assert.AreEqual("exit", CryptoPositionDigest.Columns[^4]);
+        Assert.AreEqual("tp", CryptoPositionDigest.Columns[^3]);
+        Assert.AreEqual("stop", CryptoPositionDigest.Columns[^2]);
+        Assert.AreEqual("fills", CryptoPositionDigest.Columns[^1]);
     }
 }

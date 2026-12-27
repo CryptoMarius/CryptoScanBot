@@ -36,7 +36,7 @@ public static class QueueBaseline
         public required SettingsSignal Signal { get; init; }
         public required SettingsTrading Trading { get; init; }
         public required List<(IStrategyPlugin Plugin, SettingsSignalStrategyBase Settings)> Plugins { get; init; }
-        public required List<(CryptoQuoteData Quote, decimal EntryAmount, float EntryPercentage, double MinimalVolume)> Quotes { get; init; }
+        public required List<(CryptoQuoteData Quote, decimal EntryAmount, float EntryPercentage, float RiskPercentage, double MinimalVolume)> Quotes { get; init; }
     }
 
     private static Saved? _saved;
@@ -75,7 +75,7 @@ public static class QueueBaseline
             Signal = settings.Signal,
             Trading = settings.Trading,
             Plugins = [.. PluginManager.LoadedPlugins.Values.Distinct().Select(p => (p, p.SettingsBase))],
-            Quotes = [.. settings.QuoteCoins.Values.Select(q => (q, q.EntryAmount, q.EntryPercentage, q.MinimalVolume))],
+            Quotes = [.. settings.QuoteCoins.Values.Select(q => (q, q.EntryAmount, q.EntryPercentage, q.RiskPercentage, q.MinimalVolume))],
         };
 
         SettingsTrading trading = new()
@@ -108,7 +108,7 @@ public static class QueueBaseline
             PluginManager.RestoreSettings(snapshot.Signal.AnalyzerSettings);
 
         CryptoQuoteData defaultQuote = new() { Name = "" };
-        foreach (var (quote, _, _, _) in saved.Quotes)
+        foreach (var (quote, _, _, _, _) in saved.Quotes)
         {
             CryptoQuoteData source = defaultQuote;
             if (snapshot?.QuoteCoins != null && snapshot.QuoteCoins.TryGetValue(quote.Name, out CryptoQuoteData? stored))
@@ -121,6 +121,7 @@ public static class QueueBaseline
             }
             quote.EntryAmount = source.EntryAmount;
             quote.EntryPercentage = source.EntryPercentage;
+            quote.RiskPercentage = source.RiskPercentage;
         }
 
         _saved = saved;
@@ -138,10 +139,11 @@ public static class QueueBaseline
         GlobalData.Settings.Trading = saved.Trading;
         foreach (var (plugin, settings) in saved.Plugins)
             plugin.SettingsBase = settings;
-        foreach (var (quote, entryAmount, entryPercentage, minimalVolume) in saved.Quotes)
+        foreach (var (quote, entryAmount, entryPercentage, riskPercentage, minimalVolume) in saved.Quotes)
         {
             quote.EntryAmount = entryAmount;
             quote.EntryPercentage = entryPercentage;
+            quote.RiskPercentage = riskPercentage;
             quote.MinimalVolume = minimalVolume;
         }
 

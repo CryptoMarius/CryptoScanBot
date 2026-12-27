@@ -192,8 +192,9 @@ public class AssetTools
     /// because they all go onto the book as soon as the entry fills. False when something is added to
     /// a position that is already open - those orders are already in the locked amount.
     /// </param>
+    /// <param name="risk">See TradeTools.GetEntryAmount; the same as the order is placed with.</param>
     public static (bool success, decimal entryQuoteAsset, AssetInfo info, string reaction) CheckAvailableAssets(
-        Model.CryptoExchange activeExchange, CryptoSymbol symbol, bool reserveForDca = false)
+        Model.CryptoExchange activeExchange, CryptoSymbol symbol, bool reserveForDca = false, RiskSizing.Input? risk = null)
     {
         // GetSymbolData asset amounts
         var info = GetAsset(activeExchange, symbol);
@@ -208,7 +209,7 @@ public class AssetTools
         // the same money twice.
         decimal entryQuoteAsset;
         if (useAssetManagement)
-            entryQuoteAsset = TradeTools.GetEntryAmount(symbol, activeExchange);
+            entryQuoteAsset = TradeTools.GetEntryAmount(symbol, activeExchange, risk);
         else
         {
             // With it off there is no balance to take a percentage OF - the balance is allowed to run

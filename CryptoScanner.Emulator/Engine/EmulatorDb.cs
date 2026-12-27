@@ -103,10 +103,16 @@ public static partial class EmulatorDb
     /// Inserts an EmulatorRun row and stores its id in
     /// <see cref="GlobalData.CurrentEmulatorRunId"/> so subsequent signals and positions are
     /// tagged with it. Call once at run start.
+    /// <para>
+    /// <paramref name="reuseRunId"/> (14-12-2026): a draft/hold/queued row prepared in advance goes on
+    /// to become the real run under its OWN Id instead of a fresh one, so it keeps its place among the
+    /// runs it was queued next to. Every column is overwritten, QueuePriority and Result included (both
+    /// go back to null) - there is nothing on a row that never ran worth keeping once it does.
+    /// </para>
     /// </summary>
     public static CryptoEmulatorRun StartRun(string configJson, DateTime fromDate, DateTime toDate,
         string label = "", string? settingsJson = null, string? gitSha = null,
-        DateTime? buildStamp = null)
+        DateTime? buildStamp = null, int? reuseRunId = null)
     {
         using var database = new CryptoDatabase();
         database.Open();
@@ -123,7 +129,15 @@ public static partial class EmulatorDb
             GitSha = gitSha,
             BuildStamp = buildStamp,
         };
-        run.Id = (int)database.Connection.Insert(run);
+        if (reuseRunId is int id)
+        {
+            run.Id = id;
+            database.Connection.Update(run);
+        }
+        else
+        {
+            run.Id = (int)database.Connection.Insert(run);
+        }
         // The start capital, the asset-management switch and the quote coins for the Results grid
         database.Connection.Execute(EmulatorRunTable.FillDerivedSql + "where Id = @id", new { id = run.Id });
 
@@ -224,6 +238,19 @@ public static partial class EmulatorDb
     public const string InterruptedResult = "failed: emulator was restarted";
 
 
+    /// <summary>Result of a row still being put together in the run-config dialog - not released yet.</summary>
+    public const string DraftResult = "draft";
+
+    /// <summary>Result of a row parked on purpose: ready-ish, but deliberately not released yet.</summary>
+    public const string HoldResult = "hold";
+
+    /// <summary>Result of a row released and waiting its turn - picked up in <see cref="CryptoEmulatorRun.QueuePriority"/> order.</summary>
+    public const string QueuedResult = "queued";
+
+    /// <summary>The three results above: a row with FinishedAt null for this reason, not because it crashed.</summary>
+    public static readonly string[] PendingResults = [DraftResult, HoldResult, QueuedResult];
+
+
     /// <summary>
     /// Closes the runs that an earlier emulator process left without FinishedAt (31-10-2026). Called
     /// once at startup, before any run of this process can exist.
@@ -259,6 +286,11 @@ public static partial class EmulatorDb
             {
                 var run = database.Connection.Get<CryptoEmulatorRun>(id);
                 if (run == null || run.FinishedAt != null)
+                    continue;
+
+                // A prepared run (draft/hold/queued) has FinishedAt null because it never started, not
+                // because it crashed - left exactly as it is, it is still waiting its turn.
+                if (run.Result != null && PendingResults.Contains(run.Result))
                     continue;
 
                 // A run that had stored an interim state keeps its numbers up to there; the queue entry
@@ -306,6 +338,201 @@ public static partial class EmulatorDb
     {
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
+
+
+    /// <summary>
+    /// Writes (or updates, when <paramref name="runId"/> is given) a prepared EmulatorRun row: a run
+    /// that is being put together or waiting its turn, not one that has actually run. ConfigJson is the
+    /// same shape StartRun stores for a real run (EmulatorRunConfig, serialized) and SettingsJson the
+    /// same full settings snapshot - nothing special for a "queue" shape, so running it later needs no
+    /// translation. <paramref name="result"/> is one of DraftResult/HoldResult/QueuedResult.
+    /// <para>
+    /// <paramref name="runId"/> may also be a run that actually ran (an "Extend to…" queued directly
+    /// onto its own row, 14-12-2026): its own numbers are meant to be overwritten once it runs again,
+    /// same as any run that is re-measured, so this does not go through Dapper.Contrib's whole-row
+    /// Update - a plain object only carries the columns above, and would wipe every other column
+    /// (RunStateJson, MarketStateJson, …) to their CLR default. A partial UPDATE instead, naming only
+    /// the columns a prepared row needs, leaves RunStateJson/MarketStateJson as they were, so an
+    /// extension with stored state can still go on from it once this queued row is picked up again.
+    /// FinishedAt is cleared either way - the row is not finished until it runs (again).
+    /// </para>
+    /// </summary>
+    public static int SavePreparedRun(int? runId, string label, string configJson, string? settingsJson,
+        string result, int? priority)
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+
+        EmulatorRunConfig? parsed = JsonSerializer.Deserialize<EmulatorRunConfig>(configJson, RelaxedJson);
+        DateTime fromDate = parsed?.FromDate ?? default;
+        DateTime toDate = parsed?.ToDate ?? default;
+        string flatConfig = JsonCompact.Flatten(configJson) ?? "";
+        string? flatSettings = JsonCompact.Flatten(settingsJson);
+        // A prepared row has not started - StartedAt is only meaningful once it really does
+        // (EmulatorDb.StartRun overwrites it then). Until that, it is simply when this was saved,
+        // so the Results grid can still sort it in among the runs it was prepared next to.
+        DateTime startedAt = DateTime.UtcNow;
+
+        int id;
+        if (runId is int existingId)
+        {
+            id = existingId;
+            database.Connection.Execute(
+                "update EmulatorRun set StartedAt = @startedAt, Label = @label, FromDate = @fromDate, " +
+                "ToDate = @toDate, ConfigJson = @configJson, SettingsJson = @settingsJson, Result = @result, " +
+                "QueuePriority = @priority, FinishedAt = null where Id = @id",
+                new
+                {
+                    startedAt,
+                    label,
+                    fromDate,
+                    toDate,
+                    configJson = flatConfig,
+                    settingsJson = flatSettings,
+                    result,
+                    priority,
+                    id,
+                });
+        }
+        else
+        {
+            var run = new CryptoEmulatorRun
+            {
+                StartedAt = startedAt,
+                Label = label,
+                FromDate = fromDate,
+                ToDate = toDate,
+                ConfigJson = flatConfig,
+                SettingsJson = flatSettings,
+                Result = result,
+                QueuePriority = priority,
+            };
+            id = (int)database.Connection.Insert(run);
+        }
+        database.Connection.Execute(EmulatorRunTable.FillDerivedSql + "where Id = @id", new { id });
+        return id;
+    }
+
+
+    /// <summary>
+    /// Puts a prepared row (draft/hold/queued) in a different status and/or priority, without touching
+    /// anything else on it. Null priority leaves the stored one as it is; pass 0 to clear it instead.
+    /// </summary>
+    public static void SetQueueStatus(int runId, string result, int? priority)
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        if (priority is int p)
+            database.Connection.Execute("update EmulatorRun set Result = @result, QueuePriority = @p where Id = @id",
+                new { result, p, id = runId });
+        else
+            database.Connection.Execute("update EmulatorRun set Result = @result where Id = @id",
+                new { result, id = runId });
+    }
+
+
+    /// <summary>
+    /// The prepared row with the lowest QueuePriority whose Result is "queued" (<see cref="QueuedResult"/>),
+    /// or null when none is waiting. Draft and Hold rows are never picked up on their own - only
+    /// releasing one (moving it to "queued") puts it in line.
+    /// </summary>
+    public static CryptoEmulatorRun? LoadNextQueuedRow()
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        int? id = database.Connection.QueryFirstOrDefault<int?>(
+            "select Id from EmulatorRun where Result = @result order by coalesce(QueuePriority, 2147483647), Id",
+            new { result = QueuedResult });
+        return id is int rowId ? database.Connection.Get<CryptoEmulatorRun>(rowId) : null;
+    }
+
+
+    /// <summary>
+    /// The priority a newly released row gets to go LAST in line: one past the highest QueuePriority
+    /// among the rows already queued, or 0 when none are.
+    /// </summary>
+    public static int NextQueuePriority()
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        return (database.Connection.ExecuteScalar<int?>(
+            "select max(QueuePriority) from EmulatorRun where Result = @result", new { result = QueuedResult }) ?? -1) + 1;
+    }
+
+
+    /// <summary>The prepared rows (draft/hold/queued), lowest QueuePriority first, for the "pending runs" grid.</summary>
+    public static List<CryptoEmulatorRun> LoadPreparedRuns()
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        List<int> ids = database.Connection.Query<int>(
+            "select Id from EmulatorRun where Result in @results order by coalesce(QueuePriority, 2147483647), Id",
+            new { results = PendingResults }).AsList();
+        return [.. ids.Select(id => database.Connection.Get<CryptoEmulatorRun>(id)).Where(r => r != null)!];
+    }
+
+
+    /// <summary>Where a selection of queued rows moves to, among the other rows queued.</summary>
+    public enum QueueMove { Top, Up, Down, Bottom }
+
+
+    /// <summary>
+    /// Re-orders the rows named in <paramref name="runIds"/> (their own relative order kept) among
+    /// every row with Result "queued" - to the very top or bottom, or one step up or down - then
+    /// renumbers EVERY queued row's QueuePriority 0, 1, 2, … in the new order, so gaps never pile up
+    /// from repeated moves. A row not itself "queued" (e.g. a draft or hold selected by mistake) is
+    /// ignored; it has no place in this list to move.
+    /// </summary>
+    public static void MoveQueued(IReadOnlyList<int> runIds, QueueMove move)
+    {
+        if (runIds.Count == 0)
+            return;
+
+        using var database = new CryptoDatabase();
+        database.Open();
+        List<int> all = database.Connection.Query<int>(
+            "select Id from EmulatorRun where Result = @result order by coalesce(QueuePriority, 2147483647), Id",
+            new { result = QueuedResult }).AsList();
+
+        HashSet<int> moving = [.. runIds];
+        moving.IntersectWith(all);
+        if (moving.Count == 0)
+            return;
+
+        List<int> ordered = move switch
+        {
+            QueueMove.Top => [.. all.Where(moving.Contains), .. all.Where(id => !moving.Contains(id))],
+            QueueMove.Bottom => [.. all.Where(id => !moving.Contains(id)), .. all.Where(moving.Contains)],
+            QueueMove.Up => StepOnce(all, moving, up: true),
+            QueueMove.Down => StepOnce(all, moving, up: false),
+            _ => all,
+        };
+
+        using var transaction = database.BeginTransaction();
+        for (int i = 0; i < ordered.Count; i++)
+            database.Connection.Execute("update EmulatorRun set QueuePriority = @p where Id = @id", new { p = i, id = ordered[i] }, transaction);
+        transaction.Commit();
+    }
+
+
+    /// <summary>Moves every id in <paramref name="moving"/> one slot up or down, past at most one row that is not moving.</summary>
+    private static List<int> StepOnce(List<int> all, HashSet<int> moving, bool up)
+    {
+        List<int> list = [.. all];
+        if (up)
+        {
+            for (int i = 1; i < list.Count; i++)
+                if (moving.Contains(list[i]) && !moving.Contains(list[i - 1]))
+                    (list[i - 1], list[i]) = (list[i], list[i - 1]);
+        }
+        else
+        {
+            for (int i = list.Count - 2; i >= 0; i--)
+                if (moving.Contains(list[i]) && !moving.Contains(list[i + 1]))
+                    (list[i], list[i + 1]) = (list[i + 1], list[i]);
+        }
+        return list;
+    }
 
 
     /// <summary>
@@ -809,6 +1036,7 @@ public static partial class EmulatorDb
         run.LongestLoserDays = metrics?.LongestLoserDays;
         run.WorstPositionPercentage = metrics?.WorstPositionPercentage;
         run.ProfitWithoutBestTen = metrics?.ProfitWithoutBestTen;
+        run.SystemQualityNumber = metrics?.SystemQualityNumber;
     }
 
 
@@ -1181,6 +1409,8 @@ public static partial class EmulatorDb
             throw;
         }
     }
+
+
 
 
     /// <summary>
