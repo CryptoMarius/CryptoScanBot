@@ -38,7 +38,7 @@ public static class EmulatorQueueFolder
     /// between two entries of a file that is already running: that file waits and goes on with its
     /// next entry afterwards. The character sorts before digits and letters, so the ordinal order of
     /// <see cref="PickNext"/> puts these files first as well. The "Run again" choice of the Results
-    /// tab writes its files with it (24-11-2026); a file can also be given it by hand.
+    /// tab wrote its files with it from 24-11-2026 until 01-01-2027; now a file is only given it by hand.
     /// </summary>
     public const string PriorityPrefix = "!";
 
@@ -51,11 +51,21 @@ public static class EmulatorQueueFolder
 
 
     /// <summary>
-    /// The next file to run: the alphabetically first .json in the folder whose last write is at
-    /// least <paramref name="settleTime"/> before <paramref name="utcNow"/>, or null when there is
-    /// none. Ordinal order, so "01-..." runs before "02-..." on every machine and a number in front
-    /// of the name is enough to decide the order. Files in <paramref name="skip"/> (full paths) are
-    /// left out: the loop puts a file there that it is done with but could not move away.
+    /// The next file to run, or null when there is none. Until 27-12-2026 this was the alphabetically
+    /// first .json in the folder (ordinal order, so "01-..." ran before "02-..."); a second, separate
+    /// batch of queue files dropped in while an earlier batch was still waiting could then cut into
+    /// that earlier batch, purely because its own numbering happened to sort earlier - not because
+    /// that was ever intended. Now it is the file that has been waiting in the folder the longest
+    /// (<see cref="File.GetCreationTimeUtc(string)"/>, filename as tiebreaker for two written in the
+    /// same instant), so the run order always matches the order things were queued in, batch or no
+    /// batch, whatever a batch happens to name its files. A priority file (<see cref="PriorityPrefix"/>)
+    /// still goes first regardless of either, same as before.
+    /// <para>
+    /// Only a file whose last write is at least <paramref name="settleTime"/> before
+    /// <paramref name="utcNow"/> is picked up, so one that is still being saved is left alone. Files in
+    /// <paramref name="skip"/> (full paths) are left out: the loop puts a file there that it is done
+    /// with but could not move away.
+    /// </para>
     /// </summary>
     public static string? PickNext(string folder, DateTime utcNow, TimeSpan settleTime, IReadOnlySet<string>? skip = null,
         bool? includeDebugOnly = null)
@@ -67,7 +77,9 @@ public static class EmulatorQueueFolder
             .Where(f => debugOnly || !f.EndsWith(DebugOnlySuffix, StringComparison.OrdinalIgnoreCase))
             .Where(f => skip == null || !skip.Contains(f))
             .Where(f => File.GetLastWriteTimeUtc(f) <= utcNow - settleTime)
-            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+            .OrderByDescending(IsPriority)
+            .ThenBy(File.GetCreationTimeUtc)
+            .ThenBy(Path.GetFileName, StringComparer.Ordinal)
             .FirstOrDefault();
     }
 

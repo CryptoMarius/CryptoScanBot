@@ -35,7 +35,7 @@ public static class ColumnHints
         ["Id"] = "Number of the run in this session database.",
         ["Started"] = "When the run started (local time).",
         ["Build"] = "Write time of the emulator build that made the run. Runs made by different builds ran different code and are not strictly comparable.",
-        ["Label"] = "The label from the queue entry, plus the base interval and, when the entry had one, its own period.",
+        ["Description"] = "The description from the queue entry, plus the base interval and, when the entry had one, its own period.",
         ["Period"] = "The replayed window (from → to) and its length in days. Only runs over the same period can be compared.",
         ["Finished"] = "When the run finished (local time).",
         ["Duration"] = "How long the run itself took to compute (wall-clock), not how long positions lasted.",

@@ -41,6 +41,7 @@ public class SrFlipPlugin : IStrategyPlugin
         }
     }
 
+    public bool ReadsZigZag => true;
     public IChartOverlay? ChartOverlay { get; } = null;
     public IConfigView? ConfigView { get; } = new Config.SrFlipConfigView();
 }

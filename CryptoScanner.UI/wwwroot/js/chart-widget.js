@@ -392,6 +392,9 @@ function createSegmentPrimitive() {
                     ctx.save();
                     try {
                     source._segments.forEach(function (s) {
+                        // Without this a vertical move outside the window is drawn on the chart edge
+                        if (s.onlyInView && visible && (s.time1 < visible.from || s.time1 > visible.to)) return;
+
                         var y1 = source._series.priceToCoordinate(s.price1);
                         var y2 = source._series.priceToCoordinate(s.price2 !== undefined && s.price2 !== null ? s.price2 : s.price1);
                         if (!isFinite(y1) || !isFinite(y2)) return;
@@ -1968,6 +1971,30 @@ window.ChartWidget = {
         return result;
     },
 
+    // The zigzag can have a low AND a high on one candle. A line series only takes one point per time,
+    // so _ordered dropped the first of the two and the line then ran from high to high (or low to
+    // low) while the points themselves were right (TAO 3m, 30-12-2026). Here the line is cut on such a
+    // candle: `pieces` are the lines before and after it, `legs` the vertical moves on the candle itself.
+    _splitOnSameTime: function (data) {
+        var copy = data.map(function (p, index) { return { p: p, index: index }; });
+        copy.sort(function (a, b) { return a.p.time - b.p.time || a.index - b.index; });
+
+        var pieces = [];
+        var legs = [];
+        copy.forEach(function (item) {
+            var piece = pieces.length > 0 ? pieces[pieces.length - 1] : null;
+            var last = piece ? piece[piece.length - 1] : null;
+            if (last && last.time !== item.p.time) {
+                piece.push(item.p);
+                return;
+            }
+            if (last)
+                legs.push({ time: last.time, price1: last.value, price2: item.p.value });
+            pieces.push([item.p]);
+        });
+        return { pieces: pieces, legs: legs };
+    },
+
     // The sub-panel series through _ordered as well, the same way the candles are. After
     // _localizeTimes they are not always ascending: when the clocks go back (last Sunday of October,
     // 03:00 -> 02:00) the hour from 02:00 to 03:00 occurs twice, so on 1h and shorter two candles land
@@ -2176,17 +2203,36 @@ window.ChartWidget = {
         });
         mainEntry.priceLines = [];
 
+        // The vertical moves of the zigzag lines, drawn with the segments further down
+        var zigzagLegs = [];
+
         // Add new overlays
         if (overlays) {
             Object.keys(overlays).forEach(function (key) {
                 var data = overlays[key];
                 if (!data || data.length === 0) return;
 
-                data = self._ordered(data.filter(function (p) { return inRange(p.time); }));
+                //data = self._ordered(data.filter(function (p) { return inRange(p.time); }));
+                data = data.filter(function (p) { return inRange(p.time); });
                 if (data.length === 0) return;
 
                 var style = self._styleFor(key);
 
+                var pieces;
+                if (key === 'zigzag' || key === 'fibZigzag') {
+                    var split = self._splitOnSameTime(data);
+                    pieces = split.pieces;
+                    split.legs.forEach(function (leg) {
+                        zigzagLegs.push({
+                            time1: leg.time, price1: leg.price1, time2: leg.time, price2: leg.price2,
+                            color: style.color, width: style.lineWidth || 1, dash: style.lineStyle, onlyInView: true,
+                        });
+                    });
+                }
+                else
+                    pieces = [self._ordered(data)];
+
+                pieces.forEach(function (piece, pieceIndex) {
                 var series = mainEntry.chart.addSeries(LightweightCharts.LineSeries, {
                     color: style.color,
                     // lineVisible, not lineWidth: 0. lightweight-charts only accepts 1..4 there and
@@ -2202,8 +2248,11 @@ window.ChartWidget = {
                     priceLineVisible: false,
                     title: '',
                 });
-                series.setData(data);
-                mainEntry.overlays[key] = series;
+                //series.setData(data);
+                //mainEntry.overlays[key] = series;
+                series.setData(piece);
+                mainEntry.overlays[pieceIndex === 0 ? key : key + '#' + pieceIndex] = series;
+                });
             });
         }
 
@@ -2249,7 +2298,8 @@ window.ChartWidget = {
         } catch (e) { }
 
         // Position levels: bounded segments with a caption, not full-width price lines
-        this._applySegments(extras && extras.segments ? extras.segments : []);
+        //this._applySegments(extras && extras.segments ? extras.segments : []);
+        this._applySegments((extras && extras.segments ? extras.segments : []).concat(zigzagLegs));
         if (this._segmentPrimitive) {
             this._segmentPrimitive.setLabels(extras && extras.labels ? extras.labels : []);
             this._segmentPrimitive.setDots(extras && extras.dots ? extras.dots : []);

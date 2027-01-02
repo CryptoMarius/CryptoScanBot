@@ -11,6 +11,15 @@ namespace CryptoScanner.Core.Exchange.Okx.Spot;
 /// </summary>
 public class Candle(ExchangeBase api) : CandleBase(api), ICandle
 {
+    protected override async Task<CandleTime?> FirstWeekWithCandlesAsync(CryptoSymbol symbol, CandleTime from)
+    {
+        using OKXRestClient client = (OKXRestClient)symbol.Exchange.GetApiInstance().GetClient();
+        LimitRate.WaitForFairWeight(1);
+        return await OkxHistory.FirstWeekAsync(client, symbol.ExchangeName, from, Api.ExchangeOptions.CandleLimit,
+            $"{ExchangeBase.ExchangeOptions.ExchangeName} {symbol.Name} 1w");
+    }
+
+
     public async Task<(bool, int, CandleTime)> GetCandlesForInterval(IDisposable clientBase,
         CryptoSymbol symbol, CryptoInterval interval, CandleTime fetchFrom)
     {

@@ -269,6 +269,19 @@ public class BarometerForSymbolsTests : TestBase
     }
 
 
+    /// <summary>The dashboard saves its choice by label, so a label from before the rename must still resolve.</summary>
+    [TestMethod]
+    public void TheOldMarketTrendLabelsStillResolve()
+    {
+        Assert.AreEqual(BarometerGraphValue.MarketTrendPrimary, BarometerCandleFields.Parse("Market trend"));
+        Assert.AreEqual(BarometerGraphValue.MarketTrendSecondary, BarometerCandleFields.Parse("Market trend (2nd)"));
+        Assert.AreEqual("Market trend (primary)", BarometerCandleFields.GetCurrentName("Market trend"));
+        Assert.AreEqual("Market trend (secondary)", BarometerCandleFields.GetCurrentName("Market trend (2nd)"));
+        Assert.AreEqual("Median", BarometerCandleFields.GetCurrentName("Median"));
+        Assert.AreEqual("", BarometerCandleFields.GetCurrentName(null));
+    }
+
+
     /// <summary>
     /// A quote coin without a bitcoin pair has no bitcoin-against-the-market figure. A candle cannot
     /// hold "absent", so it stores a zero and the tooltip leaves the line out rather than showing

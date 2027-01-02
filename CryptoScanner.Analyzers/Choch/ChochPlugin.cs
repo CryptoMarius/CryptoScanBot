@@ -14,6 +14,13 @@ public class ChochPlugin : IStrategyPlugin
     public string StrategyName => StrategyInternal.ToLower();
     public string StrategyNameCamelCase => StrategyInternal;
 
+    /// <summary>
+    /// How many candles old the swing point behind a signal may be: the broken swing of the change of
+    /// character for the direct variants, the pullback pivot for the pullback variants. The ZigZag needs a
+    /// few candles to confirm a pivot, so zero would leave nothing. Same number as the trend strategy.
+    /// </summary>
+    internal const int MaxPivotAgeCandles = 5;
+
     public IReadOnlyList<StrategyRegistration> Strategies { get; } =
     [
         new("choch.primary",
@@ -56,6 +63,7 @@ public class ChochPlugin : IStrategyPlugin
         return Settings;
     }
 
+    public bool ReadsZigZag => true;
     public IChartOverlay? ChartOverlay { get; } = null;
     public IConfigView? ConfigView { get; } = new Config.ChochConfigView();
 }

@@ -53,6 +53,8 @@ public static class RunStore
         typeof(CryptoPosition), typeof(CryptoPositionPart), typeof(CryptoPositionStep),
         typeof(CryptoOrder), typeof(CryptoTrade),
         typeof(CryptoAsset), typeof(CryptoAssetSnapshot), typeof(CryptoAssetAdjustment),
+        // Not a row: the number of a paper order or trade, see NextUniqueId
+        typeof(CryptoSequence),
     ];
 
     private sealed class Counter
@@ -308,6 +310,13 @@ public static class RunStore
                 Interlocked.Increment(ref signalCount);
         }
     }
+
+
+    /// <summary>
+    /// The next number for a paper order or trade (CryptoDatabase.CreateNewUniqueId during a run). It is
+    /// saved with the other counters in the state of the run, so a run that goes on never hands one out twice.
+    /// </summary>
+    public static string NextUniqueId() => Interlocked.Increment(ref Counters[typeof(CryptoSequence)].Last).ToString();
 
 
     private static void NewId(Type type, object entity)

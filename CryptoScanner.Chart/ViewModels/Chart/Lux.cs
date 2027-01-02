@@ -31,24 +31,23 @@ public class Lux
 
     internal static void Draw(
         PlotModel chart,
-        CryptoSymbol symbol,
+        CryptoCandleList candleList,
         CryptoInterval interval,
         CandleTime minDate,
         CandleTime maxDate,
         string tag, string AxisKey = "stoch")
     {
-        CryptoSymbolInterval symbolInterval = symbol.GetSymbolInterval(interval.IntervalPeriod);
-        if (symbolInterval.CandleList.Count == 0)
+        if (candleList.Count == 0)
             return;
 
-        uint duration = symbolInterval.Interval.Duration;
+        uint duration = interval.Duration;
 
         // Last candle open time that is still inside the visible range and present in the list.
         CandleTime endOpenTime = IntervalTools.StartOfIntervalCandle(maxDate, duration);
         int guard = 0;
-        while (!symbolInterval.CandleList.ContainsKey(endOpenTime) && guard++ < 1000)
+        while (!candleList.ContainsKey(endOpenTime) && guard++ < 1000)
             endOpenTime -= duration;
-        if (!symbolInterval.CandleList.ContainsKey(endOpenTime))
+        if (!candleList.ContainsKey(endOpenTime))
             return;
 
         // First candle open time at/after minDate.
@@ -61,7 +60,7 @@ public class Lux
         if (count < 1)
             return;
 
-        LuxIndicator.CalculateRange(symbol, interval.IntervalPeriod, endOpenTime, count,
+        LuxIndicator.CalculateRange(candleList, duration, endOpenTime, count,
             out int[] overSoldHistory, out int[] overBoughtHistory);
 
         // Overbought — green, filled from the baseline (0) up to the overbought %.

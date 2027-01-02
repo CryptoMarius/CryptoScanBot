@@ -48,7 +48,8 @@ public partial class SignalGridView : UserControlWithGrid<SignalViewModel>
     private void OnDataGridSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_dataGrid.SelectedItem is SignalViewModel row)
-            ChartWindowLauncher.FollowSelection(row.Object.Symbol.Base, row.Object.Symbol.Quote, row.Object.ChartInterval.Name);
+            ChartWindowLauncher.FollowSelection(row.Object.Symbol.Base, row.Object.Symbol.Quote, row.Object.ChartInterval.Name,
+                Core.Model.ChartSignalMarker.From(row.Object));
     }
 
 }

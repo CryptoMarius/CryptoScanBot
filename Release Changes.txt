@@ -1,6 +1,13 @@
 CryptoScanBot release historie:
 
-27-12-2026 2.7.0
+02-01-2027 2.7.0
+- Trader: Een positie die langer dan een instelbaar aantal uren openstaat sluit op de markt zodra een candle 0,1% (instelbaar) voorbij break-even sluit; niet zolang de takeprofit trailt (uit bij 0)
+- Signalen: De ZigZag verliest geen hoogste of laagste punt meer, ordent een candle die hoog en laag tegelijk is op zijn richting, en telt vijf of meer gelijke highs of lows als één; de trend en de zones rekenen daarmee anders
+- Candles: Een candle die opnieuw werd opgebouwd of opgehaald kreeg de decimalen van de huidige tick size (BNB: 652,34 werd 652,3); de decimalen van de prijs blijven nu behouden
+- Candles: Okx Spot zoekt de eerste week met candles van een nieuwe munt met één request, Mexc Spot vraagt 1m niet verder dan 29 dagen terug en 5m, 15m en 30m niet verder dan 360 dagen, en Kraken Perpetual laat een periode zonder trades niet elke nacht openstaan
+- Scanner: Een 1m-stream die even niets te melden heeft telt niet meer als inactief en laat de sessie niet meer herstarten
+- Scanner: SignalR stuurt elke verandering van een positie (nieuw, gevuld, gesloten, verwijderd) naar de verbonden clients
+- Chart: De chart van een signal toont het moment van dat signal met een verticale lijn
 - Instellingen: Per quote-munt een "Risk %": wat een positie mag verliezen op zijn stop-loss, als percentage van het account; het instapbedrag wordt daaruit berekend met de DCA's en de kosten, nooit meer dan 10% van het account per positie (uit bij 0; niet bij echt handelen)
 - Strategie mac: Een vijfde signaal, de snelle lijn die de trage lijn kruist (uit), met een band op de helling van de snelle lijn en een ster in de chart
 - Signalen: Signalen van de zone-strategieën (dlz, fvg, smc) blijven niet meer vijf keer zo lang staan
@@ -53,6 +60,10 @@ CryptoScanBot release historie:
 - Candles: Een kline zonder tijd (Kraken Spot) liet de hele candle-opvraag van die munt mislukken; die ene kline wordt overgeslagen
 - Zones: "Max touches" en "Close zones past the midpoint" zijn één keuze geworden, "Zone closes on": Body through, Body past midpoint of Touches; een fair value gap sluit nu standaard alleen als een candle-body erdoor sluit (was na 2 touches)
 - Chart: Een strategie die alleen een zone vraagt (candlepatroon, failed breakout, supertrend breakout) opent de chart en TradingView op het interval van de geraakte zone
+- Emulator: Een run draait altijd op de hele exchange, waarbij alleen de munten boven het minimale volume hun candles in het geheugen houden; het kiezen van munten is uit het run-venster
+- Emulator: "Run again" en "Extend to..." zetten de run op zijn eigen rij terug (resultaten gewist bij de start, geen wachtrijbestand), en Stop zet een run weer in de wachtrij
+- Emulator: Wachtrijbestanden kunnen een basisconfiguratie (map Base), quote-munten en strategieën noemen; een instap waarvan de signal- en trading-intervallen niets gemeen hebben wordt geweigerd
+- Emulator: Het resultatenrooster leest uit een index en de uitkomst van een run staat in een eigen tabel; de database gaat naar versie 127 en de eerste start kan met veel runs enkele minuten duren
 - Emulator: Het volume dat bepaalt welke munten meedoen loopt over de laatste 24 uur, zoals de ticker van de live scanner; een reeks die eerder is gemeten geeft daardoor eenmalig andere cijfers
 - Emulator: De markttoestand per uur staat onder de kapitaallijn van een run
 - Emulator: Het venster met posities toont de stop-loss van de run-instellingen als de strategie er geen meegaf

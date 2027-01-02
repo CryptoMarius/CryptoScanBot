@@ -46,10 +46,9 @@ public class RunConfigWindowKeepsFieldsTests : TestBase
         RunConfigFile.Save(new EmulatorRunConfig
         {
             ExchangeName = GlobalData.ActiveExchange?.Name ?? "",
-            Symbols = ["TESTUSDT"],
             FromDate = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             ToDate = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
-            Label = "eerdere-run",
+            Description = "eerdere-run",
             SelectedAlgorithms = ["dbr", "vbs"],
             CalculateBarometer = false,
             DuplicateCheckDays = 60,
@@ -78,6 +77,9 @@ public class RunConfigWindowKeepsFieldsTests : TestBase
 
     /// <summary>
     /// And the fields it does edit still arrive, otherwise keeping the rest would be a step back.
+    /// Since 29-12-2026 the symbols and the base interval are no longer a user choice: every run
+    /// replays the full, quote-enabled coin universe of the active exchange at 1m, so the window
+    /// overwrites the stored selection with that rather than keeping it.
     /// </summary>
     [TestMethod]
     public void PressingOk_StillWritesWhatTheWindowEdits()
@@ -86,17 +88,15 @@ public class RunConfigWindowKeepsFieldsTests : TestBase
 
         RunConfigViewModel viewModel = new()
         {
-            Label = "nieuwe-run",
-            SelectedBaseInterval = "5m",
+            Description = "nieuwe-run",
         };
         Assert.IsTrue(viewModel.TryBuild(out EmulatorRunConfig config), viewModel.ValidationMessage);
 
-        Assert.AreEqual("nieuwe-run", config.Label);
-        Assert.AreEqual("5m", config.BaseInterval);
+        Assert.AreEqual("nieuwe-run", config.Description);
+        Assert.AreEqual("1m", config.BaseInterval, "het basisinterval is niet meer instelbaar, altijd 1m");
         // The start capital and asset management are settings since 26-10-2026, not fields of the run
         Assert.IsNull(config.StartCapital);
         Assert.IsNull(config.UseAssetManagement);
-        CollectionAssert.Contains(config.Symbols, "TESTUSDT", "het symbool uit de opgeslagen keuze blijft aangevinkt");
     }
 
 
@@ -105,9 +105,11 @@ public class RunConfigWindowKeepsFieldsTests : TestBase
     /// moves those to the settings and saves the file again - and that save ran while the file was
     /// still open for reading, so Load fell back on the one-coin placeholder and the run-config window
     /// saved that over the 178 coins of HyperLiquid Session1.
+    /// The coin list itself is retired as well since 29-12-2026 (RunSymbols), so what must survive now is
+    /// the period; the list of an older file is ignored and gone once the file is saved.
     /// </summary>
     [TestMethod]
-    public void LoadingAFileWithTheRetiredFields_KeepsItsCoins()
+    public void LoadingAFileWithTheRetiredFields_KeepsItsPeriod()
     {
         if (!GlobalData.Settings.QuoteCoins.ContainsKey("USDT"))
             GlobalData.Settings.QuoteCoins.Add("USDT", new CryptoScanner.Core.Model.CryptoQuoteData { Name = "USDT" });
@@ -133,13 +135,15 @@ public class RunConfigWindowKeepsFieldsTests : TestBase
 
             EmulatorRunConfig config = RunConfigFile.Load();
 
-            Assert.AreEqual(3, config.Symbols.Count, "the coins of the file, not the placeholder");
+            Assert.AreEqual(new DateTime(2026, 1, 1), config.FromDate.Date, "the period of the file, not the placeholder");
+            Assert.AreEqual(new DateTime(2026, 10, 1), config.ToDate.Date);
             Assert.IsNull(config.StartCapital);
             Assert.IsTrue(GlobalData.Settings.Trading.PaperAssetDefaults.Any(d => d.Name == "USDT" && d.Total == 100000m),
                 "the start capital moved to the settings");
 
             string written = File.ReadAllText(RunConfigFile.FilePath);
-            StringAssert.Contains(written, "CCCUSDT.PERP");
+            StringAssert.Contains(written, "2026-10-01");
+            Assert.IsFalse(written.Contains("Symbols"), "the coin list is gone from the file");
             Assert.IsFalse(written.Contains("StartCapital"), "the retired field is gone from the file");
         }
         finally

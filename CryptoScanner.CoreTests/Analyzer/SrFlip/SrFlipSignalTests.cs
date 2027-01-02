@@ -58,7 +58,7 @@ public class SrFlipSignalTests : TestBase
         var (symbol, interval, symbolInterval, candles) = Load();
         // The whole history in the window, so the strategy sees exactly what one scan over the
         // candles sees (the scan is causal, so its events up to candle k do not depend on later ones).
-        new SrFlipPlugin().SettingsBase = new SrFlipSettings { WaitForConfirmation = false, VolumeFactor = 0, HistoryCandles = candles.Count };
+        new SrFlipPlugin().SettingsBase = new SrFlipSettings { WaitForConfirmation = false, VolumeFactor = 0, HistoryCandles = candles.Count, MinimumTouches = 2 };
         SupportResistanceResult scan = SupportResistance.Scan(candles);
 
         // From candle 60 on: the strategy wants at least that much history before it scans at all
@@ -122,20 +122,19 @@ public class SrFlipSignalTests : TestBase
         var (symbol, interval, symbolInterval, candles) = Load();
         const int window = 3;
         new SrFlipPlugin().SettingsBase = new SrFlipSettings { HistoryCandles = candles.Count, WaitForConfirmation = true,
-            ConfirmationCandles = window, VolumeFactor = 0 };
+            ConfirmationCandles = window, VolumeFactor = 0, MinimumTouches = 2 };
         SupportResistanceResult scan = SupportResistance.Scan(candles);
 
         int confirmed = 0, unconfirmed = 0;
         foreach (var flip in scan.Events.Where(e => e.Type == SupportResistanceEventType.Flip && e.Index >= 60 && e.Index + window < candles.Count))
         {
             int side = flip.Side == CryptoTradeSide.Long ? 1 : -1;
-            double atr = Math.Abs(flip.Level - flip.Stop) / SupportResistance.Default.StopAtr;
             CryptoCandle retest = candles[flip.Index];
             int? expected = null;
             for (int j = flip.Index + 1; j <= flip.Index + window; j++)
             {
                 CryptoCandle c = candles[j];
-                if ((flip.Level - (double)c.Close) * side > SupportResistance.Default.RetestAtr * atr)
+                if ((flip.Cancel - (double)c.Close) * side > 0)
                     break;
                 bool turns = side == 1 ? c.Close > c.Open : c.Close < c.Open;
                 bool beyond = side == 1 ? c.Close > retest.High : c.Close < retest.Low;
@@ -174,7 +173,7 @@ public class SrFlipSignalTests : TestBase
         SupportResistanceResult scan = SupportResistance.Scan(candles);
         var flip = scan.Events.First(e => e.Type == SupportResistanceEventType.Flip && e.Index >= 60);
 
-        new SrFlipPlugin().SettingsBase = new SrFlipSettings { WaitForConfirmation = false, VolumeFactor = 0, HistoryCandles = candles.Count, StopBeyondLevel = false };
+        new SrFlipPlugin().SettingsBase = new SrFlipSettings { WaitForConfirmation = false, VolumeFactor = 0, HistoryCandles = candles.Count, StopBeyondLevel = false, MinimumTouches = 2 };
         var algorithm = Algorithm(flip.Side, symbol, interval, symbolInterval, candles[flip.Index]);
         Assert.IsTrue(algorithm.IsSignal(), algorithm.ExtraText);
         Assert.IsNull(algorithm.OverrideSlPercentage);

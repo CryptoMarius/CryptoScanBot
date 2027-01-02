@@ -58,7 +58,6 @@ internal static partial class Program
         using var countDb = new CandleDatabase(GlobalData.ActiveExchange!);
         countDb.Open();
         SqliteConnection connection = countDb.Connection;
-        _countConnection = connection;
         using (var create = connection.CreateCommand())
         {
             create.CommandText = BackfillStateTable;
@@ -118,7 +117,7 @@ internal static partial class Program
         CandleTime backfillStart = new(backfillMinutes);
         CandleFetchResult result = await EmulatorCandleSync.FetchCandlesForSymbolsAsync(
             todo.Select(s => s.Name).ToList(), backfillDate, windowEnd, false, Status, cancellationToken,
-            oneMinuteOnly: true, symbolSaved: symbol =>
+            oneMinuteOnly: true, candlesAdded: added => _symbolAdded = added, symbolSaved: symbol =>
             {
                 // Done only when the exchange answered the whole window of 1m. A fetch that stopped on a
                 // failed page saves what it got, and the check below would not notice: it measures from
@@ -178,7 +177,6 @@ internal static partial class Program
                 fundingSymbols++;
             }
         }
-        _countConnection = null;
 
         string elapsed = watch.Elapsed.ToString(@"hh\:mm\:ss");
         if (result.Error != null)

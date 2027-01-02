@@ -74,7 +74,9 @@ public partial class RunSignalsWindow : Window
             // so a window around the signal ± a candle margin). Pass the run id so the chart only draws
             // THIS run's signals/positions.
             //ChartWindowLauncher.Show(symbol.Base, symbol.Quote, row.Interval, row.SignalTime, null, viewModel.RunId);
-            ChartWindowLauncher.Show(symbol.Base, symbol.Quote, row.ChartInterval ?? row.Interval, row.SignalTime, null, viewModel.RunId);
+            ChartWindowLauncher.Show(symbol.Base, symbol.Quote, row.ChartInterval ?? row.Interval, row.SignalTime, null, viewModel.RunId,
+                signalMarker: new Core.Model.ChartSignalMarker(symbol.Base, symbol.Quote, row.SignalCloseTime, row.SignalPrice,
+                    (Core.Enums.CryptoTradeSide)row.Side));
         }
         catch (Exception ex)
         {

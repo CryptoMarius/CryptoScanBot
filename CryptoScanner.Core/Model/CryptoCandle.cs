@@ -154,6 +154,12 @@ public struct CryptoCandle : IQuote
     /// SYMBOL, but it can only measure against the price of the moment - it cannot know that the
     /// history holds an outlier fifteen hundred times larger.
     /// </para>
+    /// <para>
+    /// Since 02-01-2027 it first RAISES the decimals to what the prices themselves need. The decimals of
+    /// the symbol follow the tick size of today, and an exchange can make that coarser: Binance took BNB
+    /// from 0.01 to 0.1 on 17-12-2026. A candle that is built again afterwards then got the decimals of
+    /// today: 250 daily candles from before that day lost their second decimal (652.34 became 652.3).
+    /// </para>
     /// </summary>
     public static byte FitTickDecimals(byte tickDecimals, decimal open, decimal high, decimal low, decimal close)
     {
@@ -168,8 +174,33 @@ public struct CryptoCandle : IQuote
         if (Math.Abs(close) > largest)
             largest = Math.Abs(close);
 
+        tickDecimals = NeededTickDecimals(tickDecimals, open);
+        tickDecimals = NeededTickDecimals(tickDecimals, high);
+        tickDecimals = NeededTickDecimals(tickDecimals, low);
+        tickDecimals = NeededTickDecimals(tickDecimals, close);
+
         while (tickDecimals > 0 && largest / TickSizeForDecimals(tickDecimals) > int.MaxValue)
             tickDecimals--;
+        return tickDecimals;
+    }
+
+    /// <summary>
+    /// The most decimals a price can raise a candle to. TickDecimals has room for 15 (the low nibble);
+    /// beyond 12 it is no price anymore but the noise of a calculation.
+    /// </summary>
+    private const byte MaxNeededDecimals = 12;
+
+    /// <summary>
+    /// The number of decimals that keeps <paramref name="price"/> as it is, never less than
+    /// <paramref name="tickDecimals"/>. The scale of the decimal answers it for nearly every candle
+    /// without a calculation; only a longer scale is rounded, because 652.3000 needs one decimal.
+    /// </summary>
+    private static byte NeededTickDecimals(byte tickDecimals, decimal price)
+    {
+        if (price.Scale <= tickDecimals)
+            return tickDecimals;
+        while (tickDecimals < MaxNeededDecimals && decimal.Round(price, tickDecimals) != price)
+            tickDecimals++;
         return tickDecimals;
     }
 

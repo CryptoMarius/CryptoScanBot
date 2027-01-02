@@ -384,7 +384,8 @@
     /// </summary>
     private void FollowInChart(SignalViewModel vm)
     {
-        SymbolService.SetSelectedSymbol(vm.Object.Symbol, vm.Object.ChartInterval);
+        SymbolService.SetSelectedSymbol(vm.Object.Symbol, vm.Object.ChartInterval, null, null,
+            CryptoScanner.Core.Model.ChartSignalMarker.From(vm.Object));
     }
 
     private static string RowId(int index) => "signal-row-" + index;
@@ -413,7 +414,8 @@
     {
         SelectedSignal = vm;
         if (vm.Object.Symbol != null)
-            GridCommandService.HandleDoubleClick(vm.Object.Symbol, vm.Object.ChartInterval);
+            GridCommandService.HandleDoubleClick(vm.Object.Symbol, vm.Object.ChartInterval,
+                CryptoScanner.Core.Model.ChartSignalMarker.From(vm.Object));
     }
 
     private void OnRowContextMenu(MouseEventArgs e, SignalViewModel vm)
@@ -444,7 +446,8 @@
     private void OnMenuOpenChart()
     {
         if (_contextMenuSignal?.Object.Symbol != null)
-            GridCommandService.OpenChart(_contextMenuSignal.Object.Symbol, _contextMenuSignal.Object.ChartInterval);
+            GridCommandService.OpenChart(_contextMenuSignal.Object.Symbol, _contextMenuSignal.Object.ChartInterval,
+                CryptoScanner.Core.Model.ChartSignalMarker.From(_contextMenuSignal.Object));
         CloseContextMenu();
     }
 
@@ -513,14 +516,14 @@
         if (_contextMenuSignal?.Object.Symbol != null)
         {
             var symbol = _contextMenuSignal.Object.Symbol;
-            GlobalData.AddTextToLogTab($"Calculating market trend for {symbol.Name}...");
+            GlobalData.AddTextToLogTab($"Calculating symbol trend for {symbol.Name}...");
             _ = Task.Run(async () =>
             {
                 try
                 {
                     var trend = GlobalData.Settings.Trend.Primary;
                     var log = new System.Text.StringBuilder();
-                    log.AppendLine($"Markettrend {symbol.Name}");
+                    log.AppendLine($"Symbol trend {symbol.Name}");
 
                     await CryptoScanner.Core.Trend.SymbolTrend.CalculateSymbolTrendAsync(symbol, trend, log);
 

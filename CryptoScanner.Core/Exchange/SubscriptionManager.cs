@@ -503,7 +503,18 @@ public class SubscriptionManager(ExchangeOptions exchangeOptions, Type subscript
                 if (subscription.TickerCount != 0)
                 {
                     // Is there still activity (otherwise restart it)
-                    if (subscription.TickerCount == subscription.TickerCountLast)
+                    //
+                    // An unchanged count only means something when enough time went by. This comparison
+                    // assumed five minutes between two calls, but ScannerSession also asks right after a
+                    // restart round and again 30 seconds later, and a 1m candle stream often has nothing
+                    // to deliver in 30 seconds. Every healthy subscription was then flagged, the flag
+                    // stayed up, and the whole session was restarted: HyperLiquid Perpetual 27-11-2026
+                    // 23:58 (61 subscriptions, "inactive for 1 minutes") and Binance Perpetual 29-11-2026
+                    // 16:05, after a round that had succeeded. So look at the time as well.
+                    // LastActivity and not the moment of the previous comparison: a round starts the
+                    // subscription again and with that LastActivity, while TickerCountLast is still the
+                    // value from before the round.
+                    if (subscription.TickerCount == subscription.TickerCountLast && subscription.LastActivity < deadline)
                     {
                         restart = true;
                         subscription.NeedsRestart = true;

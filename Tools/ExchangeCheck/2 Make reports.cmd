@@ -11,9 +11,9 @@ rem  and the table of contents. Add --format md to the line below for the plain
 rem  text version instead.
 rem
 rem  Change these lines if your folders are somewhere else:
-set "DATA_FOLDER=E:\CryptoScanBot\Data"
-set "SAMPLE_FOLDER=E:\CryptoScanBot\Data\Memory"
-set "REPORT_FOLDER=E:\CryptoScanBot\Data\Reports"
+set "DATA_FOLDER=F:\CryptoScanBot\Data"
+set "SAMPLE_FOLDER=F:\CryptoScanBot\Data\Memory"
+set "REPORT_FOLDER=F:\CryptoScanBot\Data\Reports"
 rem ==========================================================================
 
 title Exchange reports

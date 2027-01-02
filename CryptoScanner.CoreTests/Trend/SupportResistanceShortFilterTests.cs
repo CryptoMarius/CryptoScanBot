@@ -13,7 +13,8 @@ namespace CryptoScanner.CoreTests.Trend;
 /// The short filter "no short just above a support" (open point 46,
 /// SettingsEntryConditions.SkipShortAboveSupport). The levels it reads have to be the levels of the
 /// measurement it comes from (levels_at() in CryptoScanBot.tools, studies/sr-flip), and the filter
-/// has to decide on exactly those levels.
+/// has to decide on exactly those levels. Since 31-12-2026 the filter works with the zones of the chart
+/// (SupportResistanceZones), the first two tests only guard the levels of the measurement.
 /// </summary>
 [DoNotParallelize]
 [TestClass]
@@ -88,6 +89,21 @@ public class SupportResistanceShortFilterTests : TestBase
     }
 
 
+    [TestMethod]
+    public void TheRoomRunsFromTheTopOfTheZone()
+    {
+        List<SupportResistanceZone> zones = [new(98, 100, 99, 3, 0, true), new(90, 91, 90.5, 2, 0, true), new(110, 111, 110.5, 2, 0)];
+
+        Assert.AreEqual(1.5, SupportResistanceZones.RoomAboveSupport(zones, 2, 103, out SupportResistanceZone support)!.Value, 1e-9);
+        Assert.AreEqual(zones[0], support, "the nearest one");
+        Assert.AreEqual(0, SupportResistanceZones.RoomAboveSupport(zones, 2, 99.5, out _)!.Value, "inside the zone");
+        Assert.AreEqual(3.75, SupportResistanceZones.RoomAboveSupport(zones, 2, 98.5, out support)!.Value, 1e-9);
+        Assert.AreEqual(zones[1], support, "in the lower half the zone is resistance, the next one is the support");
+        Assert.IsNull(SupportResistanceZones.RoomAboveSupport(zones, 2, 89, out _), "nothing under the price");
+        Assert.IsNull(SupportResistanceZones.RoomAboveSupport(zones, double.NaN, 103, out _), "no ATR yet");
+    }
+
+
     /// <summary>Opens the protected check of SignalCreateBase for the test.</summary>
     private sealed class Probe : SignalCreateBase
     {
@@ -96,7 +112,7 @@ public class SupportResistanceShortFilterTests : TestBase
 
 
     [TestMethod]
-    public void TheFilterDecidesOnThoseLevels()
+    public void TheFilterDecidesOnTheZonesOfTheChart()
     {
         InitTestSession();
         using CryptoDatabase database = new();
@@ -122,8 +138,15 @@ public class SupportResistanceShortFilterTests : TestBase
 
             // The same window the filter takes: the last 500 closed 1h candles
             int from = Math.Max(0, k - CandleTools.CandleCountFetch + 1);
-            double? room = SupportResistance.RoomToNextLevel(candles.GetRange(from, k - from + 1),
-                (double)candles[k].Close, CryptoTradeSide.Short, out _);
+            List<CryptoCandle> window = candles.GetRange(from, k - from + 1);
+            double close = (double)candles[k].Close;
+            double atr = SupportResistance.LastAtr(window);
+            double? room = null;
+            foreach ((SupportResistanceZone zone, _) in SupportResistanceZones.Find(window))
+            {
+                if (zone.IsSupport)
+                    room = Math.Min(room ?? double.MaxValue, Math.Max(0, close - zone.High) / atr);
+            }
             bool expected = room == null || room.Value >= 0.5;
 
             bool actual = probe.RoomAboveSupport(0.5m);

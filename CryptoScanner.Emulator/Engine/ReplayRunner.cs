@@ -173,9 +173,12 @@ public sealed class ReplayRunner
     // The market state at every whole hour, stored with the run for the capital tab. See MarketStateRecorder.
     private MarketStateRecorder? marketStateRecorder;
 
-    // The barometer of a replay that ran to the end, kept for CommitBarometerSeries: its marker may
-    // only be written once the candles of the run are on disk, which happens after RunAsync.
-    private BarometerReplay? completedBarometer;
+    // Which coins have their candles in memory. See CoinParticipation.
+    private CoinParticipation participation = null!;
+    private long elapsedJoin;
+
+    // The barometer of the replay that has ended, also after a Stop, for SaveBarometerCandles
+    private BarometerReplay? finishedBarometer;
 
 
     /// <summary>
@@ -189,10 +192,17 @@ public sealed class ReplayRunner
     /// below the base interval (2m..10m on a 15m run) simply keep up, which synthesis could not do
     /// because it only ever builds upwards.
     /// </summary>
-    private sealed class SymbolReplay
+    internal sealed class SymbolReplay
     {
         public required CryptoSymbol Symbol { get; init; }
         public required Dictionary<CryptoIntervalPeriod, CryptoCandleList> Candles { get; init; }
+
+        /// <summary>
+        /// Whether the coin takes part (CoinParticipation). When it does not, <see cref="Candles"/> only
+        /// holds the 1h candles its volume is counted from, and it is not analysed.
+        /// </summary>
+        public bool Active { get; set; }
+
         private readonly Dictionary<CryptoIntervalPeriod, CandleTime> cursor = [];
 
         public void ResetCursors(CandleTime windowFrom)
@@ -207,6 +217,80 @@ public sealed class ReplayRunner
         }
 
         /// <summary>
+        /// The coin joins at <paramref name="closeTime"/>, the end of the base candle that opened at
+        /// <paramref name="openTime"/>: the history of every interval but the 1h one (which it already
+        /// has) into the candle lists, the rest of the chunk up to <paramref name="loadTo"/> into
+        /// <see cref="Candles"/>. The same depth as the warmup of a run. The base candle that just closed
+        /// goes into both, because this minute is still analysed for the coin.
+        /// </summary>
+        /// <para>
+        /// A coin that was parked (<paramref name="parkedSince"/>, the moment it left) only gets the candles
+        /// it missed: from the chunk when it left in this same chunk, otherwise from the database. An interval
+        /// that missed more than the warmup depth starts again (CoinParticipation.MissedTooMuch).
+        /// </para>
+        public void Join(CandleTime openTime, CandleTime closeTime, CandleTime loadTo, CryptoInterval baseInterval, CandleTime? parkedSince = null)
+        {
+            foreach (CryptoInterval interval in GlobalData.IntervalList)
+            {
+                CryptoSymbolInterval symbolInterval = Symbol.GetSymbolInterval(interval.IntervalPeriod);
+                bool startsAgain = parkedSince is not CandleTime leftAt || CoinParticipation.MissedTooMuch(interval, leftAt, closeTime);
+                if (parkedSince != null && startsAgain)
+                    CoinParticipation.ReleaseTrend(symbolInterval);
+
+                if (interval.IntervalPeriod == CoinParticipation.KeptInterval)
+                    continue;
+                // Still there from before it left; AdvanceTo below hands over what it missed
+                if (parkedSince != null && Candles.ContainsKey(interval.IntervalPeriod))
+                    continue;
+
+                CryptoCandleList history = symbolInterval.CandleList;
+                CryptoCandleList ahead = [];
+                CandleTime from = new(closeTime.Minutes - (uint)IndicatorWarmup.WarmupDepth(interval) * interval.Duration);
+                if (!startsAgain)
+                    from = parkedSince!.Value.AlignToIntervalMinutes(interval.Duration);
+                else if (parkedSince != null)
+                {
+                    // What is left from before it was parked ends before the history that is loaded here
+                    history.Clear();
+                    symbolInterval.SynthesizedFrom = null;
+                }
+                foreach (CryptoCandle candle in CandleSource.Load(Symbol, interval, from, loadTo))
+                {
+                    bool closed = candle.OpenTime + interval.Duration <= closeTime;
+                    if (closed)
+                        history.TryAdd(candle.OpenTime, candle);
+                    if (!closed || (interval.IntervalPeriod == baseInterval.IntervalPeriod && candle.OpenTime >= openTime))
+                        ahead.TryAdd(candle.OpenTime, candle);
+                }
+                Candles[interval.IntervalPeriod] = ahead;
+                cursor[interval.IntervalPeriod] = closeTime.AlignToIntervalMinutes(interval.Duration);
+            }
+            Active = true;
+            if (parkedSince != null)
+                AdvanceTo(closeTime);
+        }
+
+
+        /// <summary>
+        /// The coin leaves and is parked: the candles ahead stay for the rest of the chunk, but only the 1h
+        /// ones are still handed over.
+        /// </summary>
+        public void Park() => Active = false;
+
+
+        /// <summary>The coin leaves: the candles ahead go, except the 1h ones.</summary>
+        public void Leave()
+        {
+            foreach (CryptoIntervalPeriod period in Candles.Keys.ToList())
+            {
+                if (period != CoinParticipation.KeptInterval)
+                    Candles.Remove(period);
+            }
+            Active = false;
+        }
+
+
+        /// <summary>
         /// Hands over every candle that is complete at <paramref name="clockTime"/>. A candle counts
         /// as complete when its close time has been reached — handing it over earlier would let the
         /// analysis read a bar that is still forming.
@@ -216,6 +300,9 @@ public sealed class ReplayRunner
             foreach (CryptoInterval interval in GlobalData.IntervalList)
             {
                 if (!Candles.TryGetValue(interval.IntervalPeriod, out CryptoCandleList? source))
+                    continue;
+                // A parked coin stands still, but for the candles its volume is counted from
+                if (!Active && interval.IntervalPeriod != CoinParticipation.KeptInterval)
                     continue;
 
                 CryptoSymbolInterval symbolInterval = Symbol.GetSymbolInterval(interval.IntervalPeriod);
@@ -322,19 +409,32 @@ public sealed class ReplayRunner
             // The replay loop resets the clock minute-by-minute anyway once it starts.
             if (GlobalData.Clock is EmulatorClock preClock)
                 preClock.UtcNow = replayTo.ToDateTime();
+            // From here on the clock belongs to this run, and so does the time of the log lines
+            ScannerLog.ReplayActive = true;
 
             // ───── Resolve symbols ──────────────────────────────────────────────────
-            var symbols = new List<CryptoSymbol>();
-            foreach (string symbolName in config.Symbols)
+            // Always the whole exchange (29-12-2026): there is no coin list any more. The minimum volume
+            // decides during the run which coins trade. A coin without candles in the period is left out:
+            // it cannot do anything, and it would count as a coin of the barometer.
+            ct.ThrowIfCancellationRequested();
+            List<CryptoSymbol> exchangeSymbols = RunSymbols.WholeExchange(exchange);
+            List<CryptoSymbol> symbols = StepTiming.Measure("coins with candles",
+                () => RunSymbols.WithCandles(exchange, exchangeSymbols, replayFrom, replayTo - 1u));
+            if (symbols.Count == 0)
+                throw new InvalidOperationException($"None of the {exchangeSymbols.Count} coins of {exchange.Name} has candles between " +
+                    $"{replayFrom.ToDateTime():yyyy-MM-dd} and {replayTo.ToDateTime():yyyy-MM-dd}. Fetch the candles first.");
+            GlobalData.AddTextToLogTab($"Coins: {symbols.Count} of the {exchangeSymbols.Count} active coins of {exchange.Name} have candles in this period");
+
+            // A run that goes on needs the coins it still has a position in, also one that has been
+            // delisted since the state was stored (RunStateRestore.RestoreTrading refuses without them).
+            if (Resume != null)
             {
-                ct.ThrowIfCancellationRequested();
-                // Configs and the hand-edited queue JSON hold bare pairs ("BTCUSDT") from before
-                // the product moved into the name; TryGetSymbolByPair accepts both spellings.
-                if (!exchange.TryGetSymbolByPair(symbolName, out CryptoSymbol? symbol))
-                    //throw new InvalidOperationException($"Symbol '{symbolName}' not found on exchange '{config.ExchangeName}'.");
-                    // The exchange that was searched, not the name in the configuration (31-10-2026)
-                    throw new InvalidOperationException($"Symbol '{symbolName}' not found on exchange '{exchange.Name}'.");
-                symbols.Add(symbol);
+                foreach (string name in Resume.PositionSymbols())
+                {
+                    // Not found: RestoreTrading says so, by name
+                    if (exchange.TryGetSymbolByPair(name, out CryptoSymbol? held) && !symbols.Contains(held))
+                        symbols.Add(held);
+                }
             }
 
             // Sorted by name so the processing order does not depend on how the symbols happen to be
@@ -400,12 +500,39 @@ public sealed class ReplayRunner
             // ───── Warmup all symbols up-front ──────────────────────────────────────
             long warmupStart = Stopwatch.GetTimestamp();
             EmulatorVolume.ResetDiagnostics();
+            // Since 30-12-2026 the whole history only for the coins that take part; the others get their 1h
+            // candles, for the volume (CoinParticipation)
+            participation = new CoinParticipation(exchange, symbols);
+            HashSet<string>? storedCoins = Resume?.ActiveCoins();
+            HashSet<string> positionCoins = [.. Resume?.PositionSymbols() ?? []];
+            Dictionary<string, CryptoSymbol> parkedCoins = [];
+            Dictionary<string, CandleTime> storedParked = Resume?.ParkedCoins().ToDictionary(p => p.Key, p => new CandleTime(p.Value)) ?? [];
             foreach (var symbol in symbols)
             {
                 ct.ThrowIfCancellationRequested();
-                IndicatorWarmup.WarmupSymbol(symbol, replayFrom);
+                //IndicatorWarmup.WarmupSymbol(symbol, replayFrom);
+                IndicatorWarmup.WarmupVolume(symbol, replayFrom);
+                if (participation.TakesPartAtStart(symbol, Resume != null, storedCoins, positionCoins))
+                {
+                    participation.AddAtStart(symbol);
+                    IndicatorWarmup.WarmupOtherIntervals(symbol, replayFrom);
+                }
+                else if (storedParked.TryGetValue(symbol.Name, out CandleTime leftAt))
+                {
+                    // Its candles as they were when it left, the rest follows when it comes back
+                    IndicatorWarmup.WarmupOtherIntervals(symbol, leftAt);
+                    parkedCoins[symbol.Name] = symbol;
+                }
+            }
+            // In the order they left, which decides which one goes first
+            foreach (var (name, _) in Resume?.ParkedCoins() ?? [])
+            {
+                if (parkedCoins.TryGetValue(name, out CryptoSymbol? parkedSymbol))
+                    participation.ParkAtStart(parkedSymbol, storedParked[name]);
             }
             elapsedWarmup = Stopwatch.GetTimestamp() - warmupStart;
+            GlobalData.AddTextToLogTab($"Coins with their candles in memory at the start: {participation.ActiveCount} of {symbols.Count}, " +
+                $"the others join above {CryptoSymbol.VolumeThresholdEnterFactor:0.##} x the minimum volume");
             GlobalData.AddTextToLogTab($"Warmup ({symbols.Count} symbol(s)): " +
                 $"{(double)elapsedWarmup / Stopwatch.Frequency:F1}s " +
                 $"[base interval: {baseInterval.Name}]");
@@ -415,7 +542,13 @@ public sealed class ReplayRunner
             // A run that goes on continues its capital line, and gets its positions, pauses, cooldowns
             // and waiting signals back now that the warmup has loaded their candles
             if (Resume != null)
+            {
                 StepTiming.Measure("state of the run put back", () => RestoreState(exchange, symbols));
+                // A state from before 30-12-2026 holds the trend of every coin, also of one that does not take part
+                // (since 31-12-2026 a coin can be parked, and then it does keep it)
+                foreach (var symbol in symbols.Where(s => !participation.IsActive(s) && participation.ParkedSince(s) == null))
+                    CoinParticipation.Release(symbol);
+            }
             else
                 CaptureStartCapital(exchange, symbols, replayFrom);
 
@@ -445,7 +578,7 @@ public sealed class ReplayRunner
                     throw new InvalidOperationException(
                         $"This run does not replay {string.Join(", ", missingBtc)} while {btcConditions.Count} condition(s) read BTC: " +
                         $"{string.Join(", ", btcConditions)}. Without its candles those conditions let everything through. " +
-                        "Add the BTC pair to the symbols of the run, or switch the conditions off.");
+                        "Fetch the candles of the BTC pair, or switch the conditions off.");
             }
 
 
@@ -478,7 +611,12 @@ public sealed class ReplayRunner
 
                     // Only now that the barometer is kept: the marker of a series this run overwrites
                     // goes, and the quote coins with too few coins are marked neutral (31-10-2026).
-                    barometer.BeginRun();
+                    // Not later than the present: a coin listed after today is no reason to measure again
+                    CandleTime barometerUntil = CandleTime.AlignFromDateTime(DateTime.UtcNow, 1);
+                    if (replayTo - 1u < barometerUntil)
+                        barometerUntil = replayTo - 1u;
+                    StepTiming.Measure("check of the barometer series",
+                        () => barometer.BeginRun(replayFrom, barometerUntil, exchangeSymbols));
 
                     // A barometer for the first replayed minute as well. The loop measures after each
                     // minute, so the first one had none, and since 31-10-2026 a missing barometer
@@ -546,15 +684,17 @@ public sealed class ReplayRunner
             // a coin built its ZigZag on its first signal, over whatever the memory held at that moment;
             // see FeedAllZigZags for why they are now fed on fixed moments. A run that goes on has them
             // back from the stored state, and this only feeds what is missing there.
-            await FeedAllZigZagsAsync(symbols, "start");
+            await FeedAllZigZagsAsync(ActiveSymbols(symbols), "start");
 
             EmulatorClock? emulatorClock = GlobalData.Clock as EmulatorClock;
-            int processedBars = 0;
+            long processedBars = 0;
             int lastReportedPercent = -1;
             var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount };
 
             // Estimate total bars for progress: replay steps × symbols
-            int totalBars = (int)((replayTo.Minutes - replayFrom.Minutes) / baseInterval.Duration) * symbols.Count;
+            //int totalBars = (int)((replayTo.Minutes - replayFrom.Minutes) / baseInterval.Duration) * symbols.Count;
+            // The replayed minutes since 30-12-2026: how many coins take part changes during the run
+            long totalMinutes = replayTo.Minutes - replayFrom.Minutes;
 
             // ───── Chunk loop (or single pass when chunking is off) ──────────────────
             int chunkIndex = 0;
@@ -600,15 +740,19 @@ public sealed class ReplayRunner
                 {
                     var symbol = symbols[index];
                     Dictionary<CryptoIntervalPeriod, CryptoCandleList> perInterval = [];
+                    bool active = participation.IsActive(symbol);
                     foreach (CryptoInterval interval in GlobalData.IntervalList)
                     {
+                        // A coin that does not take part only needs the candles its volume is counted from
+                        if (!active && interval.IntervalPeriod != CoinParticipation.KeptInterval)
+                            continue;
                         CryptoCandleList list = IndicatorWarmup.LoadReplayCandles(
                             symbol, chunk.LoadFrom(interval.Duration), chunk.LoadTo, interval);
                         perInterval[interval.IntervalPeriod] = list;
                         if (interval.IntervalPeriod == baseInterval.IntervalPeriod)
                             Interlocked.Add(ref chunkBars, list.Count);
                     }
-                    var replay = new SymbolReplay { Symbol = symbol, Candles = perInterval };
+                    var replay = new SymbolReplay { Symbol = symbol, Candles = perInterval, Active = active };
                     replay.ResetCursors(windowFrom);
                     loadedReplays[index] = replay;
                 });
@@ -624,7 +768,8 @@ public sealed class ReplayRunner
                     chunkIndex++;
                     GlobalData.AddTextToLogTab(
                         $"Chunk {chunkIndex}: {windowFrom.ToDateTime():yyyy-MM-dd} → {windowTo.ToDateTime():yyyy-MM-dd}, " +
-                        $"{chunkBars} bars loaded in {(double)loadElapsed / Stopwatch.Frequency:F1}s");
+                        $"{chunkBars} bars loaded in {(double)loadElapsed / Stopwatch.Frequency:F1}s, " +
+                        $"{participation.ActiveCount} of {symbols.Count} coins take part");
                 }
 
                 // ───── Time-merged replay loop for this chunk ────────────────────────
@@ -647,9 +792,16 @@ public sealed class ReplayRunner
                         elapsedFunding += Stopwatch.GetTimestamp() - fundingStart;
                     }
 
+                    // The coins that reached the volume limit with the hour that has just closed, before
+                    // the minute is analysed, so it is analysed for them as well
+                    if (closeTime % HourMinutes == 0)
+                        await JoinCoinsAsync(replays, openTime, closeTime, chunk, parallelOptions);
+
                     List<(SymbolReplay Replay, CryptoCandle Candle)> ticksThisMinute = [];
                     foreach (var replay in replays)
                     {
+                        if (!replay.Active)
+                            continue;
                         if (replay.Candles[activeBaseInterval.IntervalPeriod].TryGetValue(openTime, out CryptoCandle candle))
                             ticksThisMinute.Add((replay, candle));
                     }
@@ -748,6 +900,11 @@ public sealed class ReplayRunner
                     // purpose: the trader asked for this hour first, so this cannot change its answer.
                     marketStateRecorder?.RecordIfDue(closeTime);
 
+                    // The coins that dropped below the lower limit. After everything that reads the candles
+                    // of this minute, and before an interim state is stored.
+                    if (closeTime % HourMinutes == 0)
+                        await LeaveCoinsAsync(replays, closeTime);
+
                     // The interim numbers for the Results grid. Here, after phase B: this minute is on
                     // disk, and nothing else writes the run row while the loop is going.
                     SaveRunningStatsIfDue();
@@ -766,7 +923,8 @@ public sealed class ReplayRunner
                     // In long: 100 x processedBars passes int.MaxValue from 21,5 million bars on, which
                     // a run of 121 coins over 273 days (47,6 million) reaches at 45% - the percentage
                     // went negative and the progress bar stayed empty for the rest of the run.
-                    int percent = totalBars > 0 ? (int)Math.Min(100L, 100L * processedBars / totalBars) : 0;
+                    //int percent = totalBars > 0 ? (int)Math.Min(100L, 100L * processedBars / totalBars) : 0;
+                    int percent = totalMinutes > 0 ? (int)Math.Min(100L, 100L * (closeTime.Minutes - replayFrom.Minutes) / totalMinutes) : 0;
                     if (percent != lastReportedPercent)
                     {
                         lastReportedPercent = percent;
@@ -822,7 +980,7 @@ public sealed class ReplayRunner
                     // First every ZigZag the candles of this chunk, while they are all still here
                     // (13-12-2026): the prune below would otherwise take the candles of a quiet coin
                     // away before its trend was ever asked for.
-                    await FeedAllZigZagsAsync(symbols, $"chunk {chunkIndex}");
+                    await FeedAllZigZagsAsync(ActiveSymbols(symbols), $"chunk {chunkIndex}");
 
                     int pruned = 0;
                     foreach (var symbol in symbols)
@@ -830,8 +988,8 @@ public sealed class ReplayRunner
                     GlobalData.AddTextToLogTab($"Chunk {chunkIndex}: pruned {pruned} old candles from memory");
 
                     // The $BMP/$BMX candles a measuring barometer wrote in this chunk: to disk, and out
-                    // of memory (31-10-2026, see BarometerReplay.SaveAndPruneMeasured).
-                    barometer?.SaveAndPruneMeasured(chunk.End);
+                    // of memory (31-10-2026, see BarometerReplay.SaveMeasured).
+                    barometer?.SaveMeasured(chunk.End);
                 }
 
                 // Per-chunk delta report — the "where does it slow down" measurement.
@@ -875,10 +1033,10 @@ public sealed class ReplayRunner
                 // The ZigZags up to the last minute first, as every stored state (see FeedAllZigZags)
                 // Not after a Stop whose interim state was saved: that state is the one the run keeps.
                 if (GlobalData.CurrentEmulatorRunId != null && !stopStateSaved)
-                    await FeedAllZigZagsAsync(symbols, "end");
+                    await FeedAllZigZagsAsync(ActiveSymbols(symbols), "end");
                 if (GlobalData.CurrentEmulatorRunId != null && !stopStateSaved)
                     EmulatorDb.PendingRunState = StepTiming.Measure("run state at the end", () => RunStateSnapshot.Build(exchange, symbols,
-                        GlobalData.Clock.UtcNow, ct.IsCancellationRequested, RunStore.CaptureState(), target: null));
+                        GlobalData.Clock.UtcNow, ct.IsCancellationRequested, RunStore.CaptureState(), target: null, participation.ActiveNames(), participation.ParkedNames()));
             }
             catch (Exception ex)
             {
@@ -889,15 +1047,14 @@ public sealed class ReplayRunner
 
             if (lastDecile >= 0)
                 decileWallTicks[lastDecile] += Stopwatch.GetTimestamp() - decileStart;
-
-            // A Stop breaks out of the loops above instead of throwing, so it ends up here as well
-            if (!ct.IsCancellationRequested)
-                completedBarometer = barometer;
         }
         finally
         {
+            // First, so nothing below can keep the log on the simulated time after the run
+            ScannerLog.ReplayActive = false;
             GlobalData.AnalyzeSignalCreated = null;
             barometer?.LogMeasuredAgain();
+            finishedBarometer = barometer;
             barometer = null;
             if (funding != null)
                 GlobalData.AddTextToLogTab(funding.SummaryText);
@@ -1032,12 +1189,12 @@ public sealed class ReplayRunner
         {
             // The ZigZags up to this minute first, so the stored state holds every candle they have to
             // have seen and a run that goes on from here needs none of the candles that leave memory
-            FeedAllZigZagsAsync(symbols, "interim state").GetAwaiter().GetResult();
+            FeedAllZigZagsAsync(ActiveSymbols(symbols), "interim state").GetAwaiter().GetResult();
 
             return StepTiming.Measure("interim state", () =>
             {
                 DateTime at = GlobalData.Clock.UtcNow;
-                string state = RunStateSnapshot.Build(exchange, symbols, at, stopped: false, RunStore.CaptureState(), target)
+                string state = RunStateSnapshot.Build(exchange, symbols, at, stopped: false, RunStore.CaptureState(), target, participation.ActiveNames(), participation.ParkedNames())
                     ?? throw new InvalidOperationException("the state is empty");
                 return EmulatorDb.SaveCheckpoint(at, state, marketStateRecorder?.ToJson());
             });
@@ -1052,32 +1209,10 @@ public sealed class ReplayRunner
 
 
     /// <summary>
-    /// Mark the barometer series this run measured as whole, so later runs over the same coins read
-    /// it back. Called after a COMPLETED run, once its candles were saved; <paramref name="candlesSaved"/>
-    /// false means a symbol failed to write, and then the series is left unmarked. Does nothing after
-    /// a Stop, or when the run reused an existing series.
-    /// </summary>
-    public void CommitBarometerSeries(bool candlesSaved)
-    {
-        BarometerReplay? measured = completedBarometer;
-        completedBarometer = null;
-        if (measured == null || !measured.HasMarkersToWrite)
-            return;
-
-        //if (candlesSaved)
-        // A chunk that could not be written between two chunks counts as well (31-10-2026)
-        if (candlesSaved && measured.ChunksSaved)
-            measured.WriteMarkers();
-        else
-            GlobalData.AddTextToLogTab("Barometer: not every candle was saved, so the series is not marked as whole and the next run measures it again");
-    }
-
-
-    /// <summary>
     /// Write the barometer candles ($BMP/$BMX) a run leaves in memory to the candle store: the last chunk
-    /// of a measuring run (BarometerReplay.SaveAndPruneMeasured writes the others between two chunks), the
-    /// minutes a reused series measured again, and a chunk that could not be written between two chunks.
-    /// Returns whether every one was written.
+    /// it measured (BarometerReplay.SaveMeasured writes the others between two chunks) and a chunk that
+    /// could not be written between two chunks. Also after a Stop: every stored minute counts for the next
+    /// run (29-12-2026, see BarometerSeriesMarker).
     /// <para>
     /// Replaces the save of every candle in memory after each run (14-12-2026). That took 16 to 27
     /// seconds on 238 symbols and wrote nothing new: during a run no candle is fetched from the exchange
@@ -1085,32 +1220,16 @@ public sealed class ReplayRunner
     /// candles of the coins were read from that same store. Fetching is "Fetch candles", which saves itself.
     /// </para>
     /// </summary>
-    public static bool SaveBarometerCandles()
+    public void SaveBarometerCandles()
     {
-        CryptoScanner.Core.Model.CryptoExchange? exchange = GlobalData.ActiveExchange;
-        if (exchange == null)
-            return false;
+        BarometerReplay? measured = finishedBarometer;
+        finishedBarometer = null;
+        if (measured == null)
+            return;
 
         long start = Stopwatch.GetTimestamp();
-        bool allSaved = true;
-        int saved = 0;
-        foreach (CryptoSymbol symbol in exchange.SymbolListName.Values.Where(s => s.IsBarometerSymbol()).ToList())
-        {
-            try
-            {
-                using CandleDatabase database = new(exchange);
-                database.Open();
-                CandleDatabase.SaveCandlesForSymbol(database.Connection, symbol);
-                saved++;
-            }
-            catch (Exception error)
-            {
-                allSaved = false;
-                GlobalData.AddErrorToLogTab($"Barometer: writing {symbol.Name} at the end of the run failed ({error.Message})");
-            }
-        }
-        GlobalData.AddTextToLogTab($"Barometer candles saved: {saved} symbol(s) in {Stopwatch.GetElapsedTime(start).TotalSeconds:F1}s");
-        return allSaved;
+        measured.SaveMeasured(null);
+        GlobalData.AddTextToLogTab($"Barometer candles saved in {Stopwatch.GetElapsedTime(start).TotalSeconds:F1}s");
     }
 
 
@@ -1339,6 +1458,10 @@ public sealed class ReplayRunner
             $"zones {zoneDrain:F1}s ({zoneDrain / total:P0}), " +
             $"flush {flush:F1}s ({flush / total:P0}), " +
             $"barometer {barometerTime:F1}s ({barometerTime / total:P0})");
+        GlobalData.AddTextToLogTab(
+            $"Coins — {participation.JoinedCount} time(s) a coin joined ({participation.ReturnedCount} still parked) and {participation.LeftCount} time(s) one left, " +
+            $"{participation.ParkedCount} parked at the end (at most {CoinParticipation.MaxParkedCoins}), " +
+            $"{Seconds(elapsedJoin):F1}s wall-clock (inside the run, outside the minute loop)");
         GlobalData.AddTextToLogTab(
             $"Serial trade (phase A2, part of pipeline) — {Seconds(elapsedSerialTrade):F1}s wall-clock");
         GlobalData.AddTextToLogTab(
@@ -1694,6 +1817,71 @@ public sealed class ReplayRunner
     }
 
 
+    private const uint HourMinutes = 60;
+
+
+    /// <summary>The coins that take part, in the order of <paramref name="symbols"/>.</summary>
+    private List<CryptoSymbol> ActiveSymbols(List<CryptoSymbol> symbols) => [.. symbols.Where(participation.IsActive)];
+
+
+    /// <summary>
+    /// Hands the coins that do not take part the hour that has just closed, which moves their volume, and
+    /// lets the ones join that reached the limit. Serial for the decisions, parallel for the loading: a
+    /// join only touches its own coin.
+    /// </summary>
+    private async Task JoinCoinsAsync(List<SymbolReplay> replays, CandleTime openTime, CandleTime closeTime, ReplayChunk chunk, ParallelOptions options)
+    {
+        long start = Stopwatch.GetTimestamp();
+        List<SymbolReplay> joining = [];
+        foreach (SymbolReplay replay in replays)
+        {
+            if (replay.Active)
+                continue;
+            replay.AdvanceTo(closeTime);
+            if (participation.ShouldJoin(replay.Symbol))
+                joining.Add(replay);
+        }
+
+        if (joining.Count > 0)
+        {
+            await Parallel.ForEachAsync(joining, options, async (replay, _) =>
+            {
+                // Reads are cut off at the clock during a run, and the rest of the chunk lies ahead of it.
+                // What lies ahead only goes into the replay, never into the candle lists.
+                using (EmulatorClock.Scoped(chunk.End.ToDateTime()))
+                    replay.Join(openTime, closeTime, chunk.LoadTo, activeBaseInterval, participation.ParkedSince(replay.Symbol));
+                // On a fixed moment, as at the start of a run (see FeedAllZigZagsAsync)
+                await Core.Trend.SymbolTrend.FeedAllZigZagsAsync(replay.Symbol);
+            });
+            foreach (SymbolReplay replay in joining)
+                participation.Join(replay.Symbol);
+        }
+        elapsedJoin += Stopwatch.GetTimestamp() - start;
+    }
+
+
+    /// <summary>
+    /// Parks the coins that no longer take part, see CoinParticipation.ShouldLeave, and lets go of the ones
+    /// that no longer fit.
+    /// </summary>
+    private async Task LeaveCoinsAsync(List<SymbolReplay> replays, CandleTime closeTime)
+    {
+        long start = Stopwatch.GetTimestamp();
+        foreach (SymbolReplay replay in replays)
+        {
+            if (!replay.Active || !participation.ShouldLeave(replay.Symbol))
+                continue;
+            // While its candles are all still here: the prune between two chunks does not feed a parked coin
+            await Core.Trend.SymbolTrend.FeedAllZigZagsAsync(replay.Symbol);
+            CryptoSymbol? released = participation.Leave(replay.Symbol, closeTime);
+            replay.Park();
+            if (released != null)
+                replays.Find(r => ReferenceEquals(r.Symbol, released))?.Leave();
+        }
+        elapsedJoin += Stopwatch.GetTimestamp() - start;
+    }
+
+
     /// <summary>
     /// Before phase A: hand the symbol the candles that have closed at <paramref name="closeTime"/>
     /// (and with a daily candle its 24 hour volume, see <see cref="EmulatorVolume"/>), unless this
@@ -2033,6 +2221,9 @@ public sealed class ReplayRunner
                 // SMC parameter cache (forces full rescan)
                 symbolInterval.Smc.ResetParameterCache();
             }
+
+            // Nothing was analysed yet, so the zones catch up on the first candle that is (ZoneCatchUp)
+            symbol.Data.LastCandleSkipped = true;
 
             // Trend data (Dow + BOS, symbol-level and per-interval, including ZigZag caches)
             symbol.Data.ResetTrendDataAndCaches();

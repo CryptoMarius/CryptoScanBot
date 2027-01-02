@@ -67,6 +67,9 @@ public class SignalPrepare
         return false;
     }
 
+    /// <summary>Whether an enabled strategy reads the dominant level zones, see <see cref="AnyEnabledStrategyUsesZones"/>.</summary>
+    public static bool EnabledStrategyReadsDlzZones() => AnyEnabledStrategyUsesZones("dlz");
+
     private static bool AnyEnabledStrategyRequiresDlzZones()
     {
         foreach (var plugin in PluginManager.LoadedPlugins.Values.Distinct())
@@ -241,6 +244,10 @@ public class SignalPrepare
     /// </summary>
     public static int SmcDetectDeferred;
 
+    private static IEnumerable<CryptoInterval> IntervalsOf(SignalPrepareKind kind)
+        => Preparing.TryGetValue(kind, out SortedList<string, CryptoInterval>? bucket) ? bucket.Values : [];
+
+
     public static async Task ExecuteAsync(CryptoSymbol symbol, CryptoCandle lastCandle1m, CandleTime lastCandle1mCloseTime)
     {
         // Prepare all the indicators on the requested intervals
@@ -259,6 +266,18 @@ public class SignalPrepare
                     IndicatorEngine.PrepareIndicators(symbol, interval, candleOpenTime);
                 }
             }
+        }
+
+        // A coin that comes back after skipped candles (or the first candle of a run): its zones missed
+        // everything in between. Emulator only (30-12-2026); the live scanner resets the cursors when a
+        // coin gets its candles fetched again (CandleBase.GetCandlesForAllIntervalsAsync).
+        if (GlobalData.IsEmulatorMode && symbol.Data.LastCandleSkipped
+            && (Preparing.ContainsKey(SignalPrepareKind.Dlz) || Preparing.ContainsKey(SignalPrepareKind.Fvg) || Preparing.ContainsKey(SignalPrepareKind.Smc)))
+        {
+            await ZoneCatchUp.ExecuteAsync(symbol, lastCandle1mCloseTime,
+                IntervalsOf(SignalPrepareKind.Dlz), IntervalsOf(SignalPrepareKind.Fvg), IntervalsOf(SignalPrepareKind.Smc));
+            // This candle is included in it
+            return;
         }
 
         // Scan dlz zones
@@ -333,7 +352,10 @@ public class SignalPrepare
                         // replay (ZoneCandleEngine.FetchFrom returns early) and the replay thread has to
                         // stay deterministic.
                         if (GlobalData.IsEmulatorMode)
+                        {
                             await ZoneThreadCalculate.CalculateZones(symbol, interval);
+                            ZoneCatchUp.SettleCursors(symbolInterval, lastCandle1mCloseTime - interval.Duration);
+                        }
                         else
                             GlobalData.ThreadZoneCalculate?.AddToQueue(symbol, interval);
                     }

@@ -659,7 +659,12 @@ public class ScannerSession : IScannerSession
                 GlobalData.AddTextToLogTab($"One of {ExchangeBase.KLineTicker.TickerType} tickers has stopped (check {_dataStreamProblemCount})");
 
                 // First try to restart only the subscriptions that reported a problem
-                if (_dataStreamProblemCount < 2)
+                //
+                // Twice, since 29-12-2026. When some of them cannot connect during the first round, the
+                // next check (30 seconds later) used to go straight to a restart of the whole session.
+                // HyperLiquid Perpetual 24-12-2026 08:55: 12 of 16 came back in the round, 4 did not, and
+                // everything was torn down for those 4. The second round only takes the ones still failing.
+                if (_dataStreamProblemCount < 3)
                 {
                     Task.Run(async () =>
                     {

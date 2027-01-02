@@ -5,8 +5,9 @@ namespace CryptoScanner.Emulator.Engine;
 /// <summary>
 /// Configuration for a single emulator run. Strategies, active intervals, trend filters and
 /// every other tuning knob live in <c>GlobalData.Settings</c> (the regular scanner settings) —
-/// the same JSON the live scanner uses. We just need to know which symbols to replay and over
-/// what period. The full settings snapshot at run start is captured separately in
+/// the same JSON the live scanner uses. We just need to know over what period to
+/// replay; the coins are always the whole exchange (<see cref="RunSymbols"/>, since 29-12-2026 without
+/// a list here). The full settings snapshot at run start is captured separately in
 /// <see cref="CryptoScanner.Core.Model.CryptoEmulatorRun.SettingsJson"/>, so it deliberately does NOT live here.
 /// </summary>
 public class EmulatorRunConfig
@@ -18,9 +19,6 @@ public class EmulatorRunConfig
     /// it and stores the active exchange's name on the run (EmulatorDb.CorrectRunExchangeName).
     /// </remarks>
     public string ExchangeName { get; set; } = "";
-
-    /// <summary>Symbol names to replay (e.g. ["BTCUSDT", "ETHUSDT"]). Order is irrelevant.</summary>
-    public List<string> Symbols { get; set; } = [];
 
     /// <summary>
     /// Inclusive UTC start of the replay window. Higher-interval candles are aggregated from
@@ -50,7 +48,20 @@ public class EmulatorRunConfig
     /// Free-form label so the operator can spot a run in the EmulatorRun table without
     /// reading the full settings snapshot. Optional.
     /// </summary>
-    public string Label { get; set; } = "";
+    public string Description { get; set; } = "";
+
+    /// <summary>
+    /// The name of <see cref="Description"/> until 02-01-2027. Only read, never written: queue files, run
+    /// configurations and stored runs from before that date say "Label". A Description in the same object wins.
+    /// </summary>
+    public string? Label
+    {
+        set
+        {
+            if (string.IsNullOrEmpty(Description))
+                Description = value ?? "";
+        }
+    }
 
     /// <summary>
     /// The algorithm names last picked in the "Run algorithms..." / sweep selection dialog.
@@ -71,6 +82,11 @@ public class EmulatorRunConfig
     /// EVERY interval at the moment they close (ReplayRunner.SymbolReplay.AdvanceTo), so 2m..10m
     /// keep up on a 15m run as well. The base interval only sets how often the analysis runs; the
     /// order handling drops to 1m whenever an open position can be moved (ReplayRunner.ProcessPerMinuteAsync).
+    /// </para>
+    /// <para>
+    /// The run-config window stopped offering a choice here on 29-12-2026: every run it builds is
+    /// pinned to "1m". The property stays, so an older file and a queue entry that still overrides it
+    /// (<c>EmulatorQueueEntry.BaseInterval</c>) keep working.
     /// </para>
     /// </summary>
     public string BaseInterval { get; set; } = "1m";

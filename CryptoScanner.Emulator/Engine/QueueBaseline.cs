@@ -36,7 +36,7 @@ public static class QueueBaseline
         public required SettingsSignal Signal { get; init; }
         public required SettingsTrading Trading { get; init; }
         public required List<(IStrategyPlugin Plugin, SettingsSignalStrategyBase Settings)> Plugins { get; init; }
-        public required List<(CryptoQuoteData Quote, decimal EntryAmount, float EntryPercentage, float RiskPercentage, double MinimalVolume)> Quotes { get; init; }
+        public required List<(CryptoQuoteData Quote, decimal EntryAmount, float EntryPercentage, float RiskPercentage, double MinimalVolume, bool FetchCandles)> Quotes { get; init; }
     }
 
     private static Saved? _saved;
@@ -75,7 +75,7 @@ public static class QueueBaseline
             Signal = settings.Signal,
             Trading = settings.Trading,
             Plugins = [.. PluginManager.LoadedPlugins.Values.Distinct().Select(p => (p, p.SettingsBase))],
-            Quotes = [.. settings.QuoteCoins.Values.Select(q => (q, q.EntryAmount, q.EntryPercentage, q.RiskPercentage, q.MinimalVolume))],
+            Quotes = [.. settings.QuoteCoins.Values.Select(q => (q, q.EntryAmount, q.EntryPercentage, q.RiskPercentage, q.MinimalVolume, q.FetchCandles))],
         };
 
         SettingsTrading trading = new()
@@ -108,7 +108,16 @@ public static class QueueBaseline
             PluginManager.RestoreSettings(snapshot.Signal.AnalyzerSettings);
 
         CryptoQuoteData defaultQuote = new() { Name = "" };
-        foreach (var (quote, _, _, _, _) in saved.Quotes)
+        // A run that left a quote out (EmulatorQueueEntry.Quotes) leaves it out again when it is repeated or
+        // extended. The other way round the session decides: a quote that is off there stays off.
+        HashSet<string> off = [.. (snapshot?.QuoteCoins?.Values ?? []).Where(q => !q.FetchCandles).Select(q => q.Name)];
+        if (saved.Quotes.Any(q => q.FetchCandles && !off.Contains(q.Quote.Name)))
+        {
+            foreach (var saveQuote in saved.Quotes.Where(q => off.Contains(q.Quote.Name)))
+                saveQuote.Quote.FetchCandles = false;
+        }
+
+        foreach (var (quote, _, _, _, _, _) in saved.Quotes)
         {
             CryptoQuoteData source = defaultQuote;
             if (snapshot?.QuoteCoins != null && snapshot.QuoteCoins.TryGetValue(quote.Name, out CryptoQuoteData? stored))
@@ -139,12 +148,13 @@ public static class QueueBaseline
         GlobalData.Settings.Trading = saved.Trading;
         foreach (var (plugin, settings) in saved.Plugins)
             plugin.SettingsBase = settings;
-        foreach (var (quote, entryAmount, entryPercentage, riskPercentage, minimalVolume) in saved.Quotes)
+        foreach (var (quote, entryAmount, entryPercentage, riskPercentage, minimalVolume, fetchCandles) in saved.Quotes)
         {
             quote.EntryAmount = entryAmount;
             quote.EntryPercentage = entryPercentage;
             quote.RiskPercentage = riskPercentage;
             quote.MinimalVolume = minimalVolume;
+            quote.FetchCandles = fetchCandles;
         }
 
         _saved = null;

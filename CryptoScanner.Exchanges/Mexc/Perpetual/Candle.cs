@@ -16,12 +16,20 @@ public class Candle(ExchangeBase api) : CandleBase(api), ICandle
     /// The 1 minute history ends about 30 days back: on 29-11-2026 BTC_USDT Min1 returned candles for
     /// 30-10 00:00 and nothing for 29-10 12:00, with success and without an error. 29 days for margin.
     /// The other intervals reach much further (Min5 had 01-05-2026 on that day) and are left open.
+    /// <para>
+    /// Since 01-01-2027 also 5m and 15m: those end about 361 days back (measured 01-01-2027: the oldest
+    /// candle was of 05-01-2026). 30m and higher reach back for years.
+    /// </para>
     /// </summary>
     public override CandleTime? OldestAvailable(CryptoInterval interval)
     {
+        //if (interval.IntervalPeriod != CryptoIntervalPeriod.interval1m)
+        //    return null;
+        CandleTime now = CandleTime.AlignFromDateTime(DateTimeOffset.UtcNow.UtcDateTime, 1);
+        if (interval.Duration >= 5 && interval.Duration <= 15)
+            return now - 360u * 24 * 60;
         if (interval.IntervalPeriod != CryptoIntervalPeriod.interval1m)
             return null;
-        CandleTime now = CandleTime.AlignFromDateTime(DateTimeOffset.UtcNow.UtcDateTime, 1);
         return now - 29u * 24 * 60;
     }
 

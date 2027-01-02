@@ -128,7 +128,7 @@
             </span>
         </div>
         @* No short just above a 1h support (open point 46), one row as in TraderEntryConditionsView *@
-        <div class="field" title="Skip a short when a 1h support (at least two pivots close together) lies closer under the price than this many average 1h candles (ATR). Such shorts did worse than the other shorts in the measurement; longs just under a resistance showed no such pattern, so there is no long counterpart.">
+        <div class="field" title="Skip a short when a 1h support (a zone where the price turned sharply at least twice, as on the chart) lies closer under the price than this many average 1h candles (ATR), counted from the top of the zone. The number was measured with the older support levels, not with these zones. Longs just under a resistance showed no such pattern then, so there is no long counterpart.">
             <input type="checkbox" class="input-checkbox" @bind="Data.SkipShortAboveSupport" />
             <label>No short within</label>
             <span class="field-control">

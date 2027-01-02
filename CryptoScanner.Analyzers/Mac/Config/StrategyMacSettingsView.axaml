@@ -46,6 +46,22 @@
                           Content="Signal on fast line / slow line cross" FontSize="12"
                           ToolTip.Tip="The fast line crossing the slow line - a far rarer, bigger crossing than the Open marker above. Not something the indicator itself draws."/>
 
+                <!-- One candle before the fast/slow cross above, by projecting the gap's last-candle
+                     closing speed one more step. Measured to add nothing over waiting for the
+                     confirmed cross - same trade quality, fewer of them (see the setting's own doc). -->
+                <CheckBox IsChecked="{Binding EntryOnProjectedCross, Mode=TwoWay}"
+                          Content="Signal on projected fast/slow cross" FontSize="12"
+                          ToolTip.Tip="One candle before the fast/slow cross confirms: fires when projecting the gap's last-candle closing speed (times the factor below) already reaches zero. Measured to add nothing over waiting for the confirmed cross - same trade quality, fewer of them."/>
+
+                <Grid ColumnDefinitions="180,80,*" RowDefinitions="Auto"
+                      IsEnabled="{Binding EntryOnProjectedCross}" Margin="20,0,0,0"
+                      ToolTip.Tip="Lower asks for a relatively faster gap-closing speed before it fires (fewer, more reliable early signals). 1.0 trusts the last candle's speed in full, 0.5 needs about twice that speed.">
+                    <TextBlock Grid.Column="0" Text="Projection factor:" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBox Grid.Column="1"
+                             Text="{Binding ProjectedCrossFactor, Mode=TwoWay}"
+                             Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+                </Grid>
+
                 <Grid ColumnDefinitions="180,80,*" RowDefinitions="Auto"
                       ToolTip.Tip="At most this many break signals between one Open marker and the next. Three is the most the indicator ever draws.">
                     <TextBlock Grid.Column="0" Text="Breakout signals per position:" VerticalAlignment="Center" FontSize="12"/>

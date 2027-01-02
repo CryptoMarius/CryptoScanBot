@@ -26,7 +26,8 @@ internal static class Retention
         ["HyperLiquid Spot"] = 5000 - 100,
         ["HyperLiquid Perpetual"] = 5000 - 100,
         // About 30 days of 1m, like Mexc Perpetual (measured 02-12-2026: windows older than that empty)
-        ["Mexc Spot"] = 29L * 24 * 60,
+        // Since 31-12-2026 Mexc Spot says so itself (OldestAvailable), so the fetch skips that part as well
+        //["Mexc Spot"] = 29L * 24 * 60,
     };
 
 

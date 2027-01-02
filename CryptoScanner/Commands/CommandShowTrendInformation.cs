@@ -19,9 +19,9 @@ public class CommandShowTrendInformation : CommandBase
             SettingsZigZag trend = GlobalData.Settings.Trend.Primary;
 
             StringBuilder log = new();
-            log.AppendLine($"Markettrend {dto.symbol.Name}");
+            log.AppendLine($"Symbol trend {dto.symbol.Name}");
             GlobalData.AddTextToLogTab("");
-            GlobalData.AddTextToLogTab($"Markettrend {dto.symbol.Name}");
+            GlobalData.AddTextToLogTab($"Symbol trend {dto.symbol.Name}");
 
             CryptoTrendData symbolTrend = await SymbolTrend.CalculateSymbolTrendAsync(dto.symbol, trend, log);
 
@@ -47,16 +47,16 @@ public class CommandShowTrendInformation : CommandBase
 
             string t;
             if (symbolTrend.Percentage == null)
-                t = $"{dto.symbol.Name} Markettrend unknown";
+                t = $"{dto.symbol.Name} Symbol trend unknown";
             else
             {
                 var marketTrend = symbolTrend.Percentage;
                 if (marketTrend < 0)
-                    t = $"{dto.symbol.Name} Markettrend={marketTrend:N2}% bearish";
+                    t = $"{dto.symbol.Name} Symbol trend={marketTrend:N2}% bearish";
                 else if (marketTrend > 0)
-                    t = $"{dto.symbol.Name} Markettrend={marketTrend:N2}% bullish";
+                    t = $"{dto.symbol.Name} Symbol trend={marketTrend:N2}% bullish";
                 else
-                    t = $"{dto.symbol.Name} Markettrend={marketTrend:N2}% unknown";
+                    t = $"{dto.symbol.Name} Symbol trend={marketTrend:N2}% unknown";
             }
             GlobalData.AddTextToLogTab(t);
             log.AppendLine(t);

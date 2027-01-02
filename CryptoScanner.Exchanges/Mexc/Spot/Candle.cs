@@ -1,4 +1,5 @@
 ﻿using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
 
 using Mexc.Net.Clients;
@@ -11,6 +12,29 @@ namespace CryptoScanner.Core.Exchange.Mexc.Spot;
 /// </summary>
 public class Candle(ExchangeBase api) : CandleBase(api), ICandle
 {
+    /// <summary>
+    /// The 1 minute history ends about 30 days back, like Mexc Perpetual: older windows come back empty,
+    /// with success and without an error (measured 02-12-2026 and again 31-12-2026). A new coin in the
+    /// candle sync cost about 1080 requests from 01-01-2026 on, of which some 1000 were for that part.
+    /// 29 days for margin; the other intervals are left open.
+    /// <para>
+    /// Since 01-01-2027 also 5m, 15m and 30m: those end about 360 days back (measured 01-01-2027: the
+    /// oldest candle was of 05-01 and 06-01-2026). 1h and higher reach back for years.
+    /// </para>
+    /// </summary>
+    public override CandleTime? OldestAvailable(CryptoInterval interval)
+    {
+        //if (interval.IntervalPeriod != CryptoIntervalPeriod.interval1m)
+        //    return null;
+        CandleTime now = CandleTime.AlignFromDateTime(DateTimeOffset.UtcNow.UtcDateTime, 1);
+        if (interval.Duration >= 5 && interval.Duration <= 30)
+            return now - 360u * 24 * 60;
+        if (interval.IntervalPeriod != CryptoIntervalPeriod.interval1m)
+            return null;
+        return now - 29u * 24 * 60;
+    }
+
+
     public async Task<(bool, int, CandleTime)> GetCandlesForInterval(IDisposable clientBase,
         CryptoSymbol symbol, CryptoInterval interval, CandleTime fetchFrom)
     {

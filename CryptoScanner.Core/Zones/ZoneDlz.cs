@@ -562,6 +562,12 @@ public class ZoneDlz
         // on a different thread - which rules out anything static, ThreadStatic included.
         CandleTime? lastSettledConfirmer = committedUpTo;
         int settledCount = indicator.SettledCount;
+        // The cursor is a time, and one candle can carry two points (a high and a low). With the boundary
+        // between those two, the first moved the cursor to that candle and the second was skipped ever
+        // after: its zone went missing (SOLUSDT 1h, 31-12-2026). So the first waits for the second.
+        if (settledCount > 0 && settledCount < indicator.ZigZagList.Count
+            && indicator.ZigZagList[settledCount - 1].Candle.OpenTime == indicator.ZigZagList[settledCount].Candle.OpenTime)
+            settledCount--;
         ZigZagResult? previous = null;
         ZigZagResult? previous2 = null;
         for (int index = 0; index < indicator.ZigZagList.Count; index++)
@@ -798,6 +804,25 @@ public class ZoneDlz
     }
 
     /// <summary>
+    /// The pivots of a chart window over history, from the candles that window loaded for itself. Unlike
+    /// <see cref="CalculatePivots"/> it leaves the symbol alone: no shared candle list, and no swing values
+    /// written back, because those steer the zone calculation of a replay that may be running right now.
+    /// </summary>
+    public static void CalculatePivotsForWindow(CryptoCandleList candles, CryptoInterval interval,
+        CandleTime minDate, CandleTime maxDate, TrendZigZagIndicatorList trendZigZagIndicatorList)
+    {
+        var indicators = trendZigZagIndicatorList.Values;
+        foreach (CryptoCandle candle in candles.GetRange(minDate, maxDate, interval.Duration))
+        {
+            foreach (var indicator in indicators)
+                indicator.Calculate(candle, true);
+        }
+
+        foreach (var indicator in indicators)
+            indicator.FinishBatch();
+    }
+
+    /// <summary>
     /// Apply the just-closed zone-interval candle to every open DLZ zone, on EVERY interval
     /// boundary and not only when a recalculation happens to be triggered.
     /// <para>
@@ -843,6 +868,25 @@ public class ZoneDlz
         finally
         {
             symbol.Data.ZoneLock.Release();
+        }
+    }
+
+
+    /// <summary>
+    /// The candles from <paramref name="from"/> up to and including <paramref name="to"/> against every
+    /// open zone, for a coin that was not analysed while they closed (<see cref="ZoneCatchUp"/>). The
+    /// caller holds the ZoneLock and has the candles in memory.
+    /// </summary>
+    internal static void ApplyMissedCandles(CryptoSymbolInterval symbolInterval, CryptoInterval interval, CandleTime from, CandleTime to)
+    {
+        var rules = ZoneInvalidation.RulesFor(CryptoZoneKind.DominantLevel);
+        var zones = symbolInterval.Dlz.Zones;
+        for (CandleTime time = from; time <= to; time += interval.Duration)
+        {
+            if (!symbolInterval.CandleList.TryGetValue(time, out CryptoCandle candle))
+                continue;
+            ApplyToOpenZones(zones.LongOpen, zones.LongClosed, candle, interval, rules);
+            ApplyToOpenZones(zones.ShortOpen, zones.ShortClosed, candle, interval, rules);
         }
     }
 

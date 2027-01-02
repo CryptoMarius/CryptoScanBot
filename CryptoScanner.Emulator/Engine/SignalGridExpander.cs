@@ -445,10 +445,14 @@ public static class SignalGridExpander
         if (string.IsNullOrEmpty(entry.Algorithm))
             return null;
 
-        IStrategyPlugin? plugin = PluginManager.FindByName(entry.Algorithm)
+        // With several strategies the trading set is still read as long as one of them has none of its own
+        List<IStrategyPlugin?> plugins = [.. QueueStrategies.All(entry).Select(name => PluginManager.FindByName(name)
             ?? PluginManager.LoadedPlugins.Values.FirstOrDefault(p =>
-                p.Strategies.Any(s => s.Name.Equals(entry.Algorithm, StringComparison.OrdinalIgnoreCase)));
-        if (plugin?.SettingsBase.EntryConditions == null)
+                p.Strategies.Any(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase))))];
+        if (plugins.Any(p => p?.SettingsBase.EntryConditions == null))
+            return null;
+        IStrategyPlugin? plugin = plugins.FirstOrDefault();
+        if (plugin == null)
             return null;
 
         foreach (var (propPath, jsonVal) in entry.TradingOverrides)
@@ -481,7 +485,7 @@ public static class SignalGridExpander
     /// </summary>
     public static string? Validate(EmulatorQueueEntry entry)
     {
-        string? retiredKey = DescribeRetiredAssetKeys(entry);
+        string? retiredKey = DescribeRetiredAssetKeys(entry) ?? DescribeRetiredSymbolKeys(entry);
         if (retiredKey != null)
             return retiredKey;
 
@@ -531,6 +535,21 @@ public static class SignalGridExpander
                 + "\"UseAssetManagement\": true";
         if (entry.SerialTradeHalf != null)
             return "\"SerialTradeHalf\" is no longer a queue key (26-10-2026) - a run is always serial, leave it out";
+        return null;
+    }
+
+
+    /// <summary>
+    /// The coin lists of a queue entry, gone since 29-12-2026: a run always replays the whole exchange
+    /// (RunSymbols). Refused and not ignored, because an entry that names its coins would otherwise
+    /// measure something else than it says.
+    /// </summary>
+    private static string? DescribeRetiredSymbolKeys(EmulatorQueueEntry entry)
+    {
+        if (entry.Symbols is { Count: > 0 })
+            return "\"Symbols\" is no longer a queue key (29-12-2026) - a run always replays the whole exchange, leave it out";
+        if (entry.ExcludeSymbols is { Count: > 0 })
+            return "\"ExcludeSymbols\" is no longer a queue key (29-12-2026) - a run always replays the whole exchange, leave it out";
         return null;
     }
 

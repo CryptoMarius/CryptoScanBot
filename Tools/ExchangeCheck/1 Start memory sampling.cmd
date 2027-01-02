@@ -7,7 +7,7 @@ rem  It writes one csv per scanner, named after that scanner's data folder.
 rem  Closing the window stops the sampling - the scanners are not affected.
 rem
 rem  Change this line if you want the samples somewhere else:
-set "SAMPLE_FOLDER=E:\CryptoScanBot\Data\Memory"
+set "SAMPLE_FOLDER=F:\CryptoScanBot\Data\Memory"
 rem ==========================================================================
 
 title Memory sampling - keep this window open

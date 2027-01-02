@@ -96,6 +96,27 @@
                              Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
                 </Grid>
 
+                <!-- Close a position that has been open for a while once it stands at a profit -->
+                <Grid ColumnDefinitions="Auto,*,100" RowDefinitions="Auto"
+                      ToolTip.Tip="Hours after which a position is closed as soon as it stands at a profit: from then on the first 1m candle that closes the percentage below beyond the break-even price sells the whole position at the market. Counted from the moment it was created. Zero switches it off. Before that time nothing changes, and a take profit that is already trailing is left alone. Applies to every strategy.">
+                    <TextBlock Grid.Column="0" Text="Close in profit after (hours):"
+                               VerticalAlignment="Center"
+                               Margin="0,0,12,0" FontSize="12"/>
+                    <TextBox Grid.Column="2"
+                             Text="{Binding ProfitExitAfterHours, Mode=TwoWay}"
+                             Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*,100" RowDefinitions="Auto"
+                      IsEnabled="{Binding ProfitExitEnabled}"
+                      ToolTip.Tip="How far beyond the break-even price (fees included) the candle has to close, in percent. The close at the market pays the taker fee, so a little less than this is left, and the price can still move before the order fills.">
+                    <TextBlock Grid.Column="0" Text="Close in profit at BE + (%):"
+                               VerticalAlignment="Center"
+                               Margin="0,0,12,0" FontSize="12"/>
+                    <TextBox Grid.Column="2"
+                             Text="{Binding ProfitExitPercentage, Mode=TwoWay}"
+                             Height="26" FontSize="12" Padding="6,2" CornerRadius="4"/>
+                </Grid>
+
                 <!-- Slot Limits -->
                 <HeaderedContentControl Classes="groupbox" Header="Slot limits" Margin="0,2,0,0">
                     <StackPanel Margin="6" Spacing="4">

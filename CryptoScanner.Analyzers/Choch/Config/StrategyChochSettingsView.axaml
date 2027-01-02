@@ -13,7 +13,33 @@
             <!-- Break of Structure confirmation after the change of character -->
             <CheckBox IsChecked="{Binding RequireBosConfirmation, Mode=TwoWay}"
                       Content="Require a Break of Structure confirmation" FontSize="12"
-                      ToolTip.Tip="Only for the pullback variants: after the change of character the new trend direction first has to be confirmed by a Break of Structure before the signal fires. Flow: CHoCH, pullback pivot, BOS confirms the new trend, candle breaks the pivot, signal."/>
+                      ToolTip.Tip="Only for choch.secondary.pullback: after the change of character the new trend direction first has to be confirmed by a Break of Structure before the signal fires. Flow: CHoCH, pullback pivot, BOS confirms the new trend, candle breaks the pivot, signal."/>
+
+            <!-- How far the swing has to go beyond the level it breaks -->
+            <Grid ColumnDefinitions="*,110" ColumnSpacing="8">
+                <TextBlock Grid.Column="0" Text="Minimum break of the level %:"
+                           VerticalAlignment="Center" FontSize="12"/>
+                <NumericUpDown Grid.Column="1"
+                               Value="{Binding MinimumBreakPercentage, Mode=TwoWay}"
+                               Minimum="0" Maximum="100" Increment="0.1"
+                               Height="26" FontSize="12" Padding="4,2"
+                               CornerRadius="4"
+                               FormatString="0.00"
+                               ToolTip.Tip="How far the swing has to go beyond the level it breaks, in percent of that level, before the change of character gives a signal. A swing that only just gets past an old high or low is often a test of a resistance or support. 0 = every break counts."/>
+            </Grid>
+
+            <!-- How long the pullback to the broken level may take -->
+            <Grid ColumnDefinitions="*,110" ColumnSpacing="8">
+                <TextBlock Grid.Column="0" Text="Pullback within candles:"
+                           VerticalAlignment="Center" FontSize="12"/>
+                <NumericUpDown Grid.Column="1"
+                               Value="{Binding PullbackMaxCandles, Mode=TwoWay}"
+                               Minimum="1" Maximum="500" Increment="1"
+                               Height="26" FontSize="12" Padding="4,2"
+                               CornerRadius="4"
+                               FormatString="0"
+                               ToolTip.Tip="Only for choch.primary.pullback. After the change of character the price has to come back to the broken level and close beyond it again within this number of candles, otherwise there is no signal."/>
+            </Grid>
 
         </StackPanel>
     </HeaderedContentControl>

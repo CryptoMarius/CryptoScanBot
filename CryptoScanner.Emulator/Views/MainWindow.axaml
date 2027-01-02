@@ -123,7 +123,7 @@
                                 Command="{Binding EditRunConfigCommand}"
                                 CommandParameter="{Binding $parent[Window]}"
                                 IsEnabled="{Binding !IsRunning}"
-                                ToolTip.Tip="Set the replay period, the symbols to run and a label (saved to CryptoScanBot-Emulator.json)."/>
+                                ToolTip.Tip="Set the replay period, the symbols to run and a description (saved to CryptoScanBot-Emulator.json)."/>
                         <Border Width="1" Background="#606060" Margin="4,2"/>
                         <Button Content="Start"
                                 Command="{Binding StartCommand}"

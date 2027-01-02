@@ -94,16 +94,13 @@ public class SrFlipBase : SignalCreateBase
     /// </summary>
     private static int? FirstConfirmation(IReadOnlyList<CryptoCandle> candles, SupportResistanceEvent flip, SrFlipSettings settings)
     {
-        SupportResistance.Parameters p = SupportResistance.Default;
         int side = flip.Side == CryptoTradeSide.Long ? 1 : -1;
-        // The flip's stop sits StopAtr ATR beyond the level, so the ATR of the retest candle follows from it
-        double atr = Math.Abs(flip.Level - flip.Stop) / p.StopAtr;
         CryptoCandle retest = candles[flip.Index];
         int last = Math.Min(candles.Count - 1, flip.Index + settings.ConfirmationCandles);
         for (int j = flip.Index + 1; j <= last; j++)
         {
             CryptoCandle candle = candles[j];
-            if ((flip.Level - (double)candle.Close) * side > p.RetestAtr * atr)
+            if ((flip.Cancel - (double)candle.Close) * side > 0)
                 return null;
             bool beyond = side == 1 ? candle.Close > retest.High : candle.Close < retest.Low;
             if (Turns(candle, side) && beyond && VolumeUp(candles, j, settings.VolumeFactor))
@@ -117,9 +114,12 @@ public class SrFlipBase : SignalCreateBase
     /// The candle a trade on this flip is entered on: the confirmation candle, or with WaitForConfirmation
     /// off the retest candle itself (on enough volume). Null when the flip never got an entry. The chart
     /// draws the flip there too, so the arrow sits where the strategy would act.
+    /// Null as well for a zone with fewer turns than MinimumTouches.
     /// </summary>
     public static int? EntryIndex(IReadOnlyList<CryptoCandle> candles, SupportResistanceEvent flip, SrFlipSettings settings)
     {
+        if (flip.Kind == SupportResistanceKind.Horizontal && flip.Touches < settings.MinimumTouches)
+            return null;
         if (settings.WaitForConfirmation)
             return FirstConfirmation(candles, flip, settings);
         return VolumeUp(candles, flip.Index, settings.VolumeFactor) ? flip.Index : null;

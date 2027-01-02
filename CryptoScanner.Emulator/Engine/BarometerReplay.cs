@@ -27,6 +27,8 @@ namespace CryptoScanner.Emulator.Engine;
 /// than the live one (50 coins against several hundred), so a threshold measured here does not
 /// transfer one to one to the live scanner - but it is the market this run actually traded in, and
 /// it is the same formula (CryptoBarometerPrice), which is what makes runs comparable to each other.
+/// Since 29-12-2026 a run always replays the whole exchange (RunSymbols), so the two are the same
+/// market, as far as the candles are in the store.
 /// Below <see cref="MinimumSymbols"/> coins nothing is stored at all: an average over three coins is
 /// the price change of three coins with the word "market" written on it.
 /// </para>
@@ -41,6 +43,8 @@ namespace CryptoScanner.Emulator.Engine;
 /// back instead of computing them again - which takes the barometer out of the replay loop entirely.
 /// That it is the same answer is not an assumption: runs 802 and 803 had the same period and the same
 /// 66 coins, and on all 39.365 shared moments the values were identical to the cent.
+/// Since 29-12-2026 there is no coin list to compare: BarometerSeriesMarker says when the stored
+/// minutes are still right, and a minute that is not stored is measured and added.
 /// </para>
 /// <para>
 /// This replaced the BarometerSnapshot table on 04-09-2026. That table stored the same measurement a
@@ -84,17 +88,10 @@ internal sealed class BarometerReplay
     private readonly BarometerResult result = new();
 
     /// <summary>
-    /// Whether the stored series may be read back instead of measured again. True when the marker in
-    /// the candle store says the $BMP/$BMX candles were measured over exactly this coin list and this
-    /// volume threshold; false the first time, and after coins are added or removed.
+    /// The stored series this run reads and adds to: per quote coin the Id in its marker, set by
+    /// <see cref="BeginRun"/>. A quote coin with too few coins has none.
     /// </summary>
-    private readonly bool reuse;
-
-    /// <summary>
-    /// The markers a measuring run writes once it has completed (see <see cref="WriteMarkers"/>).
-    /// Empty when the series is reused.
-    /// </summary>
-    private readonly List<(string Key, string Value)> markersToWrite = [];
+    private readonly Dictionary<string, string> seriesIds = [];
 
     /// <summary>
     /// Per quote coin and interval, the minutes of a reused series that had no stored candle and
@@ -102,6 +99,8 @@ internal sealed class BarometerReplay
     /// at the end of the run writes them away and the next run finds them. Until 25-10-2026 they were
     /// pruned with the chunk they belonged to: only the last chunk survived to the save, and a series
     /// with a hole was measured again by every run without the hole ever closing.
+    /// Since 29-12-2026 this holds for every run - a series measured from scratch is one where every
+    /// minute is missing - and the minutes go to the store between two chunks (<see cref="SaveMeasured"/>).
     /// </summary>
     private readonly Dictionary<(string Quote, CryptoIntervalPeriod Interval), HashSet<CandleTime>> measuredAgain = [];
 
@@ -112,39 +111,11 @@ internal sealed class BarometerReplay
     private CandleTime? firstMeasuredAgain;
     private CandleTime? lastMeasuredAgain;
 
-    /// <summary>The Meta key that says which coin list a quote coin's barometer series belongs to.</summary>
+    /// <summary>The Meta key of the marker of a quote coin's barometer series (<see cref="BarometerSeriesMarker"/>).</summary>
     internal static string MarkerKey(string quoteName) => "Barometer:" + Constants.SymbolNameBarometerPrice + quoteName;
 
     /// <summary>
-    /// What the stored series has to match: the coins it was measured over and the volume threshold
-    /// that decided which of them took part at each moment. Both change the outcome, so both are in
-    /// the marker - a run with the threshold at 0 instead of 15 million measures a different market
-    /// over the same coins, which is exactly what happened on 02-09-2026 without anyone noticing.
-    /// </summary>
-    internal static string MarkerFor(CryptoQuoteData quoteData, List<CryptoSymbol> symbols)
-    {
-        List<string> names = [.. symbols.Select(s => s.Name)];
-        names.Sort(StringComparer.Ordinal);
-        //return $"volume={quoteData.MinimalVolume};coins={string.Join(",", names)}";
-        // The $BMX candles also carry the market trend (MarketTrendPrimary/Secondary), and that
-        // depends on the zigzag settings of Settings.Trend. Without them in the marker a run with
-        // other trend settings read back the market trend of an earlier setting (31-10-2026). Only
-        // added when the settings differ from the defaults, so the series measured so far - all on
-        // the defaults, as far as known - stay valid instead of all being measured again.
-        //return $"volume={quoteData.MinimalVolume};{TrendMarkerPart()}coins={string.Join(",", names)}";
-        // Since 06-12-2026 the volume that decides which coins take part rolls over the last 24 hours
-        // (EmulatorVolume.ApplyRollingVolume) instead of yesterday's daily candle: another set of coins
-        // per hour, so a series measured before is measured again once.
-        //return $"volume={quoteData.MinimalVolume};volume24=rolling;{TrendMarkerPart()}coins={string.Join(",", names)}";
-        // Since 13-12-2026 the emulator keeps the candle depth of the live scanner (IndicatorWarmup.WarmupDepth,
-        // 500 instead of 270), and the ZigZag behind the market trend is trimmed to that depth, so the market
-        // trend of a series measured before is measured again once.
-        return $"volume={quoteData.MinimalVolume};volume24=rolling;depth={CandleTools.CandleCountFetch};{TrendMarkerPart()}coins={string.Join(",", names)}";
-    }
-
-
-    /// <summary>
-    /// The trend settings part of <see cref="MarkerFor"/>: empty on the default zigzag settings,
+    /// The trend settings part of <see cref="BarometerSeriesMarker.SettingsFor"/>: empty on the default zigzag settings,
     /// "trend=...;" otherwise.
     /// </summary>
     internal static string TrendMarkerPart()
@@ -181,44 +152,14 @@ internal sealed class BarometerReplay
                 intervals.Add(interval);
         }
         intervals.Sort((a, b) => a.Duration.CompareTo(b.Duration));
-
-        // One decision for the whole run, taken here rather than per minute: every quote coin has to
-        // match, otherwise this run measures again and writes a fresh series. Deliberately blunt -
-        // half a series from one coin list and half from another is the kind of mixture that reads
-        // as a real measurement and is not one.
-        reuse = perQuote.Count > 0 && perQuote.TrueForAll(q =>
-            CandleDatabase.ReadMeta(exchange, MarkerKey(q.QuoteData.Name)) == MarkerFor(q.QuoteData, q.Symbols));
-
-        //if (reuse)
-        //    GlobalData.AddTextToLogTab("Barometer: reading the series measured by an earlier run over the same coins");
-        //else
-        if (!reuse)
-        {
-            // The new marker is held back until the run has completed and its candles are saved
-            // (WriteMarkers). It used to be written right here, at the start: run 118 on HyperLiquid
-            // was stopped at 29% on 25-10-2026, the marker already vouched for the whole series, and
-            // every run after it found nothing from 17-03 on, measured it again and never kept it.
-            // The OLD marker goes now: this run overwrites the stored candles - the save after a Stop
-            // writes them as well - so it would vouch for a series that is no longer the one it
-            // describes, half this coin list and half the previous one.
-            // Since 31-10-2026 the old marker goes in BeginRun, not here: the runner can still drop
-            // this barometer (too few coins, HasEnoughSymbols), and a run that measures nothing and
-            // overwrites nothing must not invalidate a good stored series.
-            foreach ((CryptoQuoteData quoteData, List<CryptoSymbol> quoteSymbols) in perQuote)
-            {
-                //CandleDatabase.DeleteMeta(exchange, MarkerKey(quoteData.Name));
-                markersToWrite.Add((MarkerKey(quoteData.Name), MarkerFor(quoteData, quoteSymbols)));
-            }
-            //GlobalData.AddTextToLogTab("Barometer: measuring it for this coin list, later runs read it back once this run has completed");
-        }
     }
 
 
     /// <summary>
     /// Called by the runner once it has decided to keep this barometer for the run (after the
-    /// HasEnoughSymbols check), before the first measurement. Says in the log whether the stored
-    /// series is read back or measured again, removes the marker of a series this run is going to
-    /// overwrite (see the constructor), and marks the quote coins with too few coins of their own.
+    /// HasEnoughSymbols check), before the first measurement. Decides per quote coin whether the stored
+    /// series can be used (<see cref="PrepareSeries"/>) and marks the quote coins with too few coins of
+    /// their own.
     /// <para>
     /// That last part since 31-10-2026: a quote coin of the run with fewer than
     /// <see cref="MinimumSymbols"/> coins never gets a barometer value. The live scanner measures such
@@ -228,26 +169,118 @@ internal sealed class BarometerReplay
     /// of passing (BarometerHelper.CheckValidBarometer).
     /// </para>
     /// </summary>
-    public void BeginRun()
+    /// <param name="from">The first replayed minute</param>
+    /// <param name="until">The last replayed minute, not later than the present</param>
+    /// <param name="exchangeSymbols">Every coin of the exchange, so also one without candles in this period</param>
+    public void BeginRun(CandleTime from, CandleTime until, IReadOnlyCollection<CryptoSymbol> exchangeSymbols)
     {
-        if (reuse)
-            GlobalData.AddTextToLogTab("Barometer: reading the series measured by an earlier run over the same coins");
-        else
-        {
-            foreach ((CryptoQuoteData quoteData, _) in perQuote)
-                CandleDatabase.DeleteMeta(exchange, MarkerKey(quoteData.Name));
-            GlobalData.AddTextToLogTab("Barometer: measuring it for this coin list, later runs read it back once this run has completed");
-        }
-
         foreach ((CryptoQuoteData quoteData, List<CryptoSymbol> quoteSymbols) in perQuote)
         {
             if (quoteSymbols.Count >= MinimumSymbols)
+            {
+                PrepareSeries(quoteData, [.. exchangeSymbols.Where(s => s.QuoteData == quoteData)], from, until);
                 continue;
+            }
             foreach (CryptoInterval interval in intervals)
                 exchange.Data.GetBarometer(quoteData.Name, interval.IntervalPeriod).PriceSymbolCount = quoteSymbols.Count;
             GlobalData.AddTextToLogTab($"Barometer: {quoteData.Name} has {quoteSymbols.Count} coin(s) in this run, " +
                 $"fewer than {MinimumSymbols}, so its barometer conditions count as neutral (as in the live scanner)");
         }
+    }
+
+
+    /// <summary>
+    /// Decides whether the stored series of a quote coin is still right for the coins that are in the
+    /// candle store now, and starts it from scratch when it is not (see <see cref="BarometerSeriesMarker"/>).
+    /// <para>
+    /// From scratch means: the stored candles go first. Overwriting them minute by minute left the old
+    /// ones wherever this run did not come - after a Stop, or outside a shorter period - under a marker
+    /// that vouched for all of them. With an empty store nothing old can be read back, so the marker can
+    /// be written right away, and a run that is stopped halfway keeps what it measured. Until 29-12-2026
+    /// the marker waited for a completed run, and a stopped one was measured again completely.
+    /// </para>
+    /// <para>
+    /// Per quote coin, so a new coin on USDC does not cost the series of USDT.
+    /// </para>
+    /// </summary>
+    private void PrepareSeries(CryptoQuoteData quoteData, List<CryptoSymbol> symbols, CandleTime from, CandleTime until)
+    {
+        string key = MarkerKey(quoteData.Name);
+        string settings = BarometerSeriesMarker.SettingsFor(quoteData);
+        BarometerSeriesMarker? stored = BarometerSeriesMarker.Parse(CandleDatabase.ReadMeta(exchange, key));
+
+        // The warmup of the ordinary load may have left recent candles in memory; the stored series is
+        // read per chunk (LoadStoredSeries)
+        List<CryptoSymbol> barometerSymbols = BarometerSymbols(quoteData.Name);
+        foreach (CryptoSymbol symbol in barometerSymbols)
+        {
+            foreach (CryptoSymbolInterval symbolInterval in symbol.Data.SymbolIntervalList)
+                symbolInterval.CandleList.Clear();
+        }
+
+        string? reason = null;
+        if (stored == null)
+            reason = "no usable series stored yet";
+        else if (stored.Settings != settings)
+            reason = $"the stored series was measured with other settings ({stored.Settings}, now {settings})";
+        else if (stored.FindUnmeasuredCoin(RunSymbols.TakingPart(exchange, symbols, stored.From, stored.Until, quoteData.MinimalVolume)) is string coin)
+            reason = $"{coin} has candles in the measured period that were not there when it was measured";
+
+        BarometerSeriesMarker marker;
+        if (stored == null || reason != null)
+        {
+            CandleDatabase.DeleteMeta(exchange, key);
+            int deleted = 0;
+            foreach (CryptoSymbol symbol in barometerSymbols)
+                deleted += CandleDatabase.DeleteCandles(exchange, symbol);
+
+            marker = new BarometerSeriesMarker
+            {
+                Settings = settings,
+                Id = Guid.NewGuid().ToString("N"),
+                From = from,
+                Until = until,
+                Coins = RunSymbols.TakingPart(exchange, symbols, from, until, quoteData.MinimalVolume),
+            };
+            GlobalData.AddTextToLogTab($"Barometer: measuring {quoteData.Name} from scratch - {reason} " +
+                $"({deleted} old candle(s) removed); later runs read it back");
+        }
+        else
+        {
+            CandleTime widestFrom = from < stored.From ? from : stored.From;
+            CandleTime widestUntil = until > stored.Until ? until : stored.Until;
+            marker = stored.Extend(from, until, RunSymbols.TakingPart(exchange, symbols, widestFrom, widestUntil, quoteData.MinimalVolume));
+            GlobalData.AddTextToLogTab($"Barometer: reading the stored series of {quoteData.Name} " +
+                $"({stored.From.ToDateTime():yyyy-MM-dd} .. {stored.Until.ToDateTime():yyyy-MM-dd}, {stored.Coins.Count} coin(s)), missing minutes are measured and added");
+        }
+
+        CandleDatabase.WriteMeta(exchange, key, marker.ToString());
+        seriesIds[quoteData.Name] = marker.Id;
+    }
+
+
+    /// <summary>The $BMP and $BMX symbol of a quote coin, as far as they exist.</summary>
+    private List<CryptoSymbol> BarometerSymbols(string quoteName)
+    {
+        List<CryptoSymbol> symbols = [];
+        foreach (string prefix in new[] { Constants.SymbolNameBarometerPrice, Constants.SymbolNameBarometerExtra })
+        {
+            if (exchange.TryGetSymbolByPair(prefix + quoteName, out CryptoSymbol? symbol) && symbol != null)
+                symbols.Add(symbol);
+        }
+        return symbols;
+    }
+
+
+    /// <summary>
+    /// Whether the series in the store is still the one this run started with. Another emulator on the
+    /// same candle file can have started it again with other settings; its minutes may not be read
+    /// here, and the minutes of this run may not be added to it.
+    /// </summary>
+    private bool IsOwnSeries(string quoteName)
+    {
+        return seriesIds.TryGetValue(quoteName, out string? id)
+            && BarometerSeriesMarker.Parse(CandleDatabase.ReadMeta(exchange, MarkerKey(quoteName)))?.Id == id;
     }
 
 
@@ -267,26 +300,6 @@ internal sealed class BarometerReplay
             foreach (CryptoInterval interval in intervals)
                 BarometerTools.CalculateForSymbols(exchange, quoteData, symbols, interval, lastClosedMinute, MinimumSymbols, result);
         }
-    }
-
-
-    /// <summary>True when this run measured its own series and has a marker to write once it completed.</summary>
-    public bool HasMarkersToWrite => markersToWrite.Count > 0;
-
-
-    /// <summary>
-    /// Write the markers of a run that measured its own series, so later runs over the same coins
-    /// read it back. Only for a run that COMPLETED and whose candles were saved: the marker says the
-    /// stored series is whole, and a stopped run leaves it half measured. Nothing to write when the
-    /// series was reused - its marker is already there.
-    /// </summary>
-    public void WriteMarkers()
-    {
-        foreach ((string key, string value) in markersToWrite)
-            CandleDatabase.WriteMeta(exchange, key, value);
-        if (markersToWrite.Count > 0)
-            GlobalData.AddTextToLogTab("Barometer: series stored, later runs over the same coins read it back");
-        markersToWrite.Clear();
     }
 
 
@@ -358,11 +371,12 @@ internal sealed class BarometerReplay
             // barometer is a function of the candles, the coin list and the volume threshold, and
             // none of those changed - runs 802 and 803 proved it on their own numbers: same period,
             // same 66 coins, and on all 39.365 shared moments the values were identical to the cent.
+            // Whether that still holds is decided once, at the start of the run (BeginRun).
             List<CryptoInterval> toMeasure = [];
             List<CryptoInterval> withoutMarketTrend = [];
             foreach (CryptoInterval interval in intervals)
             {
-                if (reuse && ReadCandles(quoteData.Name, interval, lastClosedMinute, out bool marketTrendRead))
+                if (ReadCandles(quoteData.Name, interval, lastClosedMinute, out bool marketTrendRead))
                 {
                     if (!marketTrendRead)
                         withoutMarketTrend.Add(interval);
@@ -390,7 +404,7 @@ internal sealed class BarometerReplay
                 StoreCandles(quoteData.Name, interval);
             }
 
-            if (reuse && toMeasure.Count > 0)
+            if (toMeasure.Count > 0)
                 measuredThisMinuteAgain = true;
         }
 
@@ -408,13 +422,16 @@ internal sealed class BarometerReplay
     /// start says nothing about the minutes that turn out to be missing. Run 119 on HyperLiquid read
     /// for 29% and measured the rest, 2.399s of a 6.001s run, under a log that said it was reading.
     /// Nothing to say for a run that measured the whole series itself.
+    /// Since 29-12-2026 it says so for every run, also one that measured everything.
     /// </summary>
     public void LogMeasuredAgain()
     {
-        if (!reuse)
-            return;
         GlobalData.AddTextToLogTab(MeasuredAgainText(minutesMeasuredAgain, minutesReplayed, firstMeasuredAgain, lastMeasuredAgain));
     }
+
+
+    /// <summary>The replayed minutes this run had to measure, because the store had nothing for them.</summary>
+    internal int MinutesMeasured => minutesMeasuredAgain;
 
 
     /// <summary>The end-of-run line of <see cref="LogMeasuredAgain"/>.</summary>
@@ -454,15 +471,15 @@ internal sealed class BarometerReplay
     /// Except the minutes this run measured itself because the store had nothing for them: those
     /// stay until the save at the end of the run (see measuredAgain). A series with a hole therefore
     /// costs at most the memory a measuring run already uses.
+    /// Since 29-12-2026 they go to the store between two chunks (<see cref="SaveMeasured"/>), so only a
+    /// chunk that could not be written is still there.
     /// </para>
     /// </summary>
     public void LoadStoredSeries(CandleTime from, CandleTime to)
     {
-        if (!reuse)
-            return;
-
         foreach ((CryptoQuoteData quoteData, _) in perQuote)
         {
+            bool ownSeries = IsOwnSeries(quoteData.Name);
             foreach (string prefix in new[] { Constants.SymbolNameBarometerPrice, Constants.SymbolNameBarometerExtra })
             {
                 if (!exchange.TryGetSymbolByPair(prefix + quoteData.Name, out CryptoSymbol? symbol) || symbol == null)
@@ -470,7 +487,7 @@ internal sealed class BarometerReplay
 
                 foreach (CryptoInterval interval in intervals)
                 {
-                    List<CryptoCandle> stored = CandleSource.Load(symbol, interval, from, to);
+                    List<CryptoCandle> stored = ownSeries ? CandleSource.Load(symbol, interval, from, to) : [];
                     CryptoCandleList candles = symbol.GetSymbolInterval(interval.IntervalPeriod).CandleList;
                     measuredAgain.TryGetValue((quoteData.Name, interval.IntervalPeriod), out HashSet<CandleTime>? keep);
                     lock (candles)
@@ -491,16 +508,9 @@ internal sealed class BarometerReplay
 
 
     /// <summary>
-    /// False once a chunk of a measuring run could not be written to the candle store; the series
-    /// then has a hole and may not be marked as whole (see <see cref="SaveAndPruneMeasured"/>).
-    /// </summary>
-    public bool ChunksSaved { get; private set; } = true;
-
-
-    /// <summary>
-    /// For a run that MEASURES its series: write the $BMP/$BMX candles measured so far to the candle
-    /// store and drop the ones before <paramref name="before"/> from memory. Called between two
-    /// chunks, like the pruning of the run's own coins.
+    /// Write the $BMP/$BMX candles this run measured to the candle store and drop the ones before
+    /// <paramref name="before"/> from memory. Called between two chunks, like the pruning of the run's own
+    /// coins, and with null at the end of the run, which leaves the memory as it is.
     /// <para>
     /// Added 31-10-2026. A measuring run stores a candle per minute per interval for both barometer
     /// symbols (the reuse reads them back per minute, see <see cref="ReadCandles"/>, so the spacing has
@@ -508,37 +518,47 @@ internal sealed class BarometerReplay
     /// pruning, returns at once when the series is not reused. On 273 days that is 5 intervals x 2
     /// symbols x ~393.000 minutes in memory, all written in one go by the save at the end of the run.
     /// Now each chunk is written when it is done and memory stays at one chunk. A chunk that cannot be
-    /// written stays in memory for the save at the end, and the series is then not marked as whole.
+    /// written stays in memory for the next save (29-12-2026; if that fails too, a later run finds the
+    /// minutes missing and measures them).
     /// </para>
     /// </summary>
-    public void SaveAndPruneMeasured(CandleTime before)
+    public void SaveMeasured(CandleTime? before)
     {
-        if (reuse)
-            return;
-
         foreach ((CryptoQuoteData quoteData, _) in perQuote)
         {
-            foreach (string prefix in new[] { Constants.SymbolNameBarometerPrice, Constants.SymbolNameBarometerExtra })
-            {
-                if (!exchange.TryGetSymbolByPair(prefix + quoteData.Name, out CryptoSymbol? symbol) || symbol == null)
-                    continue;
+            // Nothing measured: everything came out of the store and LoadStoredSeries does the pruning
+            if (!measuredAgain.Keys.Any(k => k.Quote == quoteData.Name))
+                continue;
 
+            List<CryptoSymbol> symbols = BarometerSymbols(quoteData.Name);
+            if (IsOwnSeries(quoteData.Name))
+            {
                 try
                 {
                     using CandleDatabase database = new(exchange);
                     database.Open();
-                    CandleDatabase.SaveCandlesForSymbol(database.Connection, symbol);
+                    foreach (CryptoSymbol symbol in symbols)
+                        CandleDatabase.SaveCandlesForSymbol(database.Connection, symbol);
                 }
                 catch (Exception error)
                 {
-                    ChunksSaved = false;
-                    GlobalData.AddTextToLogTab($"Barometer: writing {symbol.Name} between two chunks failed ({error.Message}), " +
-                        "kept in memory for the save at the end of the run; the series will not be marked as whole");
+                    GlobalData.AddErrorToLogTab($"Barometer: writing the series of {quoteData.Name} failed ({error.Message}), " +
+                        "a next save tries again and a later run measures what is missing");
                     continue;
                 }
+            }
+            else
+                GlobalData.AddTextToLogTab($"Barometer: the measured minutes of {quoteData.Name} are not stored, " +
+                    "another emulator started that series again during this run");
 
-                foreach (CryptoInterval interval in intervals)
-                    symbol.GetSymbolInterval(interval.IntervalPeriod).CandleList.RemoveBefore(before);
+            foreach (CryptoInterval interval in intervals)
+            {
+                measuredAgain.Remove((quoteData.Name, interval.IntervalPeriod));
+                if (before is CandleTime cutoff)
+                {
+                    foreach (CryptoSymbol symbol in symbols)
+                        symbol.GetSymbolInterval(interval.IntervalPeriod).CandleList.RemoveBefore(cutoff);
+                }
             }
         }
     }
@@ -709,7 +729,7 @@ internal sealed class BarometerReplay
     /// Correction 31-10-2026: the paragraph above no longer describes the code. A candle is written
     /// for every replayed minute (at = the minute just measured), because the reuse reads the series
     /// back minute by minute (ReadCandles). A measuring run writes them away and drops them from
-    /// memory per chunk (SaveAndPruneMeasured).
+    /// memory per chunk (SaveMeasured).
     /// </para>
     /// <para>
     /// There are no rows per position any more either. A position already carries the average per
@@ -729,16 +749,13 @@ internal sealed class BarometerReplay
 
         // A reused series that had no candle here: remember the minute, so the pruning between
         // chunks leaves it for the save at the end of the run. A measuring run prunes nothing.
-        // (Since 31-10-2026 a measuring run writes and prunes per chunk, see SaveAndPruneMeasured.)
-        if (reuse)
+        // (Since 31-10-2026 a measuring run writes and prunes per chunk, see SaveMeasured.)
+        if (!measuredAgain.TryGetValue((quoteName, interval.IntervalPeriod), out HashSet<CandleTime>? minutes))
         {
-            if (!measuredAgain.TryGetValue((quoteName, interval.IntervalPeriod), out HashSet<CandleTime>? minutes))
-            {
-                minutes = [];
-                measuredAgain[(quoteName, interval.IntervalPeriod)] = minutes;
-            }
-            minutes.Add(at);
+            minutes = [];
+            measuredAgain[(quoteName, interval.IntervalPeriod)] = minutes;
         }
+        minutes.Add(at);
     }
 
 

@@ -11,6 +11,15 @@ namespace CryptoScanner.Core.Exchange.Kraken.Perpetual;
 /// </summary>
 public class Candle(ExchangeBase api) : CandleBase(api), ICandle
 {
+    /// <summary>
+    /// Measured on 31-12-2026: "from" plus "count" gives the first candles at or after "from", and the 1m
+    /// candles go back to the start of the contract (USDCUSD 11-03-2023). A stretch without trades has no
+    /// candles at all (CATIUSD 02-01-2026 17:39 up to 04-01-2026 06:49 UTC, 2229 minutes), so the page for it
+    /// only holds candles after it, and the hole stayed open every night.
+    /// </summary>
+    public override bool PageStartsAtWindow => true;
+
+
     public async Task<(bool, int, CandleTime)> GetCandlesForInterval(IDisposable clientBase,
         CryptoSymbol symbol, CryptoInterval interval, CandleTime fetchFrom)
     {

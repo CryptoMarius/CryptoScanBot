@@ -97,6 +97,8 @@ public class SettingsEntryConditions
     // of the period; skipping them would have added +73,79 to failedbreakout (329 positions fewer)
     // and next to nothing to dbr. Longs just under a resistance showed no such pattern, so there is
     // no long counterpart. The levels come from SupportResistance.CurrentLevels.
+    // Since 31-12-2026 the support is a zone of SupportResistanceZones, as on the chart, and the room is
+    // counted from the top of that zone. The measurement above was made with the old levels.
     public bool SkipShortAboveSupport { get; set; } = false;
     public decimal SupportMinimumRoomAtr { get; set; } = 0.5m;
 

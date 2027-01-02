@@ -28,24 +28,40 @@ public class EmulatorQueueFolderTests
     }
 
 
-    private string Put(string name, DateTime lastWriteUtc)
+    /// <summary>Writes the file with both its creation time and its last write time set to <paramref name="whenUtc"/>.</summary>
+    private string Put(string name, DateTime whenUtc)
     {
         string path = Path.Combine(_folder, name);
         File.WriteAllText(path, "[]");
-        File.SetLastWriteTimeUtc(path, lastWriteUtc);
+        File.SetCreationTimeUtc(path, whenUtc);
+        File.SetLastWriteTimeUtc(path, whenUtc);
         return path;
     }
 
 
     [TestMethod]
-    public void PickNext_TakesTheAlphabeticallyFirstJsonFile()
+    public void PickNext_TakesTheOldestJsonFileRegardlessOfItsName()
     {
+        // Until 27-12-2026 this was name order ("01-..." before "02-..."); now it is arrival order, so
+        // that a second batch of queue files cannot cut into an earlier batch's remaining files just
+        // because its own numbering happens to sort earlier (see PickNext's doc comment)
         DateTime old = new(2026, 9, 7, 8, 0, 0, DateTimeKind.Utc);
-        Put("02-halves.json", old);
-        string first = Put("01-current.json", old);
+        string first = Put("02-halves.json", old);
+        Put("01-current.json", old.AddMinutes(1));
         Put("00-notes.txt", old);
 
-        Assert.AreEqual(first, EmulatorQueueFolder.PickNext(_folder, old.AddMinutes(1), TimeSpan.FromSeconds(10)));
+        Assert.AreEqual(first, EmulatorQueueFolder.PickNext(_folder, old.AddMinutes(2), TimeSpan.FromSeconds(10)));
+    }
+
+
+    [TestMethod]
+    public void PickNext_APriorityFileGoesFirstEvenWhenItArrivedLater()
+    {
+        DateTime old = new(2026, 9, 7, 8, 0, 0, DateTimeKind.Utc);
+        Put("01-current.json", old);
+        string priority = Put(EmulatorQueueFolder.PriorityPrefix + "rmk.json", old.AddMinutes(1));
+
+        Assert.AreEqual(priority, EmulatorQueueFolder.PickNext(_folder, old.AddMinutes(2), TimeSpan.FromSeconds(10)));
     }
 
 
@@ -122,15 +138,11 @@ public class EmulatorQueueFolderTests
     public void AReleaseBuildLeavesTheDebugOnlyFilesAlone()
     {
         DateTime old = DateTime.UtcNow.AddHours(-1);
-        string debugOnly = Path.Combine(_folder, "01-choch" + EmulatorQueueFolder.DebugOnlySuffix);
-        string release = Path.Combine(_folder, "02-mac.json");
-        File.WriteAllText(debugOnly, "[]");
-        File.WriteAllText(release, "[]");
-        File.SetLastWriteTimeUtc(debugOnly, old);
-        File.SetLastWriteTimeUtc(release, old);
+        string debugOnly = Put("01-choch" + EmulatorQueueFolder.DebugOnlySuffix, old);
+        string release = Put("02-mac.json", old.AddMinutes(1));
 
         Assert.AreEqual(release, EmulatorQueueFolder.PickNext(_folder, DateTime.UtcNow, TimeSpan.Zero, includeDebugOnly: false));
         Assert.AreEqual(debugOnly, EmulatorQueueFolder.PickNext(_folder, DateTime.UtcNow, TimeSpan.Zero, includeDebugOnly: true),
-            "a Debug build runs everything, in name order");
+            "a Debug build runs everything, oldest first");
     }
 }

@@ -619,6 +619,7 @@ public class PositionMonitor : IDisposable
                                 GlobalData.ActiveExchange!.Data.PositionList.TryRemove(PositionTools.ListedKey(GlobalData.ActiveExchange!, position) ?? PositionTools.PositionListKey(position), out _);
                                 GlobalData.SendMvvmMessage(new PositionIsClosedMessage(position));
                                 GlobalData.PositionClosed?.Invoke(position);
+                                GlobalData.PositionChanged?.Invoke(position, CryptoPositionEvent.Closed, null, null);
                                 position = null;
                             }
                             else
@@ -1046,6 +1047,7 @@ public class PositionMonitor : IDisposable
         // Send the created position to the ViewModel
         GlobalData.SendMvvmMessage(new PositionIsCreatedMessage(position!));
         GlobalData.PositionCreated?.Invoke(position!);
+        GlobalData.PositionChanged?.Invoke(position!, CryptoPositionEvent.New, null, null);
         return true;
     }
 
@@ -1502,6 +1504,57 @@ public class PositionMonitor : IDisposable
     /// </summary>
     internal static bool MarketExitDue(CryptoTradeSide side, double marketMove, decimal percentage)
         => percentage > 0 && MarketMove.ForSide(marketMove, side) <= -(double)percentage;
+
+
+    /// <summary>
+    /// Closes a position that has been open for Trading.ProfitExitAfterHours as soon as a candle closes
+    /// at a profit (see <see cref="ProfitExitDue"/>). Uses the same door as the market exit:
+    /// ExitRequested makes CalculateTpPrice aim through the last price, and the scanner's own close
+    /// sends the close signal to Altrady, which has no such rule of its own.
+    /// <para>
+    /// Asked on every candle AFTER its fills, unlike the market exit: a candle that runs through the take
+    /// profit closes the position there, and a request made before that fill would mark it as a close at the
+    /// market, for which a close signal goes to Altrady as well (ThreadCheckFinishedPosition.ClosedOnTakeProfit).
+    /// </para>
+    /// </summary>
+    private void CheckProfitExit(CryptoPosition position)
+    {
+        if (position.ExitRequested || position.CloseTime.HasValue || position.Status != CryptoPositionStatus.Trading)
+            return;
+        if (!ProfitExitDue(position, LastCandle1m.Close, LastCandle1mCloseTimeDate))
+            return;
+
+        position.ExitRequested = true;
+        position.ForceCheckPosition = true;
+        GlobalData.AddTextToLogTab($"{Symbol.Name} {position.SideText} position {position.Id} exit requested: " +
+            $"open for more than {GlobalData.Settings.Trading.ProfitExitAfterHours.ToString0("N1")} hours and the close {LastCandle1m.Close.ToString0()} " +
+            $"is {GlobalData.Settings.Trading.ProfitExitPercentage.ToString0("N2")}% or more beyond the break-even price {position.TpGridBreakEvenPrice.ToString0()}");
+    }
+
+
+    /// <summary>
+    /// Has the position been open for Trading.ProfitExitAfterHours and did the candle close
+    /// Trading.ProfitExitPercentage or more at the profitable side of break-even?
+    /// <para>
+    /// Measured from TpGridBreakEvenPrice and not from BreakEvenPrice: the latter drops (for a long)
+    /// with every partial take profit, so the rest would leave below the level that was asked for.
+    /// A take profit that is already trailing is left alone: that position reached its target and its
+    /// stop follows the price.
+    /// </para>
+    /// </summary>
+    internal static bool ProfitExitDue(CryptoPosition position, decimal close, DateTime now)
+    {
+        SettingsTrading trading = GlobalData.Settings.Trading;
+        if (trading.ProfitExitAfterHours <= 0 || position.TpGridBreakEvenPrice <= 0)
+            return false;
+        if (now < position.CreateTime.AddHours((double)trading.ProfitExitAfterHours))
+            return false;
+        if (trading.TakeProfitTrailPercentage > 0 && position.TakeProfitTrailStopPrice > 0)
+            return false;
+
+        decimal level = PricePlacement.Favorable(position.Side, position.TpGridBreakEvenPrice, Math.Max(0m, trading.ProfitExitPercentage));
+        return position.Side == CryptoTradeSide.Long ? close >= level : close <= level;
+    }
 
 
     /// <summary>
@@ -3491,6 +3544,12 @@ public class PositionMonitor : IDisposable
         if (IsEntryWithdrawn(position))
             return true;
 
+        // The profit exit is asked on every minute close: on the best price of the candle one of its
+        // minutes may be due
+        if (position.Status == CryptoPositionStatus.Trading && !position.CloseTime.HasValue
+            && ProfitExitDue(position, position.Side == CryptoTradeSide.Long ? candle.High : candle.Low, candleCloseTime.ToDateTime()))
+            return true;
+
         return false;
     }
 
@@ -3521,7 +3580,10 @@ public class PositionMonitor : IDisposable
 
         // Re-lookup: the fill cascade may have closed or replaced the position.
         foreach (CryptoPosition position in PositionTools.PositionsOf(exchange, Symbol))
+        {
+            CheckProfitExit(position);
             await GlobalData.ThreadCheckPosition!.AddToQueue(position);
+        }
     }
 
 
@@ -3745,12 +3807,25 @@ public class PositionMonitor : IDisposable
             {
                 // Simulate Trade indien openstaande orders gevuld zijn
                 //GlobalData.Logger.Info($"analyze.PaperTradingCheckOrders({Symbol.Name})");
-                if (GlobalData.Settings.Trading.TradeVia != CryptoTradeVia.RealTrading && !OrdersAlreadyProcessed)
+                // Only with a position on the coin (31-12-2026): handing over Database opens the connection,
+                // and a coin without a position has no order to check. That was a connection with two PRAGMAs
+                // for every coin on every candle, some 40 million in run 3585.
+                //if (GlobalData.Settings.Trading.TradeVia != CryptoTradeVia.RealTrading && !OrdersAlreadyProcessed)
+                if (positions.Count > 0 && GlobalData.Settings.Trading.TradeVia != CryptoTradeVia.RealTrading && !OrdersAlreadyProcessed)
                     await PaperTrading.PaperTradingCheckOrders(Database, GlobalData.ActiveExchange!, this.Symbol, LastCandle1m, BaseIntervalDuration);
             }
 
             // An entry this candle filled: the fill candle counts as well
             UpdatePositionStatistics(notFilledYet, LastCandle1m);
+
+            // A position that has been open for a while and stands at a profit. After the fills of this
+            // candle (see CheckProfitExit); a position that leaves cannot be skipped any more.
+            foreach (CryptoPosition position in positions)
+            {
+                CheckProfitExit(position);
+                if (position.ExitRequested && skippablePositions.Remove(position))
+                    canSkipPositionProcessing = false;
+            }
 
             // A standing entry that is still waiting after the fills of this candle: does the strategy
             // still want it on the book? After the fills on purpose - an entry that filled on this

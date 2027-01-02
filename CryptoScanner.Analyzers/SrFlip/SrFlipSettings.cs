@@ -21,14 +21,14 @@ public class SrFlipSettings : SettingsSignalStrategyBase
     private const string GroupConfirmation = "Confirmation";
     private const string GroupExit = "Exit";
 
-    /// <summary>Report a flip on a horizontal level (at least MinimumTouches pivots close together).</summary>
+    /// <summary>Report a flip on a horizontal zone (the price turned in it at least MinimumTouches times).</summary>
     [SettingCaption("Flip on horizontal levels", Group = GroupFlip,
-        Tooltip = "A horizontal level (pivots close together) that broke and was retested from the other side and held.")]
+        Tooltip = "A horizontal zone (where the price turned sharply at least twice, as on the chart) that broke and was retested from the other side and held.")]
     public bool UseHorizontal { get; set; } = true;
 
-    /// <summary>How many pivots a horizontal level needs before its flip counts. Two is the minimum a level has.</summary>
+    /// <summary>How many turns a horizontal zone needs before its flip counts. Two is the minimum a zone has.</summary>
     [SettingCaption("Minimum touches", Group = GroupFlip, Indented = true, EnabledWhen = nameof(UseHorizontal),
-        Tooltip = "How many pivots a horizontal level must have before its flip counts. Since 28-09-2026 a level needs three before it breaks at all; four or more are the stronger levels.", Minimum = 2)]
+        Tooltip = "How many times the price must have turned in a horizontal zone before its flip counts: the number in the zone on the chart. Every zone has at least two.", Minimum = 2)]
     public int MinimumTouches { get; set; } = 3;
 
     /// <summary>Report a flip on a sloped line (through two lower highs or two higher lows).</summary>
@@ -64,9 +64,9 @@ public class SrFlipSettings : SettingsSignalStrategyBase
         Tooltip = "The entry candle must trade at least this many times the average volume of the 20 candles before it. 1.5 means half again as much. Zero is off.", Minimum = 0)]
     public decimal VolumeFactor { get; set; } = 1.5m;
 
-    /// <summary>The stop just beyond the level (half an average candle past it), handed to the trader.</summary>
+    /// <summary>The stop just beyond the zone or line (half an average candle past it), handed to the trader.</summary>
     [SettingCaption("Stop beyond the level", Group = GroupExit,
-        Tooltip = "The stop loss sits half an average candle (ATR) beyond the level that flipped. Off uses the global stop loss percentage.")]
+        Tooltip = "The stop loss sits half an average candle (ATR) beyond the far edge of the zone, or beyond the line, that flipped. Off uses the global stop loss percentage.")]
     public bool StopBeyondLevel { get; set; } = true;
 
     /// <summary>The take profit as a multiple of that stop distance. Zero leaves the trader's own take profit.</summary>

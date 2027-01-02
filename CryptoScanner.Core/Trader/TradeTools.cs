@@ -642,7 +642,7 @@ public class TradeTools
         // Filled-order messages are collected here and sent after the recalculation below. Whether a
         // fill closes the position is only known by then, and that decides what the message can
         // report: the result of that one order, or the final result of the whole position.
-        List<(string Text, string Realized)> filledMessages = [];
+        List<(string Text, string Realized, CryptoPositionPart Part, CryptoPositionStep Step)> filledMessages = [];
         DateTime? lastDateTime = null;
         // Profiling inside the order loop (05-12-2026)
         long profLoopOrders = 0, profLoopChanged = 0, profLoopMsg = 0, profLoopFee = 0, profLoopPaper = 0;
@@ -855,7 +855,7 @@ public class TradeTools
 
                         // Geen melding geven bij afgesloten orders
                         if (!isOrderClosed)
-                            filledMessages.Add((BuildMsgInfo(), FormatRealizedResult(position, step, breakEvenPriceBeforeFills)));
+                            filledMessages.Add((BuildMsgInfo(), FormatRealizedResult(position, step, breakEvenPriceBeforeFills), part, step));
 
                         long profPaperStart = Stopwatch.GetTimestamp();
                         if (!step.IsCalculated)
@@ -1092,6 +1092,21 @@ public class TradeTools
                 text += filledMessages[i].Realized;
             GlobalData.AddTextToLogTab(text);
             GlobalData.AddTextToTelegram(text, position, CryptoTelegramCategory.OrderFilled);
+        }
+
+        // The same fills for the SignalR clients. The closing one goes last, whatever the order of the fills
+        if (GlobalData.PositionChanged != null)
+        {
+            for (int i = 0; i < filledMessages.Count; i++)
+            {
+                if (i != closingIndex)
+                    GlobalData.PositionChanged?.Invoke(position, SignalR.CryptoPositionDto.GetFillEvent(position, filledMessages[i].Part, filledMessages[i].Step),
+                        filledMessages[i].Part, filledMessages[i].Step);
+            }
+            if (closingIndex >= 0)
+                GlobalData.PositionChanged?.Invoke(position, CryptoPositionEvent.Closed, filledMessages[closingIndex].Part, filledMessages[closingIndex].Step);
+            else if (markedAsReady && position.Status.IsReady())
+                GlobalData.PositionChanged?.Invoke(position, CryptoPositionEvent.Closed, null, null);
         }
 
         PipelineProfiler.RecordPositionResultPhases(

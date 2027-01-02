@@ -162,7 +162,7 @@ public class Positions
     }
 
 
-    internal static void Draw(PlotModel chart, CryptoSymbol symbol, List<CryptoPosition> positionList, CryptoInterval interval,
+    internal static void Draw(PlotModel chart, CryptoSymbol symbol, CryptoCandleList candleList, List<CryptoPosition> positionList, CryptoInterval interval,
         CandleTime minDate, CandleTime maxDate, string group, IReadOnlyList<string>? subPanelAxisKeys = null)
     {
         // Label offset: 1.5 candle-widths to the right of the line start
@@ -346,12 +346,11 @@ public class Positions
 
             // Allow a clear gap around the wicks so it does not cover any part of the wicks
             CandleTime openCandleTime = CandleTime.AlignFromDateTime(position.CreateTime, interval.Duration);
-            CryptoSymbolInterval symbolInterval = symbol.GetSymbolInterval(interval.IntervalPeriod);
 
             decimal entry = position.EntryPrice!.Value;
             decimal candleAbove = entry;
             decimal candleBelow = entry;
-            if (symbolInterval.CandleList.TryGetValue(openCandleTime, out CryptoCandle openCandle))
+            if (candleList.TryGetValue(openCandleTime, out CryptoCandle openCandle))
             {
                 candleAbove = openCandle.High + 0.01m * openCandle.High;
                 candleBelow = openCandle.Low - 0.01m * openCandle.Low;

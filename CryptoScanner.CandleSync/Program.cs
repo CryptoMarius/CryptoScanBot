@@ -49,6 +49,13 @@ internal static partial class Program
     /// <summary>The daily volume a symbol must reach on one day to be brought along (--min-volume)</summary>
     private const decimal DefaultMinimalDailyVolume = 250_000;
     private static decimal MinimalDailyVolume = DefaultMinimalDailyVolume;
+    /// <summary>
+    /// Where the work folders and the report are (--work), the candle folder when it is not given. Since 02-01-2027
+    /// the candle databases of Binance Perpetual and HyperLiquid Perpetual are on another disk than the others, while
+    /// all exchanges still share one report.
+    /// </summary>
+    private static string WorkRoot(string candleFolder)
+        => Options.TryGetValue("work", out string? work) ? Path.GetFullPath(work) : candleFolder;
     /// <summary>The start of the candle-sync-all run (--run); null when this sync runs on its own</summary>
     private static DateTime? RunStartedLocal;
 
@@ -64,7 +71,33 @@ internal static partial class Program
         // of the checks the syncs of that day wrote (SyncReport), no exchange is touched
         // Since 30-11-2026 one page per run: [--run yyyyMMddHHmmss], the start of candle-sync-all
         if (Options.TryGetValue("report", out string? reportCandleFolder))
+        {
+            // --candles <folder>: another folder with candle databases, besides the one of the report (since 02-01-2027)
+            if (Options.TryGetValue("candles", out string? otherCandleFolder))
+                SyncReport.OtherCandleFolder = Path.GetFullPath(otherCandleFolder);
             return SyncReport.Run(Path.GetFullPath(reportCandleFolder), Options.GetValueOrDefault("log"), Options.GetValueOrDefault("run"), Options.GetValueOrDefault("day"));
+        }
+
+        // --vacuum-only <exchange> --candles <folder>: just the VACUUM, nothing else. Since 27-12-2026
+        // this is how RunAsync hands a due VACUUM off to a process of its own instead of running it
+        // inside the regular sync, so the next exchange in candle-sync-all.cmd does not wait for it
+        // (see StartDetachedVacuum).
+        if (Options.TryGetValue("vacuum-only", out string? vacuumExchangeName))
+        {
+            if (!Options.TryGetValue("candles", out string? vacuumCandleFolder))
+            {
+                Console.WriteLine("--vacuum-only needs --candles <folder>");
+                return 2;
+            }
+            try
+            {
+                return await VacuumOnlyAsync(vacuumExchangeName, Path.GetFullPath(vacuumCandleFolder));
+            }
+            finally
+            {
+                DataFolderLock.Release();
+            }
+        }
 
         // --run yyyyMMddHHmmss: the start of the candle-sync-all run this sync is part of, so all its
         // exchanges land on one report page, also when the run passes midnight
@@ -85,15 +118,20 @@ internal static partial class Program
             Console.WriteLine("Usage: CryptoScanBot.CandleSync --exchange \"Binance Perpetual\" --candles <folder> --from yyyy-mm-dd [--scanner <folder>]");
             Console.WriteLine("  --exchange  the exchange, under the name the scanner uses");
             Console.WriteLine("  --candles   the folder with the emulator candle databases (<exchange>.db)");
+            Console.WriteLine("  --work      optional: the folder with the CandleSync work folders and report, default the one of --candles");
             Console.WriteLine("  --from      the first day the emulator needs");
             Console.WriteLine("  --scanner   optional: the data folder of a scanner of this exchange, its newest candles are copied first");
             Console.WriteLine("  --symbols   optional, for a trial: only these symbols (comma separated scanner names)");
             Console.WriteLine("  --min-volume optional: the daily volume (in the quote) a new symbol must reach on one day, default 250000");
             Console.WriteLine("  --backfill  optional, yyyy-mm-dd before --from: only add the older history from that day up to --from,");
             Console.WriteLine("              once per symbol (no regular sync in that run); afterwards --from can move to that day");
+            Console.WriteLine("  --early-history only  optional: only fetch what lies between --from and a late first 1m candle, as 1m or");
+            Console.WriteLine("              else as the lowest interval the exchange still serves (no regular sync in that run)");
+            Console.WriteLine("  --day-check only  optional: only lay every day next to the daily candles of the exchange (\"new\": only what was not checked yet)");
+            Console.WriteLine("  --known-only yes  optional: no new symbols, only the ones the database already holds");
             Console.WriteLine("  --run       optional, yyyyMMddHHmmss: the start of the candle-sync-all run, its report page");
-            Console.WriteLine("  --request-limit optional: page requests the repair of holes may use in this run, default 5000");
-            Console.WriteLine("Or: CryptoScanBot.CandleSync --report <folder> [--log <log>] [--run yyyyMMddHHmmss | --day yyyy-mm-dd]");
+            Console.WriteLine("  --request-limit optional: page requests the repair of holes may use in this run, default 12000");
+            Console.WriteLine("Or: CryptoScanBot.CandleSync --report <folder> [--candles <other candle folder>] [--log <log>] [--run yyyyMMddHHmmss | --day yyyy-mm-dd]");
             Console.WriteLine("  writes the HTML report of the checks of that run (default the newest) and the index");
             return 2;
         }
@@ -122,6 +160,9 @@ internal static partial class Program
 
         // The scanner's own command line parser is never fed these arguments (it does not know them)
         ApplicationParams.Options = new ApplicationParams();
+
+        // One exchange after the other on a few connections, so each can have a real page cache
+        CandleDatabase.CacheMegabytes = CandleCacheMegabytes;
 
         // The same process setup as the emulator's Program.Main and App.OnFrameworkInitializationCompleted
         ExchangeProvider.Register();
@@ -181,7 +222,7 @@ internal static partial class Program
         // A work folder of its own for the symbol list and the settings: never an emulator's or a
         // scanner's data folder, those are in use by their own program. Claimed, so two syncs of the
         // same exchange cannot run at the same time.
-        string workFolder = Path.Combine(candleFolder, "CandleSync", exchangeName);
+        string workFolder = Path.Combine(WorkRoot(candleFolder), "CandleSync", exchangeName);
         Directory.CreateDirectory(workFolder);
         if (!DataFolderLock.TryAcquire(workFolder))
         {
@@ -294,6 +335,33 @@ internal static partial class Program
         if (backfillDate.HasValue)
             return await BackfillAsync(exchangeName, symbols, fromDate, backfillDate.Value, watch, cancellationToken);
 
+        // --early-history only: the stretch between --from and a late first 1m candle, of every symbol the
+        // database already holds and without the limit of the regular sync
+        if (Options.ContainsKey("early-history"))
+        {
+            using var earlyDb = new CandleDatabase(GlobalData.ActiveExchange!);
+            earlyDb.Open();
+            EarlyHistory.Status = Status;
+            string? earlyResult = await EarlyHistory.RunAsync(earlyDb.Connection, symbols, fromDate, int.MaxValue, cancellationToken);
+            WriteLine(earlyResult ?? $"Early history: nothing to do, all {symbols.Count} symbol(s) were looked at before");
+            return 0;
+        }
+
+        // --day-check only: every day of every symbol laid next to the daily candles of the exchange (DayCheck),
+        // from the first day on and without a sync; the verdict goes to Report\usable
+        if (Options.ContainsKey("day-check"))
+        {
+            using var dayDb = new CandleDatabase(GlobalData.ActiveExchange!);
+            dayDb.Open();
+            await DayCheckAsync(dayDb.Connection, symbols, null, candleFolder, fromDate, DateTime.UtcNow, !Options.ContainsKey("symbols"),
+                !Options["day-check"].Equals("new", StringComparison.OrdinalIgnoreCase), cancellationToken);
+            return 0;
+        }
+
+        // --known-only yes: no new symbols (the trial of candle-sync-trial.py, on a few coins)
+        if (Options.ContainsKey("known-only"))
+            candidates.Clear();
+
         List<CryptoSymbol> added = await SelectByDailyVolumeAsync(candidates, fromDate, cancellationToken);
         if (cancellationToken.IsCancellationRequested)
         {
@@ -315,10 +383,9 @@ internal static partial class Program
             : [];
 
         // A connection of its own to measure, per symbol, what really came in (see CountProgress),
-        // and to keep CandleSyncState
+        // and to keep CandleSyncState (since 31-12-2026 only the latter, and for the checks: the save counts)
         using var countDb = new CandleDatabase(GlobalData.ActiveExchange!);
         countDb.Open();
-        _countConnection = countDb.Connection;
 
         // Since 12-12-2026: an exchange that revises its candles afterwards (Coinbase) gets its last days
         // asked again, before ReadSyncState below, so the DeriveFrom it sets is derived in this same run
@@ -388,7 +455,7 @@ internal static partial class Program
 
         CandleFetchResult result = await EmulatorCandleSync.FetchCandlesForSymbolsAsync(
             symbols.Select(s => s.Name).ToList(), fromDate, fetchUntil, true, Status, cancellationToken,
-            oneMinuteOnly: true, symbolSaved: symbol =>
+            oneMinuteOnly: true, candlesAdded: added => _symbolAdded = added, symbolSaved: symbol =>
             {
                 WriteSyncState(countDb.Connection, symbol, fetchUntil);
                 check.Symbols.Add(SyncCheck.Check(countDb.Connection, symbol, fromDate, fetchUntil, check.HasFundingHistory));
@@ -396,6 +463,35 @@ internal static partial class Program
         // The repair round: the symbols the check found holes in go through the same fetch once more
         if (result.Error == null && !result.Cancelled)
             await RepairAsync(check, countDb.Connection, fromDate, fetchUntil, cancellationToken);
+        // The stretch between --from and a late first 1m candle (since 01-01-2027)
+        if (result.Error == null && !result.Cancelled && !cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                EarlyHistory.Status = Status;
+                string? early = await EarlyHistory.RunAsync(countDb.Connection, symbols, fromDate, EarlyHistory.NightlyLimit, cancellationToken);
+                if (early != null)
+                {
+                    WriteLine(early);
+                    // Measured again where the start changed, or where it is known now that it is late
+                    foreach (SymbolCheck old in check.Symbols.Where(s => s.Error == null && s.First1m > fromDate.AddDays(1)).ToList())
+                    {
+                        if (!GlobalData.ActiveExchange!.SymbolListName.TryGetValue(old.Name, out CryptoSymbol? symbol))
+                            continue;
+                        SymbolCheck again = SyncCheck.Check(countDb.Connection, symbol, fromDate, fetchUntil, check.HasFundingHistory);
+                        if (again.First1m == old.First1m && again.TradedSince == old.TradedSince && again.InsteadOf1mFrom == old.InsteadOf1mFrom)
+                            continue;
+                        again.RepairFrom = old.RepairFrom;
+                        again.MissingBeforeRepair = old.MissingBeforeRepair;
+                        check.Symbols[check.Symbols.IndexOf(old)] = again;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                WriteLine($"Early history FAILED: {ex.Message}");
+            }
+        }
         // The content check: a sample of the stored candles laid next to the exchange (since 02-12-2026)
         if (result.Error == null && !result.Cancelled && !cancellationToken.IsCancellationRequested)
         {
@@ -412,6 +508,13 @@ internal static partial class Program
                 WriteLine($"The content check failed: {ex.Message}");
             }
         }
+        // Every new day next to the daily candle of the exchange, and with it whether a run is possible (since 01-01-2027)
+        if (result.Error == null && !result.Cancelled && !cancellationToken.IsCancellationRequested)
+            check.DayCheck = await DayCheckAsync(countDb.Connection, symbols, check, candleFolder, fromDate, fetchUntil,
+                !Options.ContainsKey("symbols"), false, cancellationToken);
+        // What the two checks corrected in the 1m, also in the higher intervals (since 02-01-2027, until then the next run)
+        if (result.Error == null && !result.Cancelled && !cancellationToken.IsCancellationRequested)
+            await DeriveCorrectedAsync(check, countDb.Connection, symbols, fromDate, fetchUntil, cancellationToken);
         string elapsed = watch.Elapsed.ToString(@"hh\:mm\:ss");
 
         check.Done = result.Done;
@@ -421,7 +524,7 @@ internal static partial class Program
         try
         {
             check.LeftOut = SyncCheck.LeftOut(countDb.Connection, unknownInstruments);
-            check.Save(candleFolder);
+            check.Save(WorkRoot(candleFolder));
         }
         catch (Exception ex)
         {
@@ -435,50 +538,188 @@ internal static partial class Program
         }
         WriteLine($"{exchangeName} {(result.Cancelled ? "stopped" : "done")}: {result.Done}/{result.Total} symbol(s) up to now in {elapsed}");
 
-        // Once a week the candle file is rewritten in key order (see CandleDatabase.VacuumIfDue).
-        // The vacuum needs the file to itself, so the counting connection goes first.
+        // Once a month the candle file is rewritten in key order (see CandleDatabase.VacuumIfDue). Until
+        // 27-12-2026 this ran right here and candle-sync-all.cmd waited for it before starting the next
+        // exchange (Binance Spot, 15 GB: 8 minutes on 01-11-2026; nine of them one after the other took
+        // 4h11 on 10-12-2026, see VacuumSchedule). A VACUUM only touches this exchange's own file, so it
+        // gains nothing from blocking the next exchange's fetch - when one is due it is handed off to a
+        // detached process of its own (StartDetachedVacuum) instead, and this process returns at once.
+        // The vacuum needs the file to itself, so the counting connection goes first, and so does giving
+        // up the claim on the work folder: the detached process takes that same claim.
         if (!result.Cancelled)
         {
             countDb.Close();
-            _countConnection = null;
-
-            // The VACUUM itself reports nothing while it runs, and on a large file it takes minutes
-            // (Binance Spot, 15 GB: 8 minutes on 01-11-2026) - which looked like a sync that would not
-            // end. So a line when it starts and a running clock on the status line.
-            Stopwatch vacuumWatch = new();
-            long vacuumMegabytes = 0;
-            string? line;
-            long lastVacuumMinute = -1;
-            using (Timer clock = new(_ =>
+            if (CandleDatabase.IsDue(GlobalData.ActiveExchange!, VacuumSchedule.MinimalAge(exchangeName, DateTime.Now)))
             {
-                // Redirected output (candle-sync-all.cmd sends everything to its log and the window) turns every
-                // status into a line of its own: there the clock shows once a minute instead of every second
-                if (vacuumWatch.IsRunning && Console.IsOutputRedirected)
-                {
-                    long minute = (long)vacuumWatch.Elapsed.TotalMinutes;
-                    if (minute == lastVacuumMinute)
-                        return;
-                    lastVacuumMinute = minute;
-                }
-                if (vacuumWatch.IsRunning)
-                    //Status($"Vacuum of {exchangeName}.db ({vacuumMegabytes:N0} MB) busy for {vacuumWatch.Elapsed:mm\\:ss}…");
-                    // With hours: Binance Spot took 76 minutes on 10-12-2026 and the clock went back to 00:01
-                    Status($"Vacuum of {exchangeName}.db ({vacuumMegabytes:N0} MB) busy for {vacuumWatch.Elapsed:h\\:mm\\:ss}…");
-            }, null, 1000, 1000))
-            {
-                //line = CandleDatabase.VacuumIfDue(GlobalData.ActiveExchange!, CandleDatabase.VacuumInterval, size =>
-                // Since 10-12-2026 every file on its own night of the week (see VacuumSchedule)
-                line = CandleDatabase.VacuumIfDue(GlobalData.ActiveExchange!, VacuumSchedule.MinimalAge(exchangeName, DateTime.Now), size =>
-                {
-                    vacuumMegabytes = size / 1048576;
-                    WriteLine($"Vacuum of {exchangeName}.db ({vacuumMegabytes:N0} MB): once a week the whole file is rewritten, this can take minutes");
-                    vacuumWatch.Start();
-                });
-                vacuumWatch.Stop();
+                DataFolderLock.Release();
+                StartDetachedVacuum(exchangeName, candleFolder);
             }
-            if (line != null)
-                WriteLine(line);
         }
+        return 0;
+    }
+
+
+    /// <summary>
+    /// The symbols of which the content check or the day check corrected 1m candles go through the fetch once more, from
+    /// the week of the first corrected minute on, so their higher intervals are made of the corrected minutes. Until
+    /// 02-01-2027 that waited for the next run, while the report already called the exchange usable.
+    /// </summary>
+    private static async Task DeriveCorrectedAsync(ExchangeCheck check, SqliteConnection connection, List<CryptoSymbol> symbols, DateTime fromDate,
+        DateTime fetchUntil, CancellationToken cancellationToken)
+    {
+        Dictionary<string, (long? DerivedUpTo, long? DeriveFrom)> state = ReadSyncState(connection);
+        List<string> names = [];
+        foreach (CryptoSymbol symbol in symbols)
+        {
+            if (!state.TryGetValue(symbol.ExchangeName, out var row) || !row.DeriveFrom.HasValue)
+                continue;
+            CandleTime from = IntervalTools.StartOfIntervalCandle(new CandleTime((uint)row.DeriveFrom.Value), GlobalData.IntervalList[^1].Duration);
+            foreach (CryptoSymbolInterval symbolInterval in symbol.Data.SymbolIntervalList)
+                symbolInterval.LastCandleSynchronized = from;
+            names.Add(symbol.Name);
+        }
+        if (names.Count == 0)
+            return;
+
+        CandleFetchResult derived = await EmulatorCandleSync.FetchCandlesForSymbolsAsync(
+            names, fromDate, fetchUntil, true, Status, cancellationToken,
+            oneMinuteOnly: true, candlesAdded: added => _symbolAdded = added, symbolSaved: symbol =>
+            {
+                WriteSyncState(connection, symbol, fetchUntil);
+                SymbolCheck again = SyncCheck.Check(connection, symbol, fromDate, fetchUntil, check.HasFundingHistory);
+                int index = check.Symbols.FindIndex(s => s.Name == symbol.Name);
+                if (index < 0)
+                {
+                    check.Symbols.Add(again);
+                    return;
+                }
+                // Only what was measured again changes, what the repair round did stays as it was
+                SymbolCheck old = check.Symbols[index];
+                old.First1m = again.First1m;
+                old.Last1m = again.Last1m;
+                old.Filled1m = again.Filled1m;
+                old.LagMinutes = again.LagMinutes;
+                old.Intervals = again.Intervals;
+                old.Error = again.Error;
+            });
+        check.DerivedAgain = derived.Done;
+        check.NotDerived = names.Count - derived.Done;
+        WriteLine($"Corrected candles: the higher intervals of {derived.Done}/{names.Count} symbol(s) derived again" + (derived.Error != null ? $", FAILED: {derived.Error}" : ""));
+    }
+
+
+    /// <summary>
+    /// The day check (<see cref="DayCheck"/>) with its line on the console; <paramref name="keep"/> also writes the
+    /// verdict as the newest one of this exchange, which is not wanted for a few symbols only.
+    /// </summary>
+    private static async Task<DayCheckResult?> DayCheckAsync(SqliteConnection connection, List<CryptoSymbol> symbols, ExchangeCheck? check,
+        string candleFolder, DateTime fromDate, DateTime untilUtc, bool keep, bool full, CancellationToken cancellationToken)
+    {
+        Stopwatch watch = Stopwatch.StartNew();
+        try
+        {
+            DayCheck.Status = Status;
+            DayCheckResult days = await DayCheck.RunAsync(connection, symbols, check, fromDate, untilUtc, full, cancellationToken);
+            if (keep)
+                days.Save(WorkRoot(candleFolder));
+            UsableResult best = days.OneMinute.Usable || !days.FiveMinutes.Usable ? days.OneMinute : days.FiveMinutes;
+            WriteLine($"Day check: {days.Days:N0} day(s) of {days.Symbols} symbol(s) next to the daily candles of the exchange in {watch.Elapsed:hh\\:mm\\:ss}, " +
+                $"{days.ProblemSymbols} symbol(s) with a wrong day, {days.NewProblems} of them new" +
+                (days.AskedAgain > 0 ? $", {days.AskedAgain} day(s) asked again and {days.Corrected:N0} candle(s) replaced" : "") +
+                (days.NotAnswered.Count > 0 ? $", {days.NotAnswered.Count} not answered" : ""));
+            if (days.RoundedAsked + days.RoundedOpen + days.RoundedTooOld > 0)
+                WriteLine($"Prices that lost decimals: {days.RoundedAsked} day(s) asked again and {days.Rounded:N0} candle(s) replaced, {days.RoundedOpen} day(s) left for the next run(s), " +
+                    $"{days.RoundedTooOld} too old to ask");
+            if (days.HigherDays > 0)
+                WriteLine($"Higher intervals that were not made of their own 1m: {days.HigherDays} day(s) of {days.HigherSymbols} symbol(s), derived again");
+            WriteLine(days.Usable
+                ? $"Usable for a run: YES, base interval {(best == days.OneMinute ? "1m" : "5m")} from {best.From:yyyy-MM-dd}" +
+                    (best.Without.Count > 0 ? $", without {best.Without.Count} symbol(s): {string.Join(", ", best.Without.Take(20))}" : "")
+                : $"Usable for a run: NO (1m right from {days.OneMinute.From?.ToString("yyyy-MM-dd") ?? "-"}, 5m from {days.FiveMinutes.From?.ToString("yyyy-MM-dd") ?? "-"})");
+            return days;
+        }
+        catch (Exception ex)
+        {
+            WriteLine($"The day check failed: {ex.Message}");
+            return null;
+        }
+    }
+
+
+    /// <summary>
+    /// Starts a new CryptoScanBot.CandleSync process with --vacuum-only for <paramref name="exchangeName"/>
+    /// and does not wait for it: candle-sync-all.cmd's call to this process returns right after this, so
+    /// the next exchange starts while the VACUUM still runs in its own process. The caller must already
+    /// have released its DataFolderLock on this exchange's work folder, since the detached process claims
+    /// that same one (and quietly steps aside, like the VACUUM itself does, if it somehow cannot).
+    /// </summary>
+    private static void StartDetachedVacuum(string exchangeName, string candleFolder)
+    {
+        try
+        {
+            ProcessStartInfo info = new()
+            {
+                FileName = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "CryptoScanBot.CandleSync.exe"),
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            info.ArgumentList.Add("--vacuum-only");
+            info.ArgumentList.Add(exchangeName);
+            info.ArgumentList.Add("--candles");
+            info.ArgumentList.Add(candleFolder);
+            info.ArgumentList.Add("--work");
+            info.ArgumentList.Add(WorkRoot(candleFolder));
+            using Process? process = Process.Start(info);
+            WriteLine(process != null
+                ? $"Vacuum of {exchangeName}.db: due, handed off to its own process (pid {process.Id}) so the next exchange does not wait for it"
+                : $"Vacuum of {exchangeName}.db: due, but could not be started as its own process");
+        }
+        catch (Exception ex)
+        {
+            WriteLine($"Vacuum of {exchangeName}.db: due, but could not be started as its own process ({ex.Message})");
+        }
+    }
+
+
+    /// <summary>
+    /// Only the VACUUM of one exchange's candle file (--vacuum-only), nothing else: what
+    /// <see cref="StartDetachedVacuum"/> starts once the regular sync found one due and released its
+    /// claim on the work folder, so this can take it. Still goes through <see cref="CandleDatabase.VacuumIfDue"/>
+    /// rather than an unconditional VACUUM, in case it is somehow asked twice or started late.
+    /// </summary>
+    private static async Task<int> VacuumOnlyAsync(string exchangeName, string candleFolder)
+    {
+        string workFolder = Path.Combine(WorkRoot(candleFolder), "CandleSync", exchangeName);
+        Directory.CreateDirectory(workFolder);
+        if (!DataFolderLock.TryAcquire(workFolder))
+        {
+            Console.WriteLine($"Vacuum of {exchangeName}.db: skipped, the work folder is in use by {DataFolderLock.HolderDescription}");
+            return 1;
+        }
+
+        ApplicationParams.Options = new ApplicationParams();
+        ExchangeProvider.Register();
+        GlobalData.IsEmulatorMode = true;
+        GlobalData.Clock = new EmulatorClock { UtcNow = DateTime.UtcNow };
+        var assembly = Assembly.GetExecutingAssembly().GetName();
+        GlobalData.AppVersion = assembly.Version!.ToString();
+        GlobalData.AppPath = Path.GetDirectoryName(AppContext.BaseDirectory)!;
+        GlobalData.AppDataFolder = workFolder;
+        GlobalData.CandleDataFolder = candleFolder;
+        GlobalData.Services = EmulatorServices.Build();
+        Analyzers.AnalyzerRegistration.RegisterAll();
+        ScannerLog.InitializeLogging(true);
+
+        await EmulatorBootstrap.InitializeAsync(exchangeName);
+        if (GlobalData.ActiveExchange?.Name != exchangeName)
+        {
+            Console.WriteLine($"Vacuum of {exchangeName}.db: FAILED - exchange \"{exchangeName}\" is not known (or switched off)");
+            return 1;
+        }
+
+        string? line = CandleDatabase.VacuumIfDue(GlobalData.ActiveExchange!, VacuumSchedule.MinimalAge(exchangeName, DateTime.Now), size =>
+            Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} Vacuum of {exchangeName}.db ({size / 1048576:N0} MB): once a month the whole file is rewritten, this can take minutes"));
+        Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line ?? $"Vacuum of {exchangeName}.db: no longer due"}");
         return 0;
     }
 
@@ -798,7 +1039,7 @@ internal static partial class Program
             (check.RepairPostponed > 0 ? $" ({check.RepairPostponed} more the next run)" : ""));
         CandleFetchResult repair = await EmulatorCandleSync.FetchCandlesForSymbolsAsync(
             names, fromDate, fetchUntil, true, Status, cancellationToken,
-            oneMinuteOnly: true, symbolSaved: symbol =>
+            oneMinuteOnly: true, candlesAdded: added => _symbolAdded = added, symbolSaved: symbol =>
             {
                 WriteSyncState(connection, symbol, fetchUntil);
                 SymbolCheck again = SyncCheck.Check(connection, symbol, fromDate, fetchUntil, check.HasFundingHistory);
@@ -1062,6 +1303,9 @@ internal static partial class Program
     }
 
 
+    /// <summary>The page cache of a connection to the candle file, see <see cref="CandleDatabase.CacheMegabytes"/></summary>
+    private const int CandleCacheMegabytes = 64;
+
     // Progress of the fetch, kept from the status texts and the log lines of EmulatorCandleSync. The
     // console then looks like altrady_candles.py: a bar that moves, and a line per symbol that stays.
     private static readonly Regex ApiRequest = new(@" fetch from .* received: (\d+)", RegexOptions.Compiled);
@@ -1074,21 +1318,9 @@ internal static partial class Program
     private static int _symbolRequests;
     private static long _symbolCandles;
     private static Stopwatch? _fetchWatch;
-    private static SqliteConnection? _countConnection;
-    private static long _symbolBefore;
-
-
-    /// <summary>All candles of a symbol in the emulator candle database, every interval.</summary>
-    private static long CountSymbol(string symbolName)
-    {
-        if (_countConnection == null || GlobalData.ActiveExchange == null
-            || !GlobalData.ActiveExchange.SymbolListName.TryGetValue(symbolName, out CryptoSymbol? symbol))
-            return 0;
-        using var cmd = _countConnection.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*) FROM Candle WHERE SymbolId = (SELECT SymbolId FROM Symbol WHERE ExchangeName = $Key)";
-        cmd.Parameters.AddWithValue("$Key", symbol.ExchangeName);
-        return cmd.ExecuteScalar() is long count ? count : 0;
-    }
+    // How many candles of the symbol were new, from the save itself. Until 31-12-2026 every candle of the
+    // symbol was counted before and after its fetch, which read its whole series from the disk twice.
+    private static long _symbolAdded;
 
 
     /// <summary>
@@ -1112,12 +1344,12 @@ internal static partial class Program
         if (done.Success && _total > 0)
         {
             double hours = (_fetchWatch?.Elapsed.TotalHours) ?? 0;
-            long added = CountSymbol(done.Groups[1].Value) - _symbolBefore;
             WriteLine($"{_current}/{_total} {done.Groups[1].Value}: {_symbolRequests} requests to the exchange, {_symbolCandles:N0} candles received, " +
-                $"{added:N0} added (all intervals, the derived ones included); " +
+                $"{_symbolAdded:N0} added (all intervals, the derived ones included); " +
                 $"{100.0 * _current / _total:0.0}% done after {hours:0.0} h");
             _symbolRequests = 0;
             _symbolCandles = 0;
+            _symbolAdded = 0;
         }
     }
 
@@ -1134,12 +1366,6 @@ internal static partial class Program
         {
             _current = current;
             _total = total;
-            // The count before this symbol, to tell afterwards how many candles really came in
-            if (text.StartsWith("Fetching candles for ") && _countConnection != null)
-            {
-                string name = text["Fetching candles for ".Length..].Split(' ')[0];
-                _symbolBefore = CountSymbol(name);
-            }
             if (text.StartsWith("Fetching candles") && _fetchWatch == null)
                 _fetchWatch = Stopwatch.StartNew();
         }

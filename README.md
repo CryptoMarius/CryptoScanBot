@@ -90,7 +90,7 @@ you switch on yourself by enabling an exchange or filling in a key:
 - `www.tradingview.com` and `api.alternative.me`, for the market indicators and the Fear and Greed
   index on the dashboard.
 
-The SignalR hub is a server inside the application that another program on your own network can read
+The SignalR hub is a server inside the application that another program on the same computer can read
 from. It listens, it does not send anything out by itself.
 
 These external services have their own privacy policies, and what you send them is governed by those

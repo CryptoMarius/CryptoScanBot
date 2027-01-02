@@ -36,6 +36,11 @@ internal sealed class ExchangeCheck
     public List<LeftOutSymbol> LeftOut { get; set; } = [];
     /// <summary>The sample of stored candles laid next to the exchange (ContentCheck, since 02-12-2026); null in older checks</summary>
     public ContentResult? Content { get; set; }
+    /// <summary>Every day laid next to the daily candle of the exchange (DayCheck, since 01-01-2027); null in older checks</summary>
+    public DayCheckResult? DayCheck { get; set; }
+    /// <summary>Symbols whose higher intervals were derived again after a correction of the 1m, and those that still have to be (since 02-01-2027)</summary>
+    public int? DerivedAgain { get; set; }
+    public int? NotDerived { get; set; }
     /// <summary>
     /// The local start of the run this sync belongs to: the start of candle-sync-all (--run), or the
     /// start of this sync itself when it ran on its own. The report has one page per run.
@@ -123,6 +128,15 @@ internal sealed class SymbolCheck
     public int? RecheckAnswered { get; set; }
     /// <summary>The page requests the second look used (since 02-12-2026)</summary>
     public int? RecheckRequests { get; set; }
+
+    /// <summary>
+    /// The first day with trades since --from, when the 1m starts more than a day after it (EarlyHistory,
+    /// since 01-01-2027); null when the 1m is there from the first trade on
+    /// </summary>
+    public DateTime? TradedSince { get; set; }
+    /// <summary>The lowest interval that covers that stretch instead of 1m, and its first candle</summary>
+    public string? InsteadOf1m { get; set; }
+    public DateTime? InsteadOf1mFrom { get; set; }
 
     public long Missing => Intervals.Sum(i => i.Missing);
 }
@@ -215,6 +229,8 @@ internal static class SyncCheck
             result.First1m = ToDate(first1m);
             result.Last1m = ToDate(last1m);
             result.LagMinutes = Math.Max(0, lastCompleteMinute - last1m);
+            if (TableExists(connection, "EarlyHistoryState"))
+                EarlyHistory.AddTo(connection, symbolId.Value, first1m, result);
             // The exchange delivers up to the moment the symbol is fetched, a few minutes after the sync
             // moment, but the higher intervals are derived up to the sync moment only: 1m after it does
             // not count, or the candle of every interval that straddles the sync moment shows as a gap

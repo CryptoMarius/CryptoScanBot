@@ -252,6 +252,8 @@ public class CryptoEmulatorRun
     /// </summary>
     public string? MarketStateJson { get; set; }
 
+    // Since 30-12-2026 (database version 127) that state is in a table of its own, EmulatorRunStateTable,
+    // and the column is always null; what follows is how it was.
     // The table also has a column RunStateJson (database version 120): the state of the run at its end,
     // written by the emulator (RunStateSnapshot) so a run can be extended later. Deliberately NOT a
     // property here: Dapper.Contrib's Update writes every property back, and the code that updates a

@@ -41,6 +41,9 @@ public class CandleBase(ExchangeBase api)
     /// </summary>
     private const int ArchiveMinimumCalls = 5;
 
+    /// <summary>From how many api calls on the start of the history is looked up first (see FirstWeekWithCandlesAsync)</summary>
+    private const int HistoryStartMinimumCalls = 5;
+
     /// <summary>
     /// Answers whether the caller should ask again after a refused request, and does the waiting.
     ///
@@ -65,7 +68,7 @@ public class CandleBase(ExchangeBase api)
     /// <param name="error">The error the exchange returned; anything but a rate limit is left alone.</param>
     /// <param name="prefix">Exchange, symbol and interval, for the log line.</param>
     /// <param name="attempt">Which attempt this would be, counting from 1.</param>
-    protected static async Task<bool> RetryAfterRateLimitAsync(CryptoExchange.Net.Objects.Error? error,
+    protected internal static async Task<bool> RetryAfterRateLimitAsync(CryptoExchange.Net.Objects.Error? error,
         string prefix, int attempt)
     {
         // Not every exchange lands in ErrorType.RateLimitRequest. Mexc answers 429 when the weight of
@@ -285,6 +288,8 @@ public class CandleBase(ExchangeBase api)
             // digits, and only worth it where the step is large next to the price. The other
             // direction (a coarser tick size now) costs nothing: those candles are simply more
             // precise than they need to be.
+            // Correction 02-01-2027: it did cost something, because a candle that is built or fetched again
+            // got the decimals of the symbol. FitTickDecimals keeps the decimals of the price now.
             if (coarser > 0)
             {
                 GlobalData.AddTextToLogTab($"{exchange.Name}: {coarser} of them now hold MORE decimals than before — " +
@@ -605,12 +610,17 @@ public class CandleBase(ExchangeBase api)
     /// 16-06-2026 08:03). So nothing traded between that candle and the end of the window. An exchange that
     /// counts from the start of the window never returns a candle before it, so nothing changes there.
     /// </para>
+    /// <para>
+    /// Since 31-12-2026: <paramref name="pageStartsAtWindow"/> (see <see cref="PageStartsAtWindow"/>) makes a
+    /// full page with only candles after the window prove it empty as well.
+    /// </para>
     /// </summary>
     public static long PageAnsweredUpTo(long from, long pageEnd, int count, int pageSize,
-        long? newestInWindow, bool candlesBeforeWindow, long lastCompleteMinute)
+        long? newestInWindow, bool candlesBeforeWindow, long lastCompleteMinute, bool pageStartsAtWindow = false)
     {
         long newest = newestInWindow ?? from - 1;
-        if (count < pageSize || (newestInWindow == null && candlesBeforeWindow))
+        //if (count < pageSize || (newestInWindow == null && candlesBeforeWindow))
+        if (count < pageSize || (newestInWindow == null && (candlesBeforeWindow || pageStartsAtWindow)))
             return Math.Min(Math.Max(newest, pageEnd - 1), lastCompleteMinute);
         return newest;
     }
@@ -624,6 +634,14 @@ public class CandleBase(ExchangeBase api)
     {
         return null;
     }
+
+
+    /// <summary>
+    /// True when the exchange answers with the first candles at or after the start of the window and keeps the
+    /// whole 1m history: only then does a page with nothing but candles after the window prove that nothing
+    /// traded in it. False (the default) when that is not known.
+    /// </summary>
+    public virtual bool PageStartsAtWindow => false;
 
 
     public async Task<(bool anythingAdded, CandleTime askedFrom, CandleTime askedUpTo)> FetchFrom(CryptoSymbol symbol, CryptoInterval interval, CandleTime unixLoop, CandleTime unixMax)
@@ -655,6 +673,23 @@ public class CandleBase(ExchangeBase api)
         // because unixLoop is also moved forward over candles that were already present, and because
         // the loop can break out early - then only the part up to here was really asked for.
         CandleTime askedUpTo = unixLoop;
+
+        // The part before the first candle of the symbol, looked up with one request for its weeks. Okx Spot
+        // got 58% of its 1m requests back empty on 31-12-2026, all of them from before the listing. The weeks
+        // are the exchange's own answer about that part, so it counts as asked (askedUpTo).
+        if (GlobalData.IsEmulatorMode && unixLoop < unixMax
+            && (unixMax - unixLoop) / interval.Duration > (long)HistoryStartMinimumCalls * ExchangeBase.ExchangeOptions.CandleLimit)
+        {
+            CandleTime? firstWeek = await FirstWeekWithCandlesAsync(symbol, unixLoop - MinutesPerWeek);
+            CandleTime start = StartOfHistory(firstWeek, unixLoop, unixMax, interval.Duration);
+            if (start > unixLoop)
+            {
+                GlobalData.AddTextToLogTab($"{symbol.Exchange.Name} {symbol.Name} {interval.Name} has no candles before the week of " +
+                    $"{firstWeek!.Value.ToDateTime():yyyy-MM-dd}, {unixLoop.ToDateTime():yyyy-MM-dd} up to there is skipped");
+                unixLoop = start;
+                askedUpTo = start;
+            }
+        }
 
         // The bulk of a long history from the exchange's download archive first, when it has one.
         // The api loop below then only asks for what the archive does not hold yet (today, and the
@@ -765,6 +800,40 @@ public class CandleBase(ExchangeBase api)
         //        $"{CandleTools.GetUnixDate(unixLoop).ToLocalTime()}, {CandleTools.GetUnixDate(unixMax).ToLocalTime()}) fetched {totalFetched}");
 
         return (totalFetched > 0, askedFrom, askedUpTo);
+    }
+
+
+    private const uint MinutesPerWeek = 7 * 24 * 60;
+
+
+    /// <summary>
+    /// The open time of the first week since <paramref name="from"/> in which the exchange has candles of
+    /// this symbol, for the exchanges where a request before the listing comes back empty and the fetch
+    /// would walk through that part page by page. The weeks themselves are not stored. Null (the default)
+    /// when the exchange does not need it, did not answer, or the answer does not settle it: the fetch
+    /// then simply starts where it was asked to.
+    /// </summary>
+    protected virtual Task<CandleTime?> FirstWeekWithCandlesAsync(CryptoSymbol symbol, CandleTime from)
+    {
+        return Task.FromResult<CandleTime?>(null);
+    }
+
+
+    /// <summary>
+    /// Where a fetch of [<paramref name="from"/>, <paramref name="until"/>) has to start, given the first
+    /// week with candles: never before <paramref name="from"/>, never past <paramref name="until"/>, and on
+    /// the grid of the interval.
+    /// </summary>
+    internal static CandleTime StartOfHistory(CandleTime? firstWeek, CandleTime from, CandleTime until, uint duration)
+    {
+        if (firstWeek == null || firstWeek.Value <= from)
+            return from;
+        CandleTime start = IntervalTools.StartOfIntervalCandle(firstWeek.Value, duration);
+        if (start <= from)
+            return from;
+        if (start > until)
+            return until;
+        return start;
     }
 
 

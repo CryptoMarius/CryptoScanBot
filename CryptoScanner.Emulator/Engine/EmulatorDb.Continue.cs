@@ -159,6 +159,9 @@ public static partial class EmulatorDb
         }
         //return ($"(select {string.Join(", ", columns)})", parameters);
         // The columns that are not on the class come from the row itself (EmulatorRunTable)
+        // The start and end of the account value from the live equity curve, not from the stored one (30-12-2026)
+        columns.Add(EmulatorRunTable.EquityStartSql("@live_EquityCurveJson") + " as EquityStart");
+        columns.Add(EmulatorRunTable.EquityEndSql("@live_EquityCurveJson") + " as EquityEnd");
         return ($"(select {string.Join(", ", columns)}, e.StartCapital, e.UseAssetManagement, e.QuoteCoinCount "
             + "from EmulatorRun e where e.Id = @runId)", parameters);
     }
@@ -243,8 +246,9 @@ public static partial class EmulatorDb
         using (var transaction = database.BeginTransaction())
         {
             database.Connection.Update(run, transaction);
-            database.Connection.Execute("update EmulatorRun set RunStateJson = @state where Id = @id",
-                new { state, id = run.Id }, transaction);
+            //database.Connection.Execute("update EmulatorRun set RunStateJson = @state where Id = @id",
+            //    new { state, id = run.Id }, transaction);
+            EmulatorRunStateTable.Save(database.Connection, run.Id, state, transaction);
             transaction.Commit();
         }
         if (Continuing != null)
@@ -269,6 +273,7 @@ public static partial class EmulatorDb
                 database.Connection.Execute("update EmulatorRun set Result = @result, FinishedAt = @now where Id = @id",
                     new { result = InterruptedSavedPrefix + (savedUpTo.TimeOfDay == TimeSpan.Zero ? savedUpTo.ToString("yyyy-MM-dd") : savedUpTo.ToString("yyyy-MM-dd HH:mm")), now = DateTime.UtcNow, id = run.Id });
                 GlobalData.AddTextToLogTab($"Run #{run.Id} {result}: kept as saved up to {savedUpTo:yyyy-MM-dd HH:mm}, it can be taken up again from there");
+                RequeueInterrupted(run.Id, continuation.ToDate);
             }
             else
                 GlobalData.AddTextToLogTab($"Run #{run.Id} {result}: the run is kept as it was before ({run.Result}, up to {run.ToDate:yyyy-MM-dd})");
@@ -278,6 +283,10 @@ public static partial class EmulatorDb
         run.FinishedAt = DateTime.UtcNow;
         run.Result = result;
         run.ToDate = continuation.ToDate;
+        // A continuation never goes through StartRun, which is what clears QueuePriority for an
+        // ordinary run - without this it kept whatever it was queued with (e.g. -1 from "first"),
+        // and the Results grid's Order column showed that forever on a row that finished.
+        run.QueuePriority = null;
         // The run configuration says where the run goes now, so a repeat of it replays the whole period
         if (JsonNode.Parse(run.ConfigJson ?? "{}") is JsonObject config)
         {
@@ -305,8 +314,9 @@ public static partial class EmulatorDb
             using var transaction = database.BeginTransaction();
             database.Connection.Update(run, transaction);
             if (PendingRunState != null)
-                database.Connection.Execute("update EmulatorRun set RunStateJson = @state where Id = @id",
-                    new { state = PendingRunState, id = run.Id }, transaction);
+                //database.Connection.Execute("update EmulatorRun set RunStateJson = @state where Id = @id",
+                //    new { state = PendingRunState, id = run.Id }, transaction);
+                EmulatorRunStateTable.Save(database.Connection, run.Id, PendingRunState, transaction);
             transaction.Commit();
         });
     }
@@ -349,7 +359,8 @@ public static partial class EmulatorDb
             database.Open();
             var candidates = database.Connection.Query<(int Id, string? ConfigJson, string? SettingsJson)>(
                 "select Id, ConfigJson, SettingsJson from EmulatorRun " +
-                "where Result like @prefix and RunStateJson is not null order by Id desc",
+                //"where Result like @prefix and RunStateJson is not null order by Id desc",
+                $"where Result like @prefix and {EmulatorRunStateTable.ExistsSql("EmulatorRun.Id")} order by Id desc",
                 new { prefix = InterruptedSavedPrefix + "%" });
             foreach (var row in candidates)
             {
@@ -362,5 +373,76 @@ public static partial class EmulatorDb
             GlobalData.AddTextToLogTab($"Queue: looking for an interrupted run to resume failed ({ex.Message}) — starting anew");
         }
         return null;
+    }
+
+
+    /// <summary>
+    /// Why run <paramref name="runId"/> has to be replayed from its start instead of going on from its
+    /// stored state up to <paramref name="toDate"/>, or null when it can go on (31-12-2026): its trades
+    /// depend on the ZigZag, and the rules of the ZigZag changed since the state was stored. The settings
+    /// of the run have to be in place. Null as well when the run cannot go on at all; the caller finds that
+    /// out by itself (ContinueRunAsync).
+    /// </summary>
+    internal static string? FreshReplayReason(int runId, DateTime toDate)
+    {
+        // First what costs nothing: a state is megabytes to read
+        if (ZigZagUse.Reason() is not string use)
+            return null;
+        try
+        {
+            using var database = new CryptoDatabase();
+            database.Open();
+            using RunStateRestore? state = RunStateRestore.Load(database, runId);
+            if (state == null || state.Stopped || toDate <= state.Time)
+                return null;
+            int current = CryptoScanner.Core.Trend.ZigZagIndicator.RuleVersion;
+            return state.ZigZagRules == current ? null
+                : $"it uses {use}, and its state was made with version {state.ZigZagRules} of the ZigZag rules (now {current})";
+        }
+        catch (Exception)
+        {
+            // ContinueRunAsync reads the same state and reports why it cannot
+            return null;
+        }
+    }
+
+
+    /// <summary>
+    /// Clears what run <paramref name="runId"/> left behind before it is replayed from its start on its own
+    /// row: the stored state, which would no longer belong to the numbers on the row, and its zones, which
+    /// the replay would otherwise load before they exist.
+    /// </summary>
+    internal static void ClearForFreshReplay(int runId)
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        using var transaction = database.BeginTransaction();
+        database.Connection.Execute("delete from EmulatorRunState where RunId = @runId", new { runId }, transaction);
+        database.Connection.Execute("delete from Zone where EmulatorRunId = @runId", new { runId }, transaction);
+        transaction.Commit();
+    }
+
+
+    /// <summary>
+    /// Puts a run that just became "interrupted, saved up to …" straight back on "queued", first in
+    /// line, to go on to <paramref name="toDate"/> - the same explicit route as "Extend to…"
+    /// (EmulatorRunConfig.ExtendRunId, not a configuration fingerprint - see <see cref="FindResumable"/>),
+    /// so the next queue that starts, whichever file that is, resumes this run instead of leaving it
+    /// stranded (Marius, 27-12-2026: a Stop must never mean starting over).
+    /// </summary>
+    private static void RequeueInterrupted(int runId, DateTime toDate)
+    {
+        try
+        {
+            EmulatorRerunQueue.ExtendResult requeued = EmulatorRerunQueue.QueueExtend([runId], toDate, first: true);
+            if (requeued.Queued.Count > 0)
+                GlobalData.AddTextToLogTab($"Run #{runId}: queued first, to go on to {toDate:yyyy-MM-dd} once a queue starts");
+            else if (requeued.Skipped.Count > 0)
+                GlobalData.AddTextToLogTab($"Run #{runId}: not queued again — {requeued.Skipped[0]}");
+        }
+        catch (Exception ex)
+        {
+            GlobalData.AddTextToLogTab($"Run #{runId}: could not queue itself to go on ({ex.Message})");
+        }
     }
 }

@@ -10,7 +10,7 @@ namespace CryptoScanner.Chart.ViewModels.Chart;
 
 public class Nwe
 {
-    internal static void Draw(PlotModel chart, CryptoSymbol symbol, CryptoInterval interval,
+    internal static void Draw(PlotModel chart, CryptoCandleList candleList, CryptoInterval interval,
         CandleTime minDate, CandleTime maxDate, bool smoothRepainting, string group)
     {
         //TODO: Honour Min & Max Date!
@@ -79,12 +79,11 @@ public class Nwe
         };
 
         // Iterate the last 500 candles
-        CryptoSymbolInterval symbolInterval = symbol.GetSymbolInterval(interval.IntervalPeriod);
-        if (symbolInterval.CandleList.Count == 0)
+        if (candleList.Count == 0)
             return;
 
         CryptoCandleList candles = [];
-        foreach (var c in symbolInterval.CandleList.Values)
+        foreach (var c in candleList.Values)
         {
             if (c.OpenTime >= minDate && c.OpenTime <= maxDate)
             {

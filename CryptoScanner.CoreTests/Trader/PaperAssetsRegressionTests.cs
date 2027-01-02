@@ -205,10 +205,20 @@ public class PaperAssetsRegressionTests : TestBase
         symbol.QuoteData!.EntryAmount = 100m;
         symbol.QuoteData.EntryPercentage = 0;
 
-        var result = AssetTools.CheckAvailableAssets(GlobalData.ActiveExchange!, symbol);
+        // The balance only limits the entries with asset management on, and that is off by default
+        bool useAssetManagement = GlobalData.Settings.Trading.UseAssetManagement;
+        GlobalData.Settings.Trading.UseAssetManagement = true;
+        try
+        {
+            var result = AssetTools.CheckAvailableAssets(GlobalData.ActiveExchange!, symbol);
 
-        Assert.IsFalse(result.success, "100 USDT entry on a 50 USDT balance must be refused");
-        StringAssert.Contains(result.reaction, "Not enough cash available");
+            Assert.IsFalse(result.success, "100 USDT entry on a 50 USDT balance must be refused");
+            StringAssert.Contains(result.reaction, "Not enough cash available");
+        }
+        finally
+        {
+            GlobalData.Settings.Trading.UseAssetManagement = useAssetManagement;
+        }
     }
 
     /// <summary>

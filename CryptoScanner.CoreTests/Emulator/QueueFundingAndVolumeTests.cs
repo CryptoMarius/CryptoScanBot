@@ -98,11 +98,11 @@ public class QueueFundingAndVolumeTests : TestBase
     [TestMethod]
     public void BookFunding_IsOffByDefaultAndOnlyWrittenWhenOn()
     {
-        EmulatorRunConfig off = new() { Symbols = ["BTCUSDT.PERP"] };
+        EmulatorRunConfig off = new() { ExchangeName = "Binance Perpetual" };
         Assert.IsFalse(off.BookFunding);
         StringAssert.DoesNotMatch(JsonSerializer.Serialize(off), new System.Text.RegularExpressions.Regex("BookFunding"));
 
-        EmulatorRunConfig on = new() { Symbols = ["BTCUSDT.PERP"], BookFunding = true };
+        EmulatorRunConfig on = new() { ExchangeName = "Binance Perpetual", BookFunding = true };
         string json = JsonSerializer.Serialize(on);
         StringAssert.Contains(json, "\"BookFunding\":true");
         Assert.IsTrue(JsonSerializer.Deserialize<EmulatorRunConfig>(json)!.BookFunding);
@@ -134,31 +134,14 @@ public class QueueFundingAndVolumeTests : TestBase
 
 
     /// <summary>
-    /// "Fetch candles" takes the coins queue entries name themselves on top of the run configuration:
-    /// parked files included, Done left out, each coin once, the ones already known not again.
+    /// A run always replays the whole exchange (29-12-2026). An entry that still names its coins is
+    /// refused with the reason, instead of measuring something else than it says.
     /// </summary>
     [TestMethod]
-    public void FetchCandles_TakesTheSymbolsOfTheQueueEntries()
+    public void QueueEntry_WithACoinListIsRefused()
     {
-        string folder = Path.Combine(Path.GetTempPath(), "queue-symbols-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(folder, "Done"));
-        try
-        {
-            File.WriteAllText(Path.Combine(folder, "01-a.json"),
-                """[{"Label": "a", "Symbols": ["BTCUSDT.PERP", "AAAUSDT.PERP"]}, {"Label": "b"}]""");
-            File.WriteAllText(Path.Combine(folder, "02-b.debug.json.na-nieuwe-build"),
-                """[{"Label": "c", "Symbols": ["aaausdt.perp", "BBBUSDT.PERP"]}]""");
-            File.WriteAllText(Path.Combine(folder, "03-broken.json"), "not json");
-            File.WriteAllText(Path.Combine(folder, "Done", "20261101-0000 04-c.json"),
-                """[{"Label": "d", "Symbols": ["CCCUSDT.PERP"]}]""");
-
-            List<string> extra = EmulatorCandleSync.QueueSymbolsOutside(["BTCUSDT.PERP"], folder);
-
-            CollectionAssert.AreEqual(new[] { "AAAUSDT.PERP", "BBBUSDT.PERP" }, extra);
-        }
-        finally
-        {
-            Directory.Delete(folder, true);
-        }
+        StringAssert.Contains(SignalGridExpander.Validate(new EmulatorQueueEntry { Symbols = ["BTCUSDT.PERP"] }), "whole exchange");
+        StringAssert.Contains(SignalGridExpander.Validate(new EmulatorQueueEntry { ExcludeSymbols = ["BTCUSDT.PERP"] }), "whole exchange");
+        Assert.IsNull(SignalGridExpander.Validate(new EmulatorQueueEntry { Symbols = [] }));
     }
 }

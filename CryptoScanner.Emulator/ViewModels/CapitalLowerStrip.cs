@@ -203,6 +203,8 @@ internal sealed class CapitalLowerStrip
             // The stored series is measured once per coin list and volume threshold, and a later run
             // over other coins or another threshold measures it again. Whether it is still the series
             // this run traded on: the 1h barometer each position stored at its entry has to match it.
+            // Since 29-12-2026 every run replays the whole exchange, so this mostly concerns older runs
+            // on a coin list (see BarometerSeriesMarker).
             (int checkedCount, int equal) = CheckAgainstPositions(candles, price, hour, positions);
             if (checkedCount > 0 && equal < 0.9 * checkedCount)
                 strip.Note = $"{title}: the stored barometer series does not belong to this run (1h value equal for {equal} of "

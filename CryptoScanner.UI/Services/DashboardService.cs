@@ -252,6 +252,8 @@ public class DashboardService : IDisposable
             _quoteName = _stateService.BarometerQuote;
         if (!string.IsNullOrEmpty(_stateService.BarometerInterval) && IntervalOptions.Contains(_stateService.BarometerInterval))
             _intervalName = _stateService.BarometerInterval;
+        // A label saved before a rename is brought up to date first
+        _stateService.BarometerGraphValue = BarometerCandleFields.GetCurrentName(_stateService.BarometerGraphValue);
         if (!string.IsNullOrEmpty(_stateService.BarometerGraphValue) && GraphValueOptions.Contains(_stateService.BarometerGraphValue))
             _graphValueName = _stateService.BarometerGraphValue;
 

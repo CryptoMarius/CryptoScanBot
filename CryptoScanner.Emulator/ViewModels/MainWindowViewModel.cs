@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 using CryptoScanner.Config.Views;
+using CryptoScanner.Core.Barometer;
 using CryptoScanner.Core.Const;
 using CryptoScanner.Core.Context;
 using CryptoScanner.Core.Core;
@@ -142,12 +143,11 @@ public partial class MainWindowViewModel : ObservableObject
 
     private CancellationTokenSource? _cts;
 
-    // The run row the last RunOnceAsync created, or null when it created none (a duplicate that was
-    // not replayed). The queue needs it to tell a real repeat from a skipped one (ReplacesRun).
-    private int? _lastStartedRunId;
-
     // The pause of the folder queue between two looks into the Queue folder; cancelled by Stop.
     private CancellationTokenSource? _waitCts;
+
+    // When each file was first seen in the Queue folder, for the waiting time in the log. New per start of the queue.
+    private QueueFolderWatch _queueWatch = new();
 
     // Set by Stop, cleared when a batch starts. The token itself cannot answer "did the user stop
     // this?" once a run is over - RunOnceAsync disposes and nulls _cts in its finally - and the
@@ -291,7 +291,7 @@ public partial class MainWindowViewModel : ObservableObject
 
 
     /// <summary>
-    /// For every symbol listed in CryptoScanBot-Emulator.json, fetch the 1m candles needed for
+    /// For every coin a run replays (the whole exchange, RunSymbols), fetch the 1m candles needed for
     /// the backtest window from the exchange, then derive all higher intervals locally via
     /// <see cref="CandleTools.BulkCalculateCandles"/>. Only one REST stream per symbol instead of
     /// one per interval, which is the main driver of fetch time on long windows.
@@ -350,7 +350,7 @@ public partial class MainWindowViewModel : ObservableObject
                 Status = result.Error;
             else if (!result.Cancelled)
             {
-                // Once a week the candle file is rewritten in key order (see CandleDatabase.VacuumIfDue)
+                // Once a month the candle file is rewritten in key order (see CandleDatabase.VacuumIfDue)
                 var exchange = GlobalData.ActiveExchange;
                 SetStatus($"Fetch candles: completed, vacuum of {exchange.Name}.db when due…");
                 string? line = await Task.Run(() => CandleDatabase.VacuumIfDue(exchange, CandleDatabase.VacuumInterval));
@@ -415,12 +415,6 @@ public partial class MainWindowViewModel : ObservableObject
         catch (Exception ex)
         {
             Status = $"Failed to read run config: {ex.Message}";
-            return;
-        }
-
-        if (config.Symbols.Count == 0)
-        {
-            Status = "Run config has no symbols — edit CryptoScanBot-Emulator.json first.";
             return;
         }
 
@@ -512,12 +506,6 @@ public partial class MainWindowViewModel : ObservableObject
             .Select(name => RegisterAlgorithms.AlgorithmDefinitionList.Values.First(a => a.Name == name))
             .ToList();
 
-        if (baseConfig.Symbols.Count == 0)
-        {
-            Status = "Run config has no symbols — edit CryptoScanBot-Emulator.json first.";
-            return;
-        }
-
         if (!GlobalData.ExchangeListName.TryGetValue(GlobalData.Settings.General.ExchangeName, out var exchange))
         {
             Status = "Run needs an exchange";
@@ -531,7 +519,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         // The configured label's first word is replaced per-algorithm below; anything after the
         // first word (extra notes the user typed) is kept and appended to every algorithm's label.
-        string[] labelParts = baseConfig.Label.Split(' ', 2, StringSplitOptions.None);
+        string[] labelParts = baseConfig.Description.Split(' ', 2, StringSplitOptions.None);
         string labelRest = labelParts.Length > 1 ? labelParts[1] : "";
 
         // Snapshot the strategy lists the user configured (Configure dialog / settings.json) so the
@@ -562,7 +550,6 @@ public partial class MainWindowViewModel : ObservableObject
                 EmulatorRunConfig algoConfig = new()
                 {
                     ExchangeName = baseConfig.ExchangeName,
-                    Symbols = baseConfig.Symbols,
                     FromDate = baseConfig.FromDate,
                     ToDate = baseConfig.ToDate,
                     BaseInterval = baseConfig.BaseInterval,
@@ -572,7 +559,7 @@ public partial class MainWindowViewModel : ObservableObject
                     CalculateBarometer = baseConfig.CalculateBarometer,
                     BookFunding = baseConfig.BookFunding,
                     DuplicateCheckDays = baseConfig.DuplicateCheckDays,
-                    Label =labelRest.Length > 0 ? $"{algorithm.Name} {labelRest}" : algorithm.Name,
+                    Description = labelRest.Length > 0 ? $"{algorithm.Name} {labelRest}" : algorithm.Name,
                 };
 
                 // force: same reason as the single run above — this batch is started by hand.
@@ -662,6 +649,8 @@ public partial class MainWindowViewModel : ObservableObject
         Directory.CreateDirectory(EmulatorQueueFolder.FailedFolder);
         GlobalData.AddTextToLogTab($"Queue folder: watching {folder}");
 
+        _queueWatch = new QueueFolderWatch();
+
         // Files this batch is done with but could not move away.
         HashSet<string> stuck = new(StringComparer.OrdinalIgnoreCase);
 
@@ -672,6 +661,8 @@ public partial class MainWindowViewModel : ObservableObject
         {
             while (!_stopRequested && !_stopAfterRun)
             {
+                long lookStarted = Stopwatch.GetTimestamp();
+
                 // A row prepared via the GUI (Result "queued") goes before a folder file: releasing one
                 // is a one-off the user chose to run now, not a batch left to work through unattended.
                 // No file involved - it already carries its own full configuration and settings.
@@ -682,7 +673,10 @@ public partial class MainWindowViewModel : ObservableObject
                     continue;
                 }
 
+                _queueWatch.Look(folder, DateTime.UtcNow);
                 string? file = EmulatorQueueFolder.PickNext(folder, DateTime.UtcNow, EmulatorQueueFolder.SettleTime, stuck);
+                if (QueueFolderWatch.SlowLookText(Stopwatch.GetElapsedTime(lookStarted)) is string slowLook)
+                    GlobalData.AddTextToLogTab($"Queue folder: {slowLook}");
                 if (file == null)
                 {
                     Status = $"Waiting for a queue file in {folder} — last check {DateTime.Now:HH:mm:ss}";
@@ -724,7 +718,8 @@ public partial class MainWindowViewModel : ObservableObject
                     continue;
                 }
 
-                GlobalData.AddTextToLogTab($"Queue folder: starting {name} with {queue.Count} entries");
+                //GlobalData.AddTextToLogTab($"Queue folder: starting {name} with {queue.Count} entries");
+                GlobalData.AddTextToLogTab($"Queue folder: starting {name} with {queue.Count} entries; {_queueWatch.WaitedText(file)}");
                 // A priority file is started between two entries of an ordinary file, never of another
                 // priority file (they simply follow each other in name order).
                 bool yieldToPriority = !EmulatorQueueFolder.IsPriority(file);
@@ -800,6 +795,7 @@ public partial class MainWindowViewModel : ObservableObject
     {
         while (!_stopRequested && !_stopAfterRun)
         {
+            _queueWatch.Look(EmulatorQueueFolder.Folder, DateTime.UtcNow);
             string? file = EmulatorQueueFolder.PickNextPriority(EmulatorQueueFolder.Folder, DateTime.UtcNow,
                 EmulatorQueueFolder.SettleTime, stuck);
             if (file == null)
@@ -807,7 +803,9 @@ public partial class MainWindowViewModel : ObservableObject
 
             string name = Path.GetFileName(file);
             GlobalData.AddTextToLogTab(
-                $"Queue folder: priority file {name} goes first; {waitingFile} waits and continues with its next entry afterwards");
+                //$"Queue folder: priority file {name} goes first; {waitingFile} waits and continues with its next entry afterwards");
+                $"Queue folder: priority file {name} goes first; {waitingFile} waits and continues with its next entry afterwards; "
+                + _queueWatch.WaitedText(file));
 
             List<EmulatorQueueEntry> queue;
             try
@@ -869,7 +867,13 @@ public partial class MainWindowViewModel : ObservableObject
         _waitCts = new CancellationTokenSource();
         try
         {
-            await Task.Delay(delay, _waitCts.Token);
+            //await Task.Delay(delay, _waitCts.Token);
+            // Measured in two parts: a look that comes late is either a timer that fired late or a
+            // window that was too busy to go on after it
+            long started = Stopwatch.GetTimestamp();
+            TimeSpan timer = await DelayMeasuredAsync(started, delay, _waitCts.Token);
+            if (QueueFolderWatch.LateLookText(delay, timer, Stopwatch.GetElapsedTime(started)) is string late)
+                GlobalData.AddTextToLogTab($"Queue folder: {late}");
             return true;
         }
         catch (OperationCanceledException)
@@ -881,6 +885,17 @@ public partial class MainWindowViewModel : ObservableObject
             _waitCts.Dispose();
             _waitCts = null;
         }
+    }
+
+
+    /// <summary>
+    /// Waits and returns how long that took since <paramref name="started"/>, read on a thread of the
+    /// pool: before the window thread has to be free to go on.
+    /// </summary>
+    private static async Task<TimeSpan> DelayMeasuredAsync(long started, TimeSpan delay, CancellationToken ct)
+    {
+        await Task.Delay(delay, ct).ConfigureAwait(false);
+        return Stopwatch.GetElapsedTime(started);
     }
 
 
@@ -898,12 +913,6 @@ public partial class MainWindowViewModel : ObservableObject
         catch (Exception ex)
         {
             Status = $"Failed to read run config: {ex.Message}";
-            return null;
-        }
-
-        if (baseConfig.Symbols.Count == 0)
-        {
-            Status = "Run config has no symbols — edit CryptoScanBot-Emulator.json first.";
             return null;
         }
 
@@ -956,6 +965,12 @@ public partial class MainWindowViewModel : ObservableObject
             //string? reason = SignalGridExpander.Validate(queue[i]);
             string? reason = extendReason != null ? $"extend run {queue[i].Extend}: {extendReason}" : SignalGridExpander.Validate(queue[i]);
 
+            // The base configuration the entry names (30-12-2026), read once here: a base that is changed
+            // while the batch runs does not reach the entries that are still waiting
+            reason ??= EmulatorQueueBase.Resolve(queue[i]);
+            reason ??= QueueQuotes.Validate(queue[i]);
+            reason ??= QueueStrategies.ValidateSides(queue[i]);
+
             if (reason == null && !string.IsNullOrWhiteSpace(queue[i].SettingsFromRun))
             {
                 try
@@ -988,7 +1003,7 @@ public partial class MainWindowViewModel : ObservableObject
                 continue;
 
             blockedEntries.Add(i);
-            string label = !string.IsNullOrWhiteSpace(queue[i].Label) ? queue[i].Label! : $"queue-{i + 1}";
+            string label = !string.IsNullOrWhiteSpace(queue[i].Description) ? queue[i].Description! : $"queue-{i + 1}";
             GlobalData.AddErrorToLogTab($"Queue: entry {i + 1} \"{label}\" cannot run — {reason}");
         }
 
@@ -1003,6 +1018,10 @@ public partial class MainWindowViewModel : ObservableObject
             GlobalData.AddTextToLogTab(
                 $"Queue: skipping {blockedEntries.Count} unusable entry(s), running the other "
                 + $"{queue.Count - blockedEntries.Count}");
+
+        List<string> bases = [.. queue.Where(e => e.BaseEntry != null).Select(e => e.Base!).Distinct(StringComparer.OrdinalIgnoreCase)];
+        if (bases.Count > 0)
+            GlobalData.AddTextToLogTab($"Queue: {source} starts from base configuration {string.Join(", ", bases)}");
 
         // Collect the distinct algorithm names present in the queue so we can skip the
         // selection dialog when every entry already specifies its algorithm.
@@ -1048,17 +1067,16 @@ public partial class MainWindowViewModel : ObservableObject
         //    Status = $"Failed to save run config: {ex.Message}";
         //}
 
-        var selectedAlgorithms = selectedNames
-            .Select(name => RegisterAlgorithms.AlgorithmDefinitionList.Values.FirstOrDefault(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-            .Where(a => a != null)
-            .ToList()!;
+        // A name can be several strategies that trade together in one run ("stobb, storsi.multi")
+        List<string> selectedAlgorithms = [.. selectedNames
+            .Where(name => QueueStrategies.Unregistered(QueueStrategies.Names(name)).Count == 0)];
 
         // Say which names fell away. An algorithm the build does not register is dropped here, and
         // until 04-09-2026 without a word: the batch of 03-09 asked for twelve, started nine, and the
         // three bbsqueeze/kumosqueeze/supertrendbreakout entries simply never ran. Nothing in the
         // log said so, and the results grid cannot show a run that was never started.
         List<string> unregistered = selectedNames
-            .Where(name => !selectedAlgorithms.Any(a => a!.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            .Where(name => !selectedAlgorithms.Contains(name))
             .ToList();
         if (unregistered.Count > 0)
             GlobalData.AddErrorToLogTab(
@@ -1135,7 +1153,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         int totalRuns = selectedAlgorithms.Sum(a =>
             queue.Where((e, i) => !blockedEntries.Contains(i))
-                 .Count(e => string.IsNullOrEmpty(e.Algorithm) || e.Algorithm.Equals(a!.Name, StringComparison.OrdinalIgnoreCase)));
+                 .Count(e => string.IsNullOrEmpty(e.Algorithm) || e.Algorithm.Equals(a, StringComparison.OrdinalIgnoreCase)));
         int runIndex = 0;
         int failedRuns = 0;
 
@@ -1143,13 +1161,8 @@ public partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            foreach (AlgorithmDefinition algorithm in selectedAlgorithms!)
+            foreach (string algorithm in selectedAlgorithms)
             {
-                GlobalData.Settings.Signal.Long.Strategy = [algorithm.Name];
-                GlobalData.Settings.Signal.Short.Strategy = [algorithm.Name];
-                GlobalData.Settings.Trading.Long.Strategy = [algorithm.Name];
-                GlobalData.Settings.Trading.Short.Strategy = [algorithm.Name];
-
                 for (int i = 0; i < queue.Count; i++)
                 {
                     EmulatorQueueEntry entry = queue[i];
@@ -1169,13 +1182,22 @@ public partial class MainWindowViewModel : ObservableObject
                         continue;
 
                     if (!string.IsNullOrEmpty(entry.Algorithm)
-                        && !entry.Algorithm.Equals(algorithm.Name, StringComparison.OrdinalIgnoreCase))
+                        && !entry.Algorithm.Equals(algorithm, StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     // A priority file that was put in the folder meanwhile goes first; this file
                     // waits and goes on with this entry afterwards.
                     if (yieldToPriority && queueFilePath != null)
                     {
+                        // The runs queued in the Results tab go before a file, here as in the main loop
+                        // (01-01-2027); without this "Run again" waited for the whole file
+                        while (!_stopRequested && !_stopAfterRun && await TryRunNextQueuedRowAsync())
+                        {
+                        }
+                        GlobalData.ActiveExchange = exchange;
+                        if (_stopRequested || _stopAfterRun)
+                            return false;
+
                         await RunPriorityFilesAsync(baseConfig, stuck ?? [], Path.GetFileName(queueFilePath));
                         if (_stopRequested || _stopAfterRun)
                             return false;
@@ -1197,14 +1219,11 @@ public partial class MainWindowViewModel : ObservableObject
                         QueueBaseline.Restore();
                         failedRuns++;
                         GlobalData.AddErrorToLogTab(
-                            $"Queue: entry {i + 1} \"{entry.Label}\" skipped — settings from run {entry.SettingsFromRun}: "
+                            $"Queue: entry {i + 1} \"{entry.Description}\" skipped — settings from run {entry.SettingsFromRun}: "
                             + $"{bx.GetType().Name}: {bx.Message}");
                         continue;
                     }
-                    GlobalData.Settings.Signal.Long.Strategy = [algorithm.Name];
-                    GlobalData.Settings.Signal.Short.Strategy = [algorithm.Name];
-                    GlobalData.Settings.Trading.Long.Strategy = [algorithm.Name];
-                    GlobalData.Settings.Trading.Short.Strategy = [algorithm.Name];
+                    QueueStrategies.Install(entry);
 
                     // Applying the overrides must never end the batch. Validate() above catches the
                     // retired settings, but reflection over a hand-edited queue can fail in ways
@@ -1216,20 +1235,26 @@ public partial class MainWindowViewModel : ObservableObject
                     try
                     {
                         overrides = QueueEntryApplier.Apply(entry);
+                        if (QueueQuotes.For(entry) is List<string> quotes)
+                        {
+                            // A quote that is off in the session has no barometer symbols yet
+                            BarometerTools.InitBarometerSymbols();
+                            GlobalData.AddTextToLogTab($"Queue: quote coins of this run: {string.Join(", ", quotes)}");
+                        }
                     }
                     catch (Exception ax)
                     {
                         QueueBaseline.Restore();
                         failedRuns++;
                         GlobalData.AddErrorToLogTab(
-                            $"Queue: entry {i + 1} \"{entry.Label}\" skipped — {ax.GetType().Name}: {ax.Message}");
+                            $"Queue: entry {i + 1} \"{entry.Description}\" skipped — {ax.GetType().Name}: {ax.Message}");
                         continue;
                     }
 
                     try
                     {
-                        string entryLabel = !string.IsNullOrWhiteSpace(entry.Label) ? entry.Label : $"queue-{i + 1}";
-                        string algoName = !string.IsNullOrEmpty(entry.Algorithm) ? entry.Algorithm : algorithm.Name;
+                        string entryLabel = !string.IsNullOrWhiteSpace(entry.Description) ? entry.Description : $"queue-{i + 1}";
+                        string algoName = !string.IsNullOrEmpty(entry.Algorithm) ? entry.Algorithm : algorithm;
 
                         // The entry may pick its own base interval; without one the run config decides.
                         string baseInterval = !string.IsNullOrWhiteSpace(entry.BaseInterval)
@@ -1250,42 +1275,26 @@ public partial class MainWindowViewModel : ObservableObject
                         {
                             failedRuns++;
                             GlobalData.AddErrorToLogTab(
-                                $"Queue: entry {i + 1} \"{entry.Label}\" skipped — period "
+                                $"Queue: entry {i + 1} \"{entry.Description}\" skipped — period "
                                 + $"{fromDate:yyyy-MM-dd}..{toDate:yyyy-MM-dd} is empty or backwards");
                             continue;
                         }
                         if (fromDate < baseConfig.FromDate || toDate > baseConfig.ToDate)
                         {
                             GlobalData.AddTextToLogTab(
-                                $"Queue: entry {i + 1} \"{entry.Label}\" replays {fromDate:yyyy-MM-dd}..{toDate:yyyy-MM-dd}, "
+                                $"Queue: entry {i + 1} \"{entry.Description}\" replays {fromDate:yyyy-MM-dd}..{toDate:yyyy-MM-dd}, "
                                 + $"outside the run configuration's {baseConfig.FromDate:yyyy-MM-dd}..{baseConfig.ToDate:yyyy-MM-dd} "
                                 + "— candles beyond that window were never fetched and may be missing");
                         }
 
-                        string runLabel = BuildRunLabel(algoName, entryLabel,
+                        string runLabel = BuildRunDescription(algoName, entryLabel,
                             !string.IsNullOrWhiteSpace(entry.BaseInterval) ? baseInterval : null,
                             null,
                             periodOverridden ? FormatPeriod(fromDate, toDate) : null);
 
-                        // Symbols the entry leaves out. The filtered list goes into the run
-                        // configuration, so it also reaches the checksum of the duplicate check and
-                        // a run without those coins is never mistaken for the run with them.
-                        // An entry can name its own symbols (a repeated run keeps the coins it had).
-                        List<string> entrySymbols = entry.Symbols is { Count: > 0 } ? entry.Symbols : baseConfig.Symbols;
-                        List<string> runSymbols = entrySymbols;
-                        if (entry.ExcludeSymbols is { Count: > 0 })
-                        {
-                            HashSet<string> excluded = new(entry.ExcludeSymbols, StringComparer.OrdinalIgnoreCase);
-                            runSymbols = [.. entrySymbols.Where(s => !excluded.Contains(s))];
-                            GlobalData.AddTextToLogTab(
-                                $"Queue: entry {i + 1} \"{entry.Label}\" replays {runSymbols.Count} of "
-                                + $"{entrySymbols.Count} symbols, {entrySymbols.Count - runSymbols.Count} left out");
-                        }
-
                         EmulatorRunConfig runConfig = new()
                         {
                             ExchangeName = baseConfig.ExchangeName,
-                            Symbols = runSymbols,
                             FromDate = fromDate,
                             ToDate = toDate,
                             BaseInterval = baseInterval,
@@ -1297,7 +1306,7 @@ public partial class MainWindowViewModel : ObservableObject
                             BookFunding = entry.Funding ?? baseConfig.BookFunding,
                             //SerialTradeHalf = entry.SerialTradeHalf ?? baseConfig.SerialTradeHalf,
                             DuplicateCheckDays = baseConfig.DuplicateCheckDays,
-                            Label = runLabel,
+                            Description = runLabel,
                         };
 
                         Status = $"Queue {runIndex}/{totalRuns}: {algoName} — {entryLabel}";
@@ -1331,30 +1340,10 @@ public partial class MainWindowViewModel : ObservableObject
                         // is turned off in the file - the entry itself stays. Only the file changes:
                         // the entry in memory keeps Force for the other algorithms of this batch.
                         if (completed && entry.Force && queueFilePath != null
-                            && EmulatorQueueFile.ResetForce(queueFilePath, entry.Label, i))
+                            && EmulatorQueueFile.ResetForce(queueFilePath, entry.Description, i))
                             GlobalData.AddTextToLogTab(
-                                $"Queue: entry {i + 1} \"{entry.Label}\" ran with Force - the flag is turned off in "
+                                $"Queue: entry {i + 1} \"{entry.Description}\" ran with Force - the flag is turned off in "
                                 + $"{Path.GetFileName(queueFilePath)}, so a restart skips it as a duplicate");
-
-                        // A repeat from "Run again" replaces the run it repeats: the original goes once
-                        // the repeat is in the database, so the Results tab holds one row per experiment.
-                        // Only after a run that really ran - a duplicate that was skipped created no row.
-                        if (completed && entry.ReplacesRun is int replacedRunId
-                            && _lastStartedRunId is int newRunId && newRunId != replacedRunId)
-                        {
-                            try
-                            {
-                                EmulatorDb.DeleteRuns([replacedRunId]);
-                                RunResults.Refresh();
-                                GlobalData.AddTextToLogTab(
-                                    $"Queue: run #{newRunId} repeats run #{replacedRunId} - the original run is deleted");
-                            }
-                            catch (Exception dx)
-                            {
-                                GlobalData.AddErrorToLogTab(
-                                    $"Queue: deleting the original run #{replacedRunId} failed — {dx.Message}");
-                            }
-                        }
 
                         if (!completed)
                         {
@@ -1367,14 +1356,14 @@ public partial class MainWindowViewModel : ObservableObject
 
                             failedRuns++;
                             GlobalData.AddErrorToLogTab(
-                                $"Queue: run \"{runConfig.Label}\" did not complete — continuing with the next entry");
+                                $"Queue: run \"{runConfig.Description}\" did not complete — continuing with the next entry");
                         }
                     }
                     catch (Exception rx)
                     {
                         failedRuns++;
                         GlobalData.AddErrorToLogTab(
-                            $"Queue: entry {i + 1} \"{entry.Label}\" failed — {rx.GetType().Name}: {rx.Message}");
+                            $"Queue: entry {i + 1} \"{entry.Description}\" failed — {rx.GetType().Name}: {rx.Message}");
                     }
                     finally
                     {
@@ -1517,7 +1506,7 @@ public partial class MainWindowViewModel : ObservableObject
         => $"{fromDate:yyyy-MM-dd}..{toDate:yyyy-MM-dd}";
 
 
-    internal static string BuildRunLabel(string algoName, string entryLabel, string? baseInterval,
+    internal static string BuildRunDescription(string algoName, string entryLabel, string? baseInterval,
         decimal? startCapital = null, string? period = null)
     {
         bool labelAlreadyNamesTheAlgorithm =
@@ -1534,6 +1523,34 @@ public partial class MainWindowViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(period))
             label = $"{label} [{period}]";
         return label;
+    }
+
+
+    /// <summary>
+    /// Runs the queued rows of the Results tab one after the other and stops when there are none left
+    /// ("Run again" while the emulator is idle, 01-01-2027). The Queue folder is not looked at.
+    /// </summary>
+    [RelayCommand]
+    private async Task RunQueuedRowsAsync()
+    {
+        if (IsRunning)
+            return;
+
+        _stopRequested = false;
+        _stopAfterRun = false;
+        IsRunning = true;
+        try
+        {
+            while (!_stopRequested && !_stopAfterRun && await TryRunNextQueuedRowAsync())
+            {
+            }
+        }
+        finally
+        {
+            PlayStoppedAfterRunSound();
+            _stopAfterRun = false;
+            IsRunning = false;
+        }
     }
 
 
@@ -1626,18 +1643,10 @@ public partial class MainWindowViewModel : ObservableObject
     private async Task<bool> RunOnceAsync(EmulatorRunConfig config, bool force = false, int? extendRunId = null, int? reuseRunId = null)
     {
         ProgressValue = 0;
-        Status = $"Starting run \"{config.Label}\"";
-        _lastStartedRunId = null;
-
-        // ApplyRunOverrides switches FetchCandles on for the quote coin of every run symbol, on the
-        // shared quote objects of the settings. Put back after the run (31-10-2026): left on, the
-        // settings snapshot and the fingerprint of every later run in this session depended on the
-        // runs before it, and so did the coin selection of the market measures.
-        Dictionary<string, bool> savedFetchCandles =
-            GlobalData.Settings.QuoteCoins.Values.ToDictionary(q => q.Name, q => q.FetchCandles);
+        Status = $"Starting run \"{config.Description}\"";
 
         //ApplyRunOverrides(config);
-        StepTiming.Measure("run overrides and symbols", () => ApplyRunOverrides(config));
+        StepTiming.Measure("run overrides and symbols", ApplyRunOverrides);
 
         // Put the DB into WAL mode so the per-tick Flush transactions don't each fsync a
         // freshly created/deleted rollback journal. Persistent in the DB file, so it covers
@@ -1680,28 +1689,51 @@ public partial class MainWindowViewModel : ObservableObject
             // is what remains, and that is the right place for "asked for, not replayed".
             // An extension, or a run that was interrupted after an interim state: it goes on from its
             // stored state, on its own row (12-12-2026)
-            int? continueRunId = extendRunId ?? EmulatorDb.FindResumable(EmulatorRunFingerprint.Compute(configJson, settingsJson));
+            // A queued row starts on its own row, never on that of another interrupted run with the same settings
+            int? continueRunId = extendRunId
+                ?? (reuseRunId == null ? EmulatorDb.FindResumable(EmulatorRunFingerprint.Compute(configJson, settingsJson)) : null);
+            //if (continueRunId is int continueId)
+            //    return await ContinueRunAsync(config, continueId, extension: extendRunId != null, settingsJson);
+            // Not when it trades on a ZigZag whose rules changed since: then the whole run again, on its own
+            // row, so it does not follow two sets of rules (31-12-2026)
+            string? freshReason = null;
             if (continueRunId is int continueId)
-                return await ContinueRunAsync(config, continueId, extension: extendRunId != null, settingsJson);
+            {
+                freshReason = EmulatorDb.FreshReplayReason(continueId, config.ToDate);
+                if (freshReason == null)
+                    return await ContinueRunAsync(config, continueId, extension: extendRunId != null, settingsJson);
 
-            if (duplicateOf != null)
+                GlobalData.AddTextToLogTab($"Run #{continueId} is replayed from {config.FromDate:yyyy-MM-dd} up to {config.ToDate:yyyy-MM-dd} "
+                    + $"instead of going on from its stored state: {freshReason}");
+                config.ExtendRunId = null;
+                config.Description = config.Description.Replace($"(run #{continueId} extended to ", $"(run #{continueId} replayed fresh to ");
+                configJson = System.Text.Json.JsonSerializer.Serialize(config);
+                reuseRunId = continueId;
+                EmulatorDb.ClearForFreshReplay(continueId);
+            }
+
+            //if (duplicateOf != null)
+            if (duplicateOf != null && freshReason == null)
             {
                 string result = $"duplicate of run {duplicateOf.Id}";
                 GlobalData.AddTextToLogTab(
-                    $"\"{config.Label}\" not replayed — identical configuration to run "
+                    $"\"{config.Description}\" not replayed — identical configuration to run "
                     + $"#{duplicateOf.Id} \"{duplicateOf.Label}\" ({duplicateOf.Profit:N2} over "
                     + $"{duplicateOf.PositionCount} position(s), finished {duplicateOf.FinishedAt:yyyy-MM-dd HH:mm}). "
                     + "Add \"Force\": true to the queue entry to replay it anyway.");
-                Status = $"\"{config.Label}\" — {result}";
+                Status = $"\"{config.Description}\" — {result}";
                 completed = true;
                 return true;
             }
 
+            // A row that ran before starts clean
+            if (reuseRunId is int clearRunId)
+                EmulatorDb.ClearRunData(clearRunId);
+
             string? gitSha = GetGitShortSha();
-            run = EmulatorDb.StartRun(configJson, config.FromDate, config.ToDate, config.Label,
+            run = EmulatorDb.StartRun(configJson, config.FromDate, config.ToDate, config.Description,
                 settingsJson, gitSha, GetBuildStamp(), reuseRunId);
-            _lastStartedRunId = run.Id;
-            GlobalData.AddTextToLogTab($"Run #{run.Id} \"{config.Label}\" started: {config.Symbols.Count} symbol(s) {config.FromDate:yyyy-MM-dd} → {config.ToDate:yyyy-MM-dd}");
+            GlobalData.AddTextToLogTab($"Run #{run.Id} \"{config.Description}\" started: {config.ExchangeName} {config.FromDate:yyyy-MM-dd} → {config.ToDate:yyyy-MM-dd}");
 
             // RunParallel deliberately not set here: TickRunner owns the default, so it can be changed
             // in one place. Setting it here as well meant the default was silently overruled.
@@ -1721,13 +1753,13 @@ public partial class MainWindowViewModel : ObservableObject
             if (_cts.IsCancellationRequested)
             {
                 StepTiming.Measure("finish run", () => EmulatorDb.FinishRun("cancelled"));
-                Status = $"Run \"{config.Label}\" cancelled.";
+                Status = $"Run \"{config.Description}\" cancelled.";
                 GlobalData.AddTextToLogTab($"Run #{run.Id} cancelled");
             }
             else
             {
                 StepTiming.Measure("finish run", () => EmulatorDb.FinishRun("completed"));
-                Status = $"Run \"{config.Label}\" completed.";
+                Status = $"Run \"{config.Description}\" completed.";
                 GlobalData.AddTextToLogTab($"Run #{run.Id} completed");
                 completed = true;
             }
@@ -1735,7 +1767,7 @@ public partial class MainWindowViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             EmulatorDb.FinishRun("cancelled");
-            Status = $"Run \"{config.Label}\" cancelled.";
+            Status = $"Run \"{config.Description}\" cancelled.";
             GlobalData.AddTextToLogTab($"Run cancelled");
         }
         catch (Exception ex)
@@ -1743,6 +1775,9 @@ public partial class MainWindowViewModel : ObservableObject
             EmulatorDb.FinishRun($"failed: {ex.GetType().Name}");
             Status = $"Run failed: {ex.Message}";
             GlobalData.AddTextToLogTab($"Run FAILED — {ex.GetType().Name}: {ex.Message}");
+            // Failed before it started: on hold, or the queue would pick the same row again and again
+            if (run == null && reuseRunId is int heldRunId)
+                EmulatorDb.HoldIfQueued(heldRunId);
         }
         finally
         {
@@ -1762,13 +1797,10 @@ public partial class MainWindowViewModel : ObservableObject
                 // Only the barometer candles since 14-12-2026: a run fetches nothing from the exchange (the
                 // DLZ note above dates from before ZoneCandleEngine.FetchFrom stopped fetching during a
                 // run), so saving every candle in memory took 16-27 s and wrote nothing new.
-                bool candlesSaved = await Task.Run(ReplayRunner.SaveBarometerCandles);
-
-                // The barometer marker last, and only for a completed run whose candles are all on
-                // disk: it tells the next run the stored series is whole. Written at the start of the
-                // run until 25-10-2026, which let a stopped run vouch for a series it left half done.
-                if (completed)
-                    runner?.CommitBarometerSeries(candlesSaved);
+                // Also after a Stop (29-12-2026): every measured minute is right on its own, see
+                // BarometerSeriesMarker.
+                if (runner != null)
+                    await Task.Run(runner.SaveBarometerCandles);
             }
             catch (Exception sx)
             {
@@ -1784,12 +1816,6 @@ public partial class MainWindowViewModel : ObservableObject
                 RunResults.Refresh();
                 CapitalCurve.ShowLatest();
             });
-
-            foreach (CryptoQuoteData quote in GlobalData.Settings.QuoteCoins.Values)
-            {
-                if (savedFetchCandles.TryGetValue(quote.Name, out bool fetchCandles))
-                    quote.FetchCandles = fetchCandles;
-            }
 
             _cts?.Dispose();
             _cts = null;
@@ -1821,6 +1847,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             Status = $"Run #{runId} cannot go on: {ex.Message}";
             GlobalData.AddErrorToLogTab($"Run #{runId} cannot go on — the stored state cannot be read: {ex.Message}");
+            EmulatorDb.HoldIfQueued(runId);
             return false;
         }
 
@@ -1831,6 +1858,7 @@ public partial class MainWindowViewModel : ObservableObject
             if (extension && state != null && config.ToDate <= state.Time)
             {
                 GlobalData.AddTextToLogTab($"Run #{runId} already goes up to {state.Time:yyyy-MM-dd HH:mm}: the extension to {config.ToDate:yyyy-MM-dd} is skipped");
+                EmulatorDb.HoldIfQueued(runId);
                 return true;
             }
 
@@ -1841,6 +1869,7 @@ public partial class MainWindowViewModel : ObservableObject
                     : $"it already goes up to {state.Time:yyyy-MM-dd}";
                 Status = $"Run #{runId} cannot go on: {reason}";
                 GlobalData.AddErrorToLogTab($"Run #{runId} cannot go on: {reason}");
+                EmulatorDb.HoldIfQueued(runId);
                 return false;
             }
 
@@ -1849,7 +1878,6 @@ public partial class MainWindowViewModel : ObservableObject
                 GlobalData.AddTextToLogTab($"Run #{runId}: setting differs from the stored run — {line}");
 
             EmulatorDb.ContinueRun(runId, state.Time, config.ToDate, extension);
-            _lastStartedRunId = runId;
             Status = $"Run #{runId} goes on from {state.Time:yyyy-MM-dd} to {config.ToDate:yyyy-MM-dd}";
 
             ReplayRunner runner = new()
@@ -1985,11 +2013,10 @@ public partial class MainWindowViewModel : ObservableObject
     ///   • ThreadCheckPosition exists (NewCandleArrivedAsync calls AddToQueue on it).
     ///   • Trading goes through PaperTrade — never RealTrading, no matter what settings.json
     ///     contained. The emulator's own paper-trade logic fills orders on candle high/low.
-    ///   • For every symbol in the run config the quote is allowed to fetch candles and uses
-    ///     the run's EntryAmount as the per-trade size, overriding settings.json. Without
-    ///     FetchCandles the live NewCandleArrivedAsync skips the symbol entirely.
+    /// The quote coins are left as the settings have them (29-12-2026): a run replays the coins of the
+    /// quote coins that are switched on there (RunSymbols.WholeExchange).
     /// </summary>
-    private static void ApplyRunOverrides(EmulatorRunConfig config)
+    private static void ApplyRunOverrides()
     {
         // 1. Make sure a position-check thread exists. Live App.axaml.cs sets this via
         //    ScannerSession.Start; we don't run the session so we wire a bare instance.
@@ -2057,20 +2084,9 @@ public partial class MainWindowViewModel : ObservableObject
         // and loaded per run, so a fresh run already starts with no zones of its own — no DB wipe and no
         // look-ahead from a previous run. This only clears the in-memory lists so the first inline
         // FVG/SMC scan does not see leftover zones from an earlier run in the same app session.
-        EmulatorDb.ClearZonesForSymbols(exchange, config.Symbols);
-        GlobalData.AddTextToLogTab($"Run: cleared in-memory zones for {config.Symbols.Count} symbol(s)");
-
-        // Activte quoteData
-        foreach (string symbolName in config.Symbols)
-        {
-            // Config names may be bare pairs from before the product moved into the name
-            if (!exchange.TryGetSymbolByPair(symbolName, out CryptoSymbol? symbol))
-                continue;
-            if (symbol.QuoteData == null)
-                continue;
-
-            symbol.QuoteData.FetchCandles = true;
-        }
+        List<string> runSymbols = [.. RunSymbols.WholeExchange(exchange).Select(s => s.Name)];
+        EmulatorDb.ClearZonesForSymbols(exchange, runSymbols);
+        GlobalData.AddTextToLogTab($"Run: cleared in-memory zones for {runSymbols.Count} symbol(s)");
 
         // Just to be sure, do the basic stuff
         GlobalData.IndexStrategySettings();

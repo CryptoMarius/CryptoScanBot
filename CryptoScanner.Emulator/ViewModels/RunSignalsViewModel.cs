@@ -18,6 +18,7 @@ namespace CryptoScanner.Emulator.ViewModels;
 public class SignalRow
 {
     public DateTime SignalTime { get; set; }      // Signal.OpenDate (candle that triggered it)
+    public DateTime SignalCloseTime { get; set; } // Signal.CloseDate, the chart derives the signal candle from it
     public string? Symbol { get; set; }
     public string? Interval { get; set; }
     // The interval the chart opens on: the zone interval of the signal when it has one (fvgladder)
@@ -81,7 +82,7 @@ public partial class RunSignalsViewModel : ObservableObject
         RunId = run.Id;
         // Local time like the Started column of the results grid (StartedAt is stored in UTC), since 31-10-2026
         //Header = $"Signals for run #{run.Id}  ({run.Label}, started {run.StartedAt:yyyy-MM-dd HH:mm})";
-        Header = $"Signals for run #{run.Id}  ({run.Label}, started {run.StartedLocal})";
+        Header = $"Signals for run #{run.Id}  ({run.Description}, started {run.StartedLocal})";
         //Load(run.Id);
         Load(run.Id, run.SignalCount);
     }
@@ -97,7 +98,7 @@ public partial class RunSignalsViewModel : ObservableObject
             database.Open();
 
             var rows = database.Connection.Query<SignalRow>(
-                "SELECT s.OpenDate as SignalTime, sym.Name as Symbol, i.Name as Interval, coalesce(zi.Name, i.Name) as ChartInterval, " +
+                "SELECT s.OpenDate as SignalTime, s.CloseDate as SignalCloseTime, sym.Name as Symbol, i.Name as Interval, coalesce(zi.Name, i.Name) as ChartInterval, " +
                 "       s.Side, s.Strategy, s.SignalPrice, s.SlPercentage, s.IsInvalid, s.EventText, " +
                 "       p.Id as PositionId, p.CreateTime as PositionCreateTime, p.Status as PositionStatus, " +
                 //"       p.Profit, p.Percentage " +

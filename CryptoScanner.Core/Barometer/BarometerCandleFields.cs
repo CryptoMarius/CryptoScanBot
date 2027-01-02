@@ -278,8 +278,8 @@ public static class BarometerCandleFields
             BarometerGraphValue.SymbolCount => "Coins",
             BarometerGraphValue.Movement => "Movement",
             BarometerGraphValue.BitcoinVersusMarket => "BTC vs rest",
-            BarometerGraphValue.MarketTrendPrimary => "Market trend",
-            BarometerGraphValue.MarketTrendSecondary => "Market trend (2nd)",
+            BarometerGraphValue.MarketTrendPrimary => "Market trend (primary)",
+            BarometerGraphValue.MarketTrendSecondary => "Market trend (secondary)",
             BarometerGraphValue.MarketState => "Market state",
             BarometerGraphValue.MarketStateBtc => "Market state: BTC",
             BarometerGraphValue.MarketStateBreadth => "Market state: above EMA50",
@@ -315,9 +315,9 @@ public static class BarometerCandleFields
                 + "Negative: the other coins do better.",
             BarometerGraphValue.MarketTrendPrimary => "The direction of the whole market by chart structure (higher or lower "
                 + "highs and lows), -100 (every coin in a downtrend) .. +100 (every coin in an uptrend).\n"
-                + "The trend of every coin, weighted over the intervals 1m to 1d, averaged over the coins.",
-            BarometerGraphValue.MarketTrendSecondary => "Same as the market trend, but it follows every small swing.\n"
-                + "It shows a turn sooner than the market trend, and also turns more often for nothing.",
+                + "The primary trend of every coin, weighted over the intervals 1m to 1d, averaged over the coins.",
+            BarometerGraphValue.MarketTrendSecondary => "Same as the market trend (primary), but on the secondary trend of every coin, which follows every small swing.\n"
+                + "It shows a turn sooner than the primary one, and also turns more often for nothing.",
             BarometerGraphValue.MarketState => "Whether the market as a whole is going up, down or nowhere, as one score from "
                 + "-100 (everything down) to +100 (everything up). The trader can only step in while it lies in a band "
                 + "(Market state filter).\n"
@@ -390,9 +390,27 @@ public static class BarometerCandleFields
     public static IReadOnlyList<string> Names { get; } = [.. GraphValues.Select(GetName)];
 
 
+    /// <summary>
+    /// The current label for a label that may come from a saved state. The choice on the dashboard is
+    /// saved by its label, and the two market trends were renamed on 02-01-2027; without this a saved
+    /// "Market trend" would silently fall back to the average.
+    /// </summary>
+    public static string GetCurrentName(string? name)
+    {
+        return name switch
+        {
+            null => "",
+            "Market trend" => GetName(BarometerGraphValue.MarketTrendPrimary),
+            "Market trend (2nd)" => GetName(BarometerGraphValue.MarketTrendSecondary),
+            _ => name,
+        };
+    }
+
+
     /// Resolve a dropdown label back to its figure, falling back to the original barometer value.
     public static BarometerGraphValue Parse(string name)
     {
+        name = GetCurrentName(name);
         foreach (BarometerGraphValue value in Enum.GetValues<BarometerGraphValue>())
         {
             if (GetName(value) == name)
@@ -434,9 +452,9 @@ public static class BarometerCandleFields
         // The structural figure next to all the returns above, so it is worth a line of its own. It
         // stays absent until it has been measured, which is what a fresh candle store looks like.
         if (barometer.MarketTrendPrimary.HasValue)
-            lines.Add($"Market trend {barometer.MarketTrendPrimary.Value:N1}% (-100..+100)");
+            lines.Add($"Market trend (primary) {barometer.MarketTrendPrimary.Value:N1}% (-100..+100)");
         if (barometer.MarketTrendSecondary.HasValue)
-            lines.Add($"Market trend (2nd) {barometer.MarketTrendSecondary.Value:N1}%");
+            lines.Add($"Market trend (secondary) {barometer.MarketTrendSecondary.Value:N1}%");
 
         // The market state score, with the parts it was made of
         if (barometer.MarketState.HasValue)

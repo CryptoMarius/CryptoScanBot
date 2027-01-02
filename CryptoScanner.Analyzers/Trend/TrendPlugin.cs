@@ -41,6 +41,7 @@ public class TrendPlugin : IStrategyPlugin
         return Settings;
     }
 
+    public bool ReadsZigZag => true;
     public IChartOverlay? ChartOverlay { get; } = null;
     public IConfigView? ConfigView { get; } = new Config.TrendConfigView();
 }

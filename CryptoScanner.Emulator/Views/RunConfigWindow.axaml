@@ -3,8 +3,8 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="using:CryptoScanner.Emulator.ViewModels"
-        mc:Ignorable="d" d:DesignWidth="520" d:DesignHeight="620"
-        Width="760" Height="800"
+        mc:Ignorable="d" d:DesignWidth="520" d:DesignHeight="360"
+        Width="620" Height="400"
         x:Class="CryptoScanner.Emulator.Views.RunConfigWindow"
         x:DataType="vm:RunConfigViewModel"
         Title="Run parameters"
@@ -34,13 +34,15 @@
 
     <!-- Border around entire content -->
     <Border BorderBrush="{DynamicResource SystemControlForegroundBaseMediumBrush}" BorderThickness="1">
-    <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" RowSpacing="8">
+    <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
 
         <!-- Label -->
         <Grid Grid.Row="0" ColumnDefinitions="90,*">
-            <TextBlock Grid.Column="0" Text="Label:" VerticalAlignment="Center"/>
-            <TextBox Grid.Column="1" Text="{Binding Label}"
-                     Watermark="optional — to spot the run in the Results tab"/>
+            <TextBlock Grid.Column="0" Text="Description:" VerticalAlignment="Top" Margin="0,4,0,0"/>
+            <TextBox Grid.Column="1" Text="{Binding Description}"
+                     Watermark="optional — to spot the run in the Results tab"
+                     TextWrapping="Wrap" AcceptsReturn="True" MinHeight="48" MaxHeight="96"
+                     VerticalContentAlignment="Top"/>
         </Grid>
 
         <!-- Period -->
@@ -53,12 +55,18 @@
 								SelectedDateFormat="Custom" CustomDateFormatString="dd-MM-yyyy"/>
         </Grid>
 
-        <!-- Base interval + start capital -->
-        <Grid Grid.Row="2" ColumnDefinitions="90,*,90,*,Auto,Auto">
-            <TextBlock Grid.Column="0" Text="Base interval:" VerticalAlignment="Center"/>
-            <ComboBox Grid.Column="1" ItemsSource="{Binding BaseIntervals}"
-                      SelectedItem="{Binding SelectedBaseInterval}"
-                      ToolTip.Tip="Replay resolution: 1m = full precision, 5m = ~5× faster (less precise order-fill timing)"/>
+        <!-- Symbols: no selection any more since 29-12-2026 — every run replays the full, quote-enabled
+             coin universe of the active exchange, barometer symbols left out, the same way the live
+             scanner watches it. This line only says how many that is right now. -->
+        <Grid Grid.Row="2" ColumnDefinitions="90,*">
+            <TextBlock Grid.Column="0" Text="Symbols:" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="1" Text="{Binding SymbolsSummary}" TextWrapping="Wrap"
+                       VerticalAlignment="Center"
+                       ToolTip.Tip="The minimum volume per quote coin (Basecoins settings) decides, automatically during the run, which of these actually trade."/>
+        </Grid>
+
+        <!-- Start capital -->
+        <Grid Grid.Row="3" ColumnDefinitions="90,Auto,*,Auto">
             <!-- The start capital and the asset-management switch were fields of this window until
                  26-10-2026. The emulator has no place of its own for them any more: they are scanner
                  settings (Trading.PaperAssetDefaults and Trading.UseAssetManagement of this session's
@@ -68,71 +76,22 @@
             <!-- Back on 31-10-2026, but as a view on those same settings and not as fields of the run:
                  without them the start assets a queue entry left behind could not be seen or changed
                  from the emulator. OK writes them to settings.json. -->
-            <Button Grid.Column="2" Content="Assets…" Margin="8,0,0,0" Click="OnAssets"
+            <Button Grid.Column="1" Content="Assets…" Click="OnAssets"
                     ToolTip.Tip="The balances every run starts with (the Default column of Paper assets in the scanner)"/>
-            <TextBlock Grid.Column="3" Text="{Binding PaperAssetSummary}" Margin="8,0,0,0"
+            <TextBlock Grid.Column="2" Text="{Binding PaperAssetSummary}" Margin="8,0,0,0"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                        ToolTip.Tip="{Binding PaperAssetSummary}"/>
-            <CheckBox Grid.Column="4" Content="Use asset management" IsChecked="{Binding UseAssetManagement}"
+            <CheckBox Grid.Column="3" Content="Use asset management" IsChecked="{Binding UseAssetManagement}"
                       Margin="8,0,0,0" VerticalAlignment="Center"
                       ToolTip.Tip="On: entries are paid out of the free balance and a position is only opened when the entry and its DCA levels fit, so the run can run out of money. Off: the balances are still booked (the equity curve keeps working) but nothing is refused for lack of money, and every entry is the plain entry amount of the quote coin - a percentage needs a balance to be a percentage of."/>
         </Grid>
 
-        <!-- Symbols header + filter -->
-        <Grid Grid.Row="3" ColumnDefinitions="90,*,Auto,Auto">
-            <TextBlock Grid.Column="0" Text="Symbols:" VerticalAlignment="Center"/>
-            <TextBox Grid.Column="1" Text="{Binding SymbolFilter}" Watermark="filter…"/>
-            <Button Grid.Column="2" Content="All" Margin="6,0,0,0"
-                    Command="{Binding SelectAllFilteredCommand}"
-                    ToolTip.Tip="Select every symbol currently shown by the filter"/>
-            <Button Grid.Column="3" Content="None" Margin="6,0,0,0"
-                    Command="{Binding DeselectAllFilteredCommand}"
-                    ToolTip.Tip="Deselect every symbol currently shown by the filter"/>
-        </Grid>
-
-        <Grid Grid.Row="4" ColumnDefinitions="*,Auto">
-            <TextBlock Grid.Column="0" Text="{Binding SelectedSummary}" Foreground="Gray" FontSize="11"
-                       VerticalAlignment="Center"/>
-            <CheckBox Grid.Column="1" Content="Show only selected" IsChecked="{Binding ShowOnlySelected}"
-                      FontSize="11" Padding="4,0,0,0"
-                      ToolTip.Tip="Show only the currently selected (active) symbols, so you can review and switch them off without scrolling the whole list. Combine with 'None' to clear them all at once."/>
-        </Grid>
-
-        <!-- Symbol checklist -->
-        <Border Grid.Row="5" BorderBrush="#808080" BorderThickness="1" CornerRadius="3">
-            <DataGrid x:Name="SymbolsGrid" ItemsSource="{Binding FilteredSymbols}"
-                      CanUserReorderColumns="True"
-                      CanUserResizeColumns="True"
-                      CanUserSortColumns="True"
-                      AutoGenerateColumns="False"
-                      GridLinesVisibility="Horizontal"
-                      HeadersVisibility="Column">
-                <DataGrid.Columns>
-                    <DataGridTemplateColumn Header="" Width="34" CanUserSort="False">
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate x:DataType="vm:SymbolSelectionItem">
-                                <CheckBox IsChecked="{Binding IsSelected}" HorizontalAlignment="Center"/>
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="Symbol" Binding="{Binding Name}" Width="*"/>
-                    <DataGridTemplateColumn Header="Volume" Width="120" SortMemberPath="Volume">
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate x:DataType="vm:SymbolSelectionItem">
-                                <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding VolumeText}"/>
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                </DataGrid.Columns>
-            </DataGrid>
-        </Border>
-
         <!-- Validation -->
-        <TextBlock Grid.Row="6" Text="{Binding ValidationMessage}" Foreground="#C0392B"
+        <TextBlock Grid.Row="4" Text="{Binding ValidationMessage}" Foreground="#C0392B"
                    TextWrapping="Wrap" FontSize="11"/>
 
         <!-- Buttons -->
-        <Grid Grid.Row="7" ColumnDefinitions="*,Auto">
+        <Grid Grid.Row="5" ColumnDefinitions="*,Auto">
             <!-- Prepares this configuration as an EmulatorRun row instead of starting it: Draft while
                  still being put together, Hold when parked on purpose, Queue when released to run its
                  turn (14-12-2026). None of the three touch CryptoScanBot-Emulator.json or start anything -

@@ -187,7 +187,7 @@
                                                     Tag="sr|Support/resistance" Click="OnStyleClick"/>
                                             <CheckBox IsChecked="{Binding TrendSettings.ShowSupportResistance, Mode=TwoWay}"
                                                       Content="Support/resistance"
-                                                      ToolTip.Tip="Horizontal support and resistance (at least two pivots close together), sloped lines through the last two lower highs or higher lows, and a triangle where a broken level was retested from the other side and held (a flip)"/>
+                                                      ToolTip.Tip="Horizontal support and resistance (narrow zones where the price turned sharply at least twice), sloped lines through the last two lower highs or higher lows, and a triangle where a broken level was retested from the other side and held (a flip)"/>
                                         </DockPanel>
                                     </Border>
 

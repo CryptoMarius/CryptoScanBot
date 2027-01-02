@@ -1,3 +1,4 @@
+using CryptoScanner.Core.Const;
 using CryptoScanner.Core.Context;
 using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Enums;
@@ -18,6 +19,11 @@ namespace CryptoScanner.CoreTests.Emulator;
 /// them away before the save at the end of the run - only the last week survived - so the hole never
 /// closed and every run paid 30 to 40 minutes for it under a log that said "reading".
 /// </para>
+/// <para>
+/// Since 29-12-2026 a run replays the whole exchange and the marker is written at the start again, now
+/// that a series that is no longer right is removed first: what is stored is right, what is missing is
+/// measured and added. These tests run over real candles in the test candle store.
+/// </para>
 /// </summary>
 [TestClass]
 [DoNotParallelize]
@@ -25,6 +31,16 @@ public class BarometerSeriesCommitTests : TestBase
 {
     // A quote name no real series uses, so the marker of the test database is the test's own
     private const string QuoteName = "TSTQ";
+
+    // The replayed half hour, and the candles of the coins from 25 hours before it: the barometer of 1d
+    // needs the candle of a day ago, and a minute counts as missing while one interval has no value
+    private static readonly CandleTime From = new(8_000_640);
+    private static readonly CandleTime Until = From + 29u;
+    private static readonly CandleTime History = From - 1500u;
+
+    private readonly CryptoQuoteData quote = new() { Name = QuoteName, MinimalVolume = 0, FetchCandles = true };
+    private readonly List<CryptoSymbol> created = [];
+    private CryptoInterval interval15m = null!;
 
     private readonly Dictionary<CryptoTradeSide, SettingsCompiled?> savedSignals = [];
     private readonly Dictionary<CryptoTradeSide, SettingsCompiled?> savedTrading = [];
@@ -47,6 +63,13 @@ public class BarometerSeriesCommitTests : TestBase
             TradingConfig.Signals[side] = new SettingsCompiled();
             TradingConfig.Trading[side] = new SettingsCompiled();
         }
+
+        interval15m = GlobalData.IntervalListPeriod[CryptoIntervalPeriod.interval15m];
+        foreach (string prefix in new[] { Constants.SymbolNameBarometerPrice, Constants.SymbolNameBarometerExtra })
+        {
+            CryptoSymbol symbol = NewSymbol(prefix);
+            exchange.SymbolListName[symbol.Name] = symbol;
+        }
     }
 
 
@@ -54,6 +77,12 @@ public class BarometerSeriesCommitTests : TestBase
     public void Cleanup()
     {
         CandleDatabase.DeleteMeta(exchange, BarometerReplay.MarkerKey(QuoteName));
+        foreach (CryptoSymbol symbol in created)
+        {
+            CandleDatabase.DeleteCandles(exchange, symbol);
+            exchange.SymbolListName.Remove(symbol.Name);
+        }
+        created.Clear();
         Restore(TradingConfig.Signals, savedSignals);
         Restore(TradingConfig.Trading, savedTrading);
     }
@@ -71,65 +100,182 @@ public class BarometerSeriesCommitTests : TestBase
     }
 
 
-    private (CryptoQuoteData Quote, List<CryptoSymbol> Coins) Coins(params string[] baseNames)
+    private CryptoSymbol NewSymbol(string baseName)
     {
-        CryptoQuoteData quote = new() { Name = QuoteName, MinimalVolume = 0 };
-        List<CryptoSymbol> coins = [.. baseNames.Select(b => new CryptoSymbol
+        CryptoSymbol symbol = new()
         {
             Exchange = exchange,
-            ExchangeName = exchange.Name,
-            Name = b + QuoteName,
-            Base = b,
+            ExchangeName = baseName + QuoteName,
+            Name = baseName + QuoteName,
+            Base = baseName,
             Quote = QuoteName,
             QuoteData = quote,
-        })];
-        return (quote, coins);
+            Status = 1,
+            PriceTickSize = 0.01m,
+        };
+        created.Add(symbol);
+        return symbol;
     }
 
+
+    /// <summary>A coin with 1m candles in memory and in the store from <paramref name="first"/> to the end.</summary>
+    private CryptoSymbol Coin(string baseName, CandleTime first, CandleTime last, decimal step)
+    {
+        CryptoSymbol symbol = NewSymbol(baseName);
+        CryptoCandleList candles = symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m).CandleList;
+        decimal price = 100m;
+        for (CandleTime time = first; time <= last; time += 1u)
+        {
+            CryptoCandle candle = new() { OpenTime = time, TickDecimals = 2 };
+            candle.Open = price;
+            candle.High = price;
+            candle.Low = price;
+            candle.Close = price;
+            candle.Volume = 1000;
+            candles.Add(time, candle);
+            price += step;
+        }
+        using CandleDatabase database = new(exchange);
+        database.Open();
+        CandleDatabase.SaveCandlesForSymbol(database.Connection, symbol);
+        return symbol;
+    }
+
+
+    private List<CryptoSymbol> FiveCoins() =>
+        [.. new[] { "AAA", "BBB", "CCC", "DDD", "EEE" }.Select((name, index) => Coin(name, History, Until + 60u, 0.01m * (index + 1)))];
+
+
+    /// <summary>One run over the half hour, stopped after <paramref name="minutes"/>; returns the minutes it measured.</summary>
+    private int Run(List<CryptoSymbol> coins, uint minutes = 30)
+    {
+        BarometerReplay barometer = new(exchange, coins);
+        barometer.BeginRun(From, Until, coins);
+        barometer.LoadStoredSeries(From, Until);
+        for (uint minute = 0; minute < minutes; minute++)
+            barometer.Execute(From + minute);
+        barometer.SaveMeasured(null);
+        return barometer.MinutesMeasured;
+    }
+
+
+    private int StoredMinutes() => CandleSource.Load(created[0], interval15m, From, Until).Count;
 
     private string? StoredMarker() => CandleDatabase.ReadMeta(exchange, BarometerReplay.MarkerKey(QuoteName));
 
 
-    /// <summary>
-    /// A run that measures leaves no marker behind until it is told it completed. A Stop halfway
-    /// through therefore leaves a series that the next run measures again, instead of one it trusts.
-    /// </summary>
+    /// <summary>The first run measures every minute, the next one reads all of them back.</summary>
     [TestMethod]
-    public void AMeasuringRunWritesItsMarkerOnlyWhenItIsCommitted()
+    public void ASecondRunReadsWhatTheFirstOneMeasured()
     {
-        var set = Coins("AAA", "BBB", "CCC", "DDD", "EEE");
+        List<CryptoSymbol> coins = FiveCoins();
 
-        BarometerReplay barometer = new(exchange, set.Coins);
+        Assert.AreEqual(30, Run(coins));
+        Assert.AreEqual(30, StoredMinutes());
+        decimal? measured = exchange.Data.GetBarometer(QuoteName, CryptoIntervalPeriod.interval15m).PriceBarometer;
+        Assert.IsTrue(measured > 0, "the coins rise");
 
-        Assert.IsNull(StoredMarker(), "no marker while the run is still measuring");
-        Assert.IsTrue(barometer.HasMarkersToWrite);
+        exchange.Data.GetBarometer(QuoteName, CryptoIntervalPeriod.interval15m).PriceBarometer = null;
+        Assert.AreEqual(0, Run(coins));
+        Assert.AreEqual(Math.Round(measured!.Value, 2), Math.Round(
+            exchange.Data.GetBarometer(QuoteName, CryptoIntervalPeriod.interval15m).PriceBarometer!.Value, 2));
+    }
 
-        barometer.WriteMarkers();
 
-        Assert.AreEqual(BarometerReplay.MarkerFor(set.Quote, set.Coins), StoredMarker());
-        Assert.IsFalse(barometer.HasMarkersToWrite, "written once");
+    /// <summary>A Stop keeps what was measured; the next run only measures the rest.</summary>
+    [TestMethod]
+    public void AStoppedRunLeavesOnlyTheRestToMeasure()
+    {
+        List<CryptoSymbol> coins = FiveCoins();
+
+        Assert.AreEqual(12, Run(coins, minutes: 12));
+        Assert.AreEqual(18, Run(coins));
+        Assert.AreEqual(30, StoredMinutes());
     }
 
 
     /// <summary>
-    /// The marker of another coin list goes as soon as a run starts measuring over this one: the run
-    /// overwrites the stored candles, also when it is stopped, and the old marker would then vouch for
-    /// a mixture of two coin lists. That is the 121 coins after the 5-coin queue on Binance.
-    /// Since 31-10-2026 "the start" is BeginRun, which the runner calls once it keeps the barometer;
-    /// the constructor alone leaves the marker alone (see the next test).
+    /// A listing after the measured period and a delisting leave the series as it is. With the exact
+    /// coin list in the marker either of them threw it away.
     /// </summary>
     [TestMethod]
-    public void AMeasuringRunRemovesTheMarkerOfAnotherCoinListAtTheStart()
+    public void AListingOrDelistingDoesNotMeasureAgain()
     {
-        var before = Coins("AAA", "BBB", "CCC", "DDD", "EEE");
-        var now = Coins("AAA", "BBB", "CCC", "DDD", "EEE", "FFF");
-        CandleDatabase.WriteMeta(exchange, BarometerReplay.MarkerKey(QuoteName), BarometerReplay.MarkerFor(before.Quote, before.Coins));
+        List<CryptoSymbol> coins = FiveCoins();
+        coins.Add(Coin("FFF", History, Until, 0.02m));
+        Run(coins);
 
-        //_ = new BarometerReplay(exchange, now.Coins);
-        BarometerReplay barometer = new(exchange, now.Coins);
-        barometer.BeginRun();
+        CryptoSymbol listed = Coin("NEW", Until + 1u, Until + 60u, 0.05m);
+        Assert.AreEqual(0, Run([.. coins.Where(c => c.Base != "FFF"), listed]));
+    }
 
-        Assert.IsNull(StoredMarker());
+
+    /// <summary>
+    /// Candles that were fetched afterwards: the coin belonged to the market of those minutes and was
+    /// not measured, so the old minutes go - all of them, also the ones a short run does not reach.
+    /// </summary>
+    [TestMethod]
+    public void ACoinFetchedLaterStartsTheSeriesFromScratch()
+    {
+        List<CryptoSymbol> coins = FiveCoins();
+        Run(coins);
+        string? before = StoredMarker();
+
+        coins.Add(Coin("FFF", History, Until, 1m));
+
+        Assert.AreEqual(10, Run(coins, minutes: 10));
+        Assert.AreEqual(10, StoredMinutes(), "nothing of the old series is left");
+        Assert.AreNotEqual(before, StoredMarker());
+        Assert.AreEqual(20, Run(coins));
+    }
+
+
+    /// <summary>
+    /// A coin that never came near the minimum volume took no part and never will in that period, so
+    /// its candles arriving later are no reason to measure again.
+    /// </summary>
+    [TestMethod]
+    public void ACoinBelowTheMinimumVolumeIsIgnored()
+    {
+        List<CryptoSymbol> coins = FiveCoins();
+        CryptoSymbol quiet = Coin("QQQ", History, Until, 0.01m);
+
+        Assert.AreEqual(6, RunSymbols.TakingPart(exchange, [.. coins, quiet], From, Until, 0).Count);
+        Assert.AreEqual(0, RunSymbols.TakingPart(exchange, [quiet], From, Until, 15_000_000).Count);
+    }
+
+
+    /// <summary>
+    /// The whole exchange: every active coin of a quote coin that is switched on, by name, without the
+    /// barometer symbols (Setup registered those as well).
+    /// </summary>
+    [TestMethod]
+    public void TheWholeExchangeIsEveryActiveCoinOfAnEnabledQuote()
+    {
+        CryptoSymbol second = NewSymbol("BBB");
+        CryptoSymbol first = NewSymbol("AAA");
+        CryptoSymbol delisted = NewSymbol("CCC");
+        delisted.Status = 0;
+        foreach (CryptoSymbol symbol in new[] { second, first, delisted })
+            exchange.SymbolListName[symbol.Name] = symbol;
+
+        CollectionAssert.AreEqual(new[] { first, second },
+            RunSymbols.WholeExchange(exchange).Where(s => s.Quote == QuoteName).ToList());
+
+        quote.FetchCandles = false;
+        Assert.IsFalse(RunSymbols.WholeExchange(exchange).Any(s => s.Quote == QuoteName));
+    }
+
+
+    /// <summary>A coin without a candle in the period does not count, also when it has candles elsewhere.</summary>
+    [TestMethod]
+    public void OnlyCoinsWithCandlesInThePeriodAreReplayed()
+    {
+        CryptoSymbol early = Coin("AAA", History, From - 1u, 0.01m);
+        CryptoSymbol inside = Coin("BBB", Until, Until + 5u, 0.01m);
+        CryptoSymbol none = NewSymbol("CCC");
+
+        CollectionAssert.AreEqual(new[] { inside }, RunSymbols.WithCandles(exchange, [early, inside, none], From, Until));
     }
 
 
@@ -141,30 +287,32 @@ public class BarometerSeriesCommitTests : TestBase
     [TestMethod]
     public void BuildingABarometerDoesNotTouchTheStoredMarker()
     {
-        var before = Coins("AAA", "BBB", "CCC", "DDD", "EEE");
-        var now = Coins("AAA", "BBB");
-        string marker = BarometerReplay.MarkerFor(before.Quote, before.Coins);
-        CandleDatabase.WriteMeta(exchange, BarometerReplay.MarkerKey(QuoteName), marker);
+        CandleDatabase.WriteMeta(exchange, BarometerReplay.MarkerKey(QuoteName), "marker");
 
-        BarometerReplay barometer = new(exchange, now.Coins);
+        BarometerReplay barometer = new(exchange, [NewSymbol("AAA"), NewSymbol("BBB")]);
 
         Assert.IsFalse(barometer.HasEnoughSymbols);
-        Assert.AreEqual(marker, StoredMarker());
+        Assert.AreEqual("marker", StoredMarker());
     }
 
 
-    /// <summary>A run over the same coins reads the series back, and its marker stays as it is.</summary>
+    /// <summary>
+    /// Another emulator on the same candle file started the series again: the minutes of this run
+    /// belong to the old one and may not end up between the new ones.
+    /// </summary>
     [TestMethod]
-    public void AReusedSeriesKeepsItsMarkerAndHasNothingToWrite()
+    public void MinutesAreNotAddedToASeriesOfAnotherEmulator()
     {
-        var set = Coins("AAA", "BBB", "CCC", "DDD", "EEE");
-        string marker = BarometerReplay.MarkerFor(set.Quote, set.Coins);
-        CandleDatabase.WriteMeta(exchange, BarometerReplay.MarkerKey(QuoteName), marker);
+        List<CryptoSymbol> coins = FiveCoins();
+        BarometerReplay barometer = new(exchange, coins);
+        barometer.BeginRun(From, Until, coins);
+        barometer.Execute(From);
 
-        BarometerReplay barometer = new(exchange, set.Coins);
+        CandleDatabase.WriteMeta(exchange, BarometerReplay.MarkerKey(QuoteName),
+            StoredMarker()!.Replace(";id=", ";id=other"));
+        barometer.SaveMeasured(null);
 
-        Assert.IsFalse(barometer.HasMarkersToWrite);
-        Assert.AreEqual(marker, StoredMarker());
+        Assert.AreEqual(0, StoredMinutes());
     }
 
 

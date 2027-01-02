@@ -116,7 +116,7 @@
                 <button class="chart-style-button" title="Colours and lines" @onclick="@(() => OpenStyleDialog(ZigZagStyleKey, "ZigZag"))">&#9881;</button>
             </div>
             <div class="chart-indicator-row">
-                <label class="chart-toggle" title="Horizontal support and resistance (at least two pivots close together), sloped lines through the last two lower highs or higher lows, and an arrow where a broken level was retested from the other side and held (a flip)">
+                <label class="chart-toggle" title="Horizontal support and resistance (narrow zones where the price turned sharply at least twice), sloped lines through the last two lower highs or higher lows, and an arrow where a broken level was retested from the other side and held (a flip)">
                     <input type="checkbox" @bind="_showSupportResistance" @bind:after="LoadChart" /> Support/resistance
                 </label>
                 <button class="chart-style-button" title="Colours and lines" @onclick="@(() => OpenStyleDialog("sr", "Support/resistance"))">&#9881;</button>
@@ -248,6 +248,9 @@
     // _windowEnd null while _windowStart is set means "until now" (a position that is still open).
     private DateTime? _windowStart;
     private DateTime? _windowEnd;
+
+    // The signal the chart was opened from, marked with a vertical line; null for any other row.
+    private CryptoScanner.Core.Model.ChartSignalMarker? _signalMarker;
 
     // Candles of context drawn on each side of the position's lifetime, and the extra candles read
     // before that purely to warm up the indicators (the longest lookback drawn is SMA(200)). Same
@@ -389,6 +392,7 @@
 
             _windowStart = SymbolService.SelectedWindowStart;
             _windowEnd = SymbolService.SelectedWindowEnd;
+            _signalMarker = SymbolService.SelectedSignal;
         }
         else if (GlobalData.ActiveExchange != null
             && GlobalData.ActiveExchange.TryGetSymbolByPair(_selectedBase + _selectedQuote, out CryptoSymbol? stored))
@@ -510,6 +514,9 @@
         var exchange = GlobalData.ActiveExchange;
         if (exchange != null && exchange.TryGetSymbolByPair(_selectedBase + _selectedQuote, out CryptoSymbol? symbol))
         {
+            // The marked signal belongs to the coin it fired on
+            if (symbol != _currentSymbol)
+                _signalMarker = null;
             _currentSymbol = symbol;
             _currentSymbolName = symbol.Name;
             SymbolService.SetSelectedSymbol(symbol);
@@ -1041,7 +1048,9 @@
             bool intervalChanged = interval != null && interval != _selectedInterval;
             bool windowChanged = SymbolService.SelectedWindowStart != _windowStart
                 || SymbolService.SelectedWindowEnd != _windowEnd;
-            if (symbol == _currentSymbol && !intervalChanged && !windowChanged)
+            bool viewChanged = symbol != _currentSymbol || intervalChanged || windowChanged;
+            //if (symbol == _currentSymbol && !intervalChanged && !windowChanged)
+            if (!viewChanged && SymbolService.SelectedSignal == _signalMarker)
                 return;
 
             _currentSymbol = symbol;
@@ -1052,11 +1061,14 @@
                 _selectedInterval = interval!;
             _windowStart = SymbolService.SelectedWindowStart;
             _windowEnd = SymbolService.SelectedWindowEnd;
+            _signalMarker = SymbolService.SelectedSignal;
             _backfillMinDate = null;
             RefreshSymbolOptions();
             SaveSession();
             StateHasChanged();
-            await ResetChartViewAsync();
+            // Another signal on the same chart only moves its line: the zoom stays
+            if (viewChanged)
+                await ResetChartViewAsync();
             await LoadChartAsync();
         });
     }
@@ -1268,6 +1280,7 @@
             // Open times of every candle drawn, the running ones included: the barometer line gets a
             // point on each of them
             var drawnOpens = rawCandles.Select(c => c.OpenTime).ToList();
+            var runningCandles = new List<CryptoCandle>();
             if (rawCandles.Count > 0)
             {
                 foreach (CryptoCandle candle in CandleTools.BuildRunningCandles(_currentSymbol,
@@ -1276,6 +1289,7 @@
                     if (candle.OpenTime > lastDrawnOpen)
                         lastDrawnOpen = candle.OpenTime;
                     drawnOpens.Add(candle.OpenTime);
+                    runningCandles.Add(candle);
 
                     candles.Add(new
                     {
@@ -1582,6 +1596,11 @@
                 if (_showPositions)
                     ChartDataService.BuildPositionOverlays(_currentSymbol, symbolInterval.Interval, from, to,
                         segments, dots, verticals, candleSource);
+
+                // Independent of the signals checkbox: the user opened the chart from this signal
+                if (_signalMarker != null)
+                    ChartDataService.AddSignalMarker(_signalMarker, symbolInterval.Interval, from, to,
+                        rawCandles.Concat(runningCandles), segments, verticals);
             }
 
             if (_dtbZones.Count > 0)
@@ -2057,7 +2076,10 @@
         // Since 08-11-2026 the strongest two levels on each side of the price, each its own zone and
         // nothing merged: the merging chained neighbouring levels into one block of 22% (see
         // SupportResistance.ZonesAroundPrice). The same call as the Avalonia chart.
-        List<SupportResistanceZone> merged = SupportResistance.ZonesAroundPrice(result.Levels, last, candles.Count - 1);
+        //List<SupportResistanceZone> merged = SupportResistance.ZonesAroundPrice(result.Levels, last, candles.Count - 1);
+        // Since 31-12-2026 the zones come from SupportResistanceZones: narrow, from the bodies to the wick of a
+        // sharp turn, and only where the price turned more than once. The same call as the Avalonia chart.
+        List<SupportResistanceZone> merged = [.. SupportResistanceZones.Find(candles).Select(z => z.Zone)];
 
         // Two touches is the weakest thing the clustering can produce, and the scan itself does
         // not act on a level below MinEventTouches either - so drawing them adds noise and no

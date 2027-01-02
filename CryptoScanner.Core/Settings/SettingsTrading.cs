@@ -261,6 +261,19 @@ public class SettingsTrading
     // Fractional values are allowed, so sub-day deadlines can be measured too.
     public decimal MaxPositionDurationDays { get; set; } = 0m;
 
+    // Hours after which a position is closed as soon as it stands at a profit: from then on the first
+    // candle that closes ProfitExitPercentage or more above the break-even price (below it for a
+    // short) sells the whole position at the market. Counted from position.CreateTime, like
+    // MaxPositionDurationDays. Zero switches it off, which is the default.
+    //
+    // The quick winners keep their full take profit, only the positions that linger leave once they
+    // have paid their fees (see PositionMonitor.ProfitExitDue). Measured on stobb long, HyperLiquid
+    // Perpetual (01-01-2027, a Python study: 4 hours and 0.1%), not on the other strategies.
+    public decimal ProfitExitAfterHours { get; set; } = 0m;
+    // How far beyond the break-even price the candle has to close, in percent. That price counts the
+    // exit at the maker fee and this exit pays the taker fee, so a little less than this is left.
+    public decimal ProfitExitPercentage { get; set; } = 0.1m;
+
 
     // Allow previous (small) dust to be added to the TP
     public bool AddDustToTp { get; set; } = true;

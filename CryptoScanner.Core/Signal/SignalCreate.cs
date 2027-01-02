@@ -547,9 +547,9 @@ public class SignalCreate
             }
 
 
+            // The SignalR broadcast is done by ThreadSaveObjects, once the signal is stored and has its Id
             GlobalData.ThreadSaveObjects!.AddToQueue(signal);
             GlobalData.AnalyzeSignalCreated?.Invoke(signal);
-            GlobalData.SignalRService?.BroadcastSignal(signal);
         }
         catch (Exception error)
         {

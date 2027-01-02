@@ -71,6 +71,10 @@ namespace CryptoScanner.CandleSync;
 /// See CandleBase.PageAnsweredUpTo. A full page with only candles after the window is still skipped.
 /// </para>
 /// <para>
+/// Since 31-12-2026 not on an exchange that says a page starts at the window (ICandle.PageStartsAtWindow,
+/// Kraken Perpetual): there such a page proves the window empty, and it is filled flat.
+/// </para>
+/// <para>
 /// Since 05-12-2026 a hole that starts before the oldest candle the exchange keeps is no longer skipped as a
 /// whole: the part the exchange still serves is walked, only the part before it is left alone. HyperLiquid
 /// Spot had 81 symbols with such a hole (1.26 million minutes, 151,000 of them still served), growing every
@@ -85,7 +89,10 @@ internal static class GapRecheck
     /// <summary>At most this many holes per exchange are asked again in one run; the rest the next run</summary>
     //public const int ReaskLimit = 1000;
     /// <summary>At most this many page requests per exchange in one run; the rest the next run (since 02-12-2026)</summary>
-    public const int RequestLimit = 5000;
+    //public const int RequestLimit = 5000;
+    // Since 02-01-2027: Kucoin Perpetual needs about 4000 a night by itself, so three nights that were missed (29 up to
+    // 31-12-2026) left 325 symbols with holes night after night
+    public const int RequestLimit = 12000;
 
 
     /// <summary>
@@ -240,7 +247,7 @@ internal static class GapRecheck
                     // as well (Bybit during a halt, see CandleBase.PageAnsweredUpTo)
                     bool candlesBeforeWindow = symbolInterval.CandleList.Keys.Any(key => key.Minutes < from);
                     long pageAnswered = CandleBase.PageAnsweredUpTo(from, pageEnd, count, pageSize,
-                        newest >= from ? newest : null, candlesBeforeWindow, lastCompleteMinute);
+                        newest >= from ? newest : null, candlesBeforeWindow, lastCompleteMinute, candleApi.PageStartsAtWindow);
                     //if (pageAnswered < from)
                     //{
                     //    GlobalData.AddTextToLogTab($"CandleSync: gap recheck {symbol.Name} {new CandleTime((uint)from).ToDateTime():yyyy-MM-dd HH:mm} " +

@@ -76,7 +76,7 @@ public static class EmulatorCandleSync
 
 
     /// <summary>
-    /// For every symbol listed in CryptoScanBot-Emulator.json, fetch the 1m candles needed for
+    /// For every coin a run replays (the whole exchange, RunSymbols), fetch the 1m candles needed for
     /// the backtest window from the exchange, then derive all higher intervals locally via
     /// <see cref="CandleTools.BulkCalculateCandles"/>. Only one REST stream per symbol instead of
     /// one per interval, which is the main driver of fetch time on long windows.
@@ -130,66 +130,13 @@ public static class EmulatorCandleSync
             return new CandleFetchResult(0, 0, false, $"Failed to read run config: {ex.Message}");
         }
 
-        if (config.Symbols.Count == 0)
-            return new CandleFetchResult(0, 0, false, "Run config has no symbols — edit CryptoScanBot-Emulator.json first.");
-
-        // The coins queue entries name themselves (EmulatorQueueEntry.Symbols) come along, so a run on
-        // its own coin list finds its candles and funding without editing the run configuration
-        List<string> symbols = [.. config.Symbols];
-        List<string> fromQueue = QueueSymbolsOutside(config.Symbols, EmulatorQueueFolder.Folder);
-        if (fromQueue.Count > 0)
-        {
-            symbols.AddRange(fromQueue);
-            GlobalData.AddTextToLogTab($"Fetch candles: {fromQueue.Count} symbol(s) from the queue files on top of the "
-                + $"{config.Symbols.Count} of the run configuration");
-        }
+        // Every coin a run replays, the whole exchange (29-12-2026)
+        List<string> symbols = [.. RunSymbols.WholeExchange(GlobalData.ActiveExchange).Select(s => s.Name)];
+        if (symbols.Count == 0)
+            return new CandleFetchResult(0, 0, false, $"No active coin on a quote coin that is switched on for {GlobalData.ActiveExchange.Name}.");
 
         // The end of the window: the run config's ToDate, or the moment of an update
         return await FetchCandlesForSymbolsAsync(symbols, config.FromDate, until ?? config.ToDate, until.HasValue, status, cancellationToken, progress);
-    }
-
-
-    /// <summary>
-    /// The symbols named by the queue entries in <paramref name="queueFolder"/> that are not in
-    /// <paramref name="known"/>, in the order they are first named. Every file in the folder itself
-    /// counts, parked ones (".json.na-nieuwe-build") included, so the candles can be fetched before a
-    /// file is released; Done and Failed do not. A file that cannot be read is skipped: fetching is
-    /// not the place to judge a queue file, the queue itself reports it.
-    /// </summary>
-    internal static List<string> QueueSymbolsOutside(IReadOnlyCollection<string> known, string queueFolder)
-    {
-        List<string> extra = [];
-        if (!Directory.Exists(queueFolder))
-            return extra;
-
-        HashSet<string> seen = new(known, StringComparer.OrdinalIgnoreCase);
-        foreach (string file in Directory.GetFiles(queueFolder).Order(StringComparer.Ordinal))
-        {
-            if (!Path.GetFileName(file).Contains(".json", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            List<EmulatorQueueEntry> entries;
-            try
-            {
-                entries = EmulatorQueueFile.LoadFrom(file);
-            }
-            catch (Exception)
-            {
-                continue;
-            }
-
-            foreach (EmulatorQueueEntry entry in entries)
-            {
-                if (entry.Symbols == null)
-                    continue;
-                foreach (string symbol in entry.Symbols)
-                {
-                    if (!string.IsNullOrWhiteSpace(symbol) && seen.Add(symbol))
-                        extra.Add(symbol);
-                }
-            }
-        }
-        return extra;
     }
 
 
@@ -207,10 +154,15 @@ public static class EmulatorCandleSync
     /// <para>
     /// <paramref name="symbolSaved"/> is called after a symbol has been written to the database.
     /// </para>
+    /// <para>
+    /// <paramref name="candlesAdded"/> receives, right after that write, how many candles of the symbol were
+    /// not in the database yet (all intervals). They are only counted when it is given.
+    /// </para>
     /// </summary>
     public static async Task<CandleFetchResult> FetchCandlesForSymbolsAsync(IReadOnlyList<string> symbolNames,
         DateTime fromDate, DateTime fetchUntil, bool isUpdate, Action<string> status, CancellationToken cancellationToken,
-        Action<int>? progress = null, bool oneMinuteOnly = false, Action<CryptoSymbol>? symbolSaved = null)
+        Action<int>? progress = null, bool oneMinuteOnly = false, Action<CryptoSymbol>? symbolSaved = null,
+        Action<long>? candlesAdded = null)
     {
         if (GlobalData.ActiveExchange == null)
             return new CandleFetchResult(0, 0, false, "No active exchange — restart and pick one in the Setup dialog.");
@@ -368,7 +320,15 @@ public static class EmulatorCandleSync
                         try
                         {
                             CandleTools.UpdateCandleFetched(symbol, interval);
-                            CandleTools.BulkAddMissingCandles(symbol, interval);
+                            //CandleTools.BulkAddMissingCandles(symbol, interval);
+                            // Since 01-01-2027 not for an interval that is only derived from 1m in this fetch:
+                            // its source is filled already, so a candle it lacks is a stretch without 1m. The
+                            // list may still hold what the startup loaded (500 candles per interval), from
+                            // before such a stretch, and everything in between was then filled flat: the daily
+                            // candles of 894 Mexc Spot coins stood still from January up to the first 1m, about
+                            // 30 days before their first sync, while the coins traded every day.
+                            if (MayFillFlat(oneMinuteOnly, interval.IntervalPeriod == interval1m.IntervalPeriod, fetchStart, oneMinuteStart))
+                                CandleTools.BulkAddMissingCandles(symbol, interval);
 
                             // Build the next interval up from its own ConstructFrom (which is not
                             // necessarily THIS interval — 5m is built from 1m, not from 3m).
@@ -417,7 +377,8 @@ public static class EmulatorCandleSync
                     // (or crash) loses at most the symbol in progress, everything before it is
                     // already on disk.
                     status($"Saving {symbol.Name} to database ({symbolIdx}/{total})…");
-                    CandleDatabase.SaveCandlesForSymbol(candleDb.Connection, symbol);
+                    long added = CandleDatabase.SaveCandlesForSymbol(candleDb.Connection, symbol, countAdded: candlesAdded != null);
+                    candlesAdded?.Invoke(added);
                     EmulatorHistoryAskedStore.Save(candleDb.Connection, symbol);
                     symbol.ClearCandles();
 
@@ -455,6 +416,16 @@ public static class EmulatorCandleSync
             GlobalData.CandleFetchProgress = null;
         }
     }
+
+
+    /// <summary>
+    /// Whether the holes of an interval may be filled flat after its step of the fetch. With
+    /// <paramref name="oneMinuteOnly"/> a higher interval is only asked from the exchange before the 1m
+    /// window; when nothing of it lies before that window, it is purely derived and a hole in it means
+    /// that the 1m is not there, not that nothing traded.
+    /// </summary>
+    public static bool MayFillFlat(bool oneMinuteOnly, bool isOneMinute, CandleTime fetchStart, CandleTime oneMinuteStart)
+        => !oneMinuteOnly || isOneMinute || fetchStart < oneMinuteStart;
 
 
     /// <summary>

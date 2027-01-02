@@ -413,6 +413,7 @@ public static class EmulatorRunFingerprint
                 return configJson;
 
             obj.Remove("Label");
+            obj.Remove("Description"); // the name of Label since 02-01-2027
             obj.Remove("SortColumn");
             obj.Remove("SortDescending");
             obj.Remove("DuplicateCheckDays");
@@ -434,6 +435,10 @@ public static class EmulatorRunFingerprint
             // same way before it replays them, so reordering the list in the run configuration does not
             // change the run - and must not make it look like a run that was never measured.
             SortSymbols(obj);
+            // Since 29-12-2026 only runs from before that date have a list: a run replays the whole exchange
+            // and its configuration names no coins, so a listing or delisting never makes it look new.
+            // The list of an older run stays in, because that run measured something else and may not
+            // pass for a run over the whole exchange.
             return obj.ToJsonString();
         }
         catch (JsonException)

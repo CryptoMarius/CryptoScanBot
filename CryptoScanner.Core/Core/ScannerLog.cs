@@ -251,14 +251,31 @@ public class ScannerLog
         runTraceRule = null;
     }
 
+    /// <summary>
+    /// Whether the emulator is replaying candles right now, so its log lines get the simulated candle
+    /// time. ReplayRunner switches it on when it sets the clock and off when the replay ends. Outside a
+    /// replay nothing moves the emulator clock: everything that was logged between two runs got the time
+    /// the last run finished, so a queue file that was picked up minutes late could not be seen in the log
+    /// (01-01-2027).
+    /// </summary>
+    public static volatile bool ReplayActive;
+
+
+    /// <summary>The time of a log line of the emulator (UTC): simulated during a replay, otherwise the real time.</summary>
+    internal static DateTime EmulatorLogTime() => ReplayActive ? GlobalData.Clock.UtcNow : DateTime.UtcNow;
+
+
     public static void InitializeLogging(bool fromEmulator)
     {
         UseSimulatedTime = fromEmulator;
         // ${simtime} renders GlobalData.Clock's current time. The scanner never uses it (its layout
         // uses ${longdate} only), but the emulator's layout replaces ${longdate} with ${simtime} so
         // log lines show the simulated candle time instead of the wall-clock.
+        // Only during a replay since 01-01-2027; between two runs it is the real time (UTC), see ReplayActive.
+        //LogManager.Setup().SetupExtensions(ext =>
+        //    ext.RegisterLayoutRenderer("simtime", _ => GlobalData.Clock.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.ffff")));
         LogManager.Setup().SetupExtensions(ext =>
-            ext.RegisterLayoutRenderer("simtime", _ => GlobalData.Clock.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.ffff")));
+            ext.RegisterLayoutRenderer("simtime", _ => EmulatorLogTime().ToString("yyyy-MM-dd HH:mm:ss.ffff")));
 
         // Create configuration object
         var config = new NLog.Config.LoggingConfiguration();

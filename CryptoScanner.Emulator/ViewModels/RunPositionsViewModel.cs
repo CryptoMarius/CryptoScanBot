@@ -200,7 +200,7 @@ public partial class RunPositionsViewModel : ObservableObject
         RunId = run.Id;
         // Local time like the Started column of the results grid (StartedAt is stored in UTC), since 31-10-2026
         //Header = $"Positions for run #{run.Id}  ({run.Label}, started {run.StartedAt:yyyy-MM-dd HH:mm})";
-        Header = $"Positions for run #{run.Id}  ({run.Label}, started {run.StartedLocal})";
+        Header = $"Positions for run #{run.Id}  ({run.Description}, started {run.StartedLocal})";
         //Load(run.Id);
         // The end of the replay is the exclusive ToDate (ReplayRunner), but only for a run that got
         // there; a cancelled or failed run stopped somewhere before it.

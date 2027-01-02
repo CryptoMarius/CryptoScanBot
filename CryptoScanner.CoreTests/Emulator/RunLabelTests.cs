@@ -15,7 +15,7 @@ public class RunLabelTests
     public void Label_ThatDoesNotNameTheAlgorithm_GetsItInFront()
     {
         Assert.AreEqual("storsi 3 limiet, index >= 3.5",
-            MainWindowViewModel.BuildRunLabel("storsi", "3 limiet, index >= 3.5", null));
+            MainWindowViewModel.BuildRunDescription("storsi", "3 limiet, index >= 3.5", null));
     }
 
 
@@ -23,7 +23,7 @@ public class RunLabelTests
     public void Label_ThatAlreadyNamesTheAlgorithm_IsLeftAlone()
     {
         Assert.AreEqual("storsi 3 limiet, index >= 3.5",
-            MainWindowViewModel.BuildRunLabel("storsi", "storsi 3 limiet, index >= 3.5", null));
+            MainWindowViewModel.BuildRunDescription("storsi", "storsi 3 limiet, index >= 3.5", null));
     }
 
 
@@ -31,14 +31,14 @@ public class RunLabelTests
     public void Label_MatchIsCaseInsensitive()
     {
         Assert.AreEqual("Storsi referentie",
-            MainWindowViewModel.BuildRunLabel("storsi", "Storsi referentie", null));
+            MainWindowViewModel.BuildRunDescription("storsi", "Storsi referentie", null));
     }
 
 
     [TestMethod]
     public void Label_ThatIsExactlyTheAlgorithmName_IsLeftAlone()
     {
-        Assert.AreEqual("dlz", MainWindowViewModel.BuildRunLabel("dlz", "dlz", null));
+        Assert.AreEqual("dlz", MainWindowViewModel.BuildRunDescription("dlz", "dlz", null));
     }
 
 
@@ -50,11 +50,11 @@ public class RunLabelTests
     public void Label_OfADifferentStrategyWithTheSamePrefix_StillGetsThePrefix()
     {
         Assert.AreEqual("dlz dlz.near referentie",
-            MainWindowViewModel.BuildRunLabel("dlz", "dlz.near referentie", null));
+            MainWindowViewModel.BuildRunDescription("dlz", "dlz.near referentie", null));
 
         // ...while the entry that really is dlz.near keeps its own label.
         Assert.AreEqual("dlz.near referentie",
-            MainWindowViewModel.BuildRunLabel("dlz.near", "dlz.near referentie", null));
+            MainWindowViewModel.BuildRunDescription("dlz.near", "dlz.near referentie", null));
     }
 
 
@@ -62,7 +62,7 @@ public class RunLabelTests
     public void Label_ThatMerelyStartsWithTheSameLetters_GetsThePrefix()
     {
         Assert.AreEqual("stobb stobbelen over de drempel",
-            MainWindowViewModel.BuildRunLabel("stobb", "stobbelen over de drempel", null));
+            MainWindowViewModel.BuildRunDescription("stobb", "stobbelen over de drempel", null));
     }
 
 
@@ -70,9 +70,9 @@ public class RunLabelTests
     public void Label_GetsTheBaseIntervalAppendedWhenTheEntryChoseOne()
     {
         Assert.AreEqual("dlz referentie [1m]",
-            MainWindowViewModel.BuildRunLabel("dlz", "dlz referentie", "1m"));
+            MainWindowViewModel.BuildRunDescription("dlz", "dlz referentie", "1m"));
         Assert.AreEqual("dlz dlz referentie [1m]".Replace("dlz dlz", "dlz"),
-            MainWindowViewModel.BuildRunLabel("dlz", "dlz referentie", "1m"));
+            MainWindowViewModel.BuildRunDescription("dlz", "dlz referentie", "1m"));
     }
 
 
@@ -80,9 +80,9 @@ public class RunLabelTests
     public void Label_WithoutABaseIntervalGetsNoBrackets()
     {
         Assert.AreEqual("dlz referentie",
-            MainWindowViewModel.BuildRunLabel("dlz", "referentie", null));
+            MainWindowViewModel.BuildRunDescription("dlz", "referentie", null));
         Assert.AreEqual("dlz referentie",
-            MainWindowViewModel.BuildRunLabel("dlz", "referentie", "   "));
+            MainWindowViewModel.BuildRunDescription("dlz", "referentie", "   "));
     }
 
 
@@ -90,7 +90,7 @@ public class RunLabelTests
     public void Label_GetsTheStartCapitalAppendedWhenTheEntryChoseOne()
     {
         Assert.AreEqual("dlz referentie [start 5000]",
-            MainWindowViewModel.BuildRunLabel("dlz", "referentie", null, 5000m));
+            MainWindowViewModel.BuildRunDescription("dlz", "referentie", null, 5000m));
     }
 
 
@@ -98,7 +98,7 @@ public class RunLabelTests
     public void Label_ShowsBaseIntervalAndStartCapitalTogether()
     {
         Assert.AreEqual("dlz referentie [5m] [start 25000]",
-            MainWindowViewModel.BuildRunLabel("dlz", "referentie", "5m", 25000m));
+            MainWindowViewModel.BuildRunDescription("dlz", "referentie", "5m", 25000m));
     }
 
 
@@ -106,9 +106,9 @@ public class RunLabelTests
     public void Label_GetsThePeriodAppendedWhenTheEntryChoseOne()
     {
         Assert.AreEqual("dlz referentie [2026-01-01..2026-04-30]",
-            MainWindowViewModel.BuildRunLabel("dlz", "referentie", null, null, "2026-01-01..2026-04-30"));
+            MainWindowViewModel.BuildRunDescription("dlz", "referentie", null, null, "2026-01-01..2026-04-30"));
         Assert.AreEqual("dlz referentie [5m] [start 25000] [2026-05-01..2026-08-31]",
-            MainWindowViewModel.BuildRunLabel("dlz", "referentie", "5m", 25000m, "2026-05-01..2026-08-31"));
+            MainWindowViewModel.BuildRunDescription("dlz", "referentie", "5m", 25000m, "2026-05-01..2026-08-31"));
     }
 
 
@@ -178,7 +178,7 @@ public class RunLabelTests
     public void Label_WithoutAStartCapitalGetsNoBrackets()
     {
         Assert.AreEqual("dlz referentie",
-            MainWindowViewModel.BuildRunLabel("dlz", "referentie", null, null));
+            MainWindowViewModel.BuildRunDescription("dlz", "referentie", null, null));
     }
 
 

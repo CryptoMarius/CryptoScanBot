@@ -33,11 +33,11 @@ namespace CryptoScanner.CoreTests.Signal;
 public class MacMarkerComparisonTests : TestBase
 {
     private const string Database = @"E:\CryptoScanBot\Data\Binance\Perpetual\Binance Perpetual.db";
-    private const string Output = @"E:\Projects\CryptoScanBot.tools\studies\macloud\mac-scanner-signals.csv";
+    private const string Output = @"F:\Projects\CryptoScanBot.tools\studies\macloud\mac-scanner-signals.csv";
     // The Speed input of the indicator moves the lengths of all four lines, so it changes the
     // signals themselves. Comparing those against a harvest taken on Standard would only show
     // that they differ, which is why this goes into a file of its own with the speed per row.
-    private const string SpeedOutput = @"E:\Projects\CryptoScanBot.tools\studies\macloud\mac-scanner-signals-speed.csv";
+    private const string SpeedOutput = @"F:\Projects\CryptoScanBot.tools\studies\macloud\mac-scanner-signals-speed.csv";
 
     // The identifier of an interval in the candle database is the enum value plus one. More than
     // one interval is run now: the fifteen minute chart is the second, independent set the run
@@ -411,7 +411,7 @@ public class MacMarkerComparisonTests : TestBase
 
 
     private const string Facts_Output =
-        @"E:\Projects\CryptoScanBot.tools\studies\macloud\mac-candle-facts.csv";
+        @"F:\Projects\CryptoScanBot.tools\studies\macloud\mac-candle-facts.csv";
 
 
     /// <summary>One pass over the candles that only reads the indicator, and fires nothing.</summary>

@@ -332,6 +332,8 @@ public partial class DashBoardInformationViewModel : ObservableObject
         // it always was). See BarometerCandleFields for the other five.
         GraphValues = new ObservableCollection<string>(BarometerCandleFields.Names);
 
+        // A label saved before a rename is brought up to date first
+        _applicationStateService.BarometerGraphValue = BarometerCandleFields.GetCurrentName(_applicationStateService.BarometerGraphValue);
         if (string.IsNullOrEmpty(_applicationStateService.BarometerGraphValue) || !GraphValues.Contains(_applicationStateService.BarometerGraphValue))
             SelectedGraphValue = GraphValues[0];
         else

@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 
+using CryptoScanner.Core.Model;
 using CryptoScanner.ViewModels;
 
 namespace CryptoScanner.Views;
@@ -29,9 +30,11 @@ public static class ChartWindowLauncher
     /// <param name="positionNavigator">Optional step to the previous (-1) or next (+1) position of the
     /// list the chart was opened from (the emulator's position grid). Set → the window banner shows
     /// previous/next buttons; null (every other caller) → no buttons.</param>
+    /// <param name="signalMarker">Optional signal the chart was opened from: its moment gets a vertical
+    /// line. Null (every other caller) → no line.</param>
     public static void Show(string symbolBase, string symbolQuote, string? intervalName,
         DateTime? windowStart = null, DateTime? windowEnd = null, int? emulatorRunId = null,
-        Action<int>? positionNavigator = null)
+        Action<int>? positionNavigator = null, ChartSignalMarker? signalMarker = null)
     {
         Navigator = positionNavigator;
         if (_chartWindow == null || !_chartWindow.IsVisible)
@@ -45,12 +48,12 @@ public static class ChartWindowLauncher
                 // now centres it only when there is no saved position.
                 //WindowStartupLocation = WindowStartupLocation.CenterOwner,
             };
-            ApplySymbol(_chartWindow, symbolBase, symbolQuote, intervalName, windowStart, windowEnd, emulatorRunId);
+            ApplySymbol(_chartWindow, symbolBase, symbolQuote, intervalName, windowStart, windowEnd, emulatorRunId, signalMarker);
             _chartWindow.Show();
         }
         else
         {
-            ApplySymbol(_chartWindow, symbolBase, symbolQuote, intervalName, windowStart, windowEnd, emulatorRunId);
+            ApplySymbol(_chartWindow, symbolBase, symbolQuote, intervalName, windowStart, windowEnd, emulatorRunId, signalMarker);
 
             // Force a refresh even when SelectedBase/Quote/Interval above didn't actually change
             // value (e.g. picking a different position on the same symbol+interval, common when
@@ -90,9 +93,11 @@ public static class ChartWindowLauncher
     /// SymbolService.SelectedSymbol: only when the chart is already open, without bringing it to the
     /// front, and on the live chart (no position window). A null interval keeps the interval the
     /// chart is on. Picking the symbol and interval the chart already shows does nothing, so the
-    /// grid restoring its selection after a refresh leaves a position window alone.
+    /// grid restoring its selection after a refresh leaves a position window alone. Another signal on
+    /// that same symbol and interval only moves the signal line (not while a position window is open).
     /// </summary>
-    public static void FollowSelection(string symbolBase, string symbolQuote, string? intervalName)
+    public static void FollowSelection(string symbolBase, string symbolQuote, string? intervalName,
+        ChartSignalMarker? signalMarker = null)
     {
         if (_chartWindow == null || !_chartWindow.IsVisible)
             return;
@@ -105,14 +110,22 @@ public static class ChartWindowLauncher
             : intervalName;
         if (selector.SelectedBase == symbolBase && selector.SelectedQuote == symbolQuote
             && selector.SelectedInterval == interval)
+        {
+            if (signalMarker != null && signalMarker != vm.SignalMarker && vm.WindowStart == null)
+            {
+                vm.SignalMarker = signalMarker;
+                vm.RequestRefresh();
+            }
             return;
+        }
 
         Navigator = null;
-        ApplySymbol(_chartWindow, symbolBase, symbolQuote, interval, null, null, null);
+        ApplySymbol(_chartWindow, symbolBase, symbolQuote, interval, null, null, null, signalMarker);
     }
 
     private static void ApplySymbol(ChartWindow chartWindow, string symbolBase, string symbolQuote,
-        string? intervalName, DateTime? windowStart, DateTime? windowEnd, int? emulatorRunId)
+        string? intervalName, DateTime? windowStart, DateTime? windowEnd, int? emulatorRunId,
+        ChartSignalMarker? signalMarker)
     {
         if (chartWindow.DataContext is ChartWindowViewModel vm)
         {
@@ -121,6 +134,7 @@ public static class ChartWindowLauncher
             vm.WindowEnd = windowEnd;
             vm.WindowEmulatorRunId = emulatorRunId;
             vm.PositionNavigator = Navigator;
+            vm.SignalMarker = signalMarker;
             vm.HideAnnototionCursor();
             vm.SymbolSelector.SelectedBase = symbolBase;
             vm.SymbolSelector.SelectedQuote = symbolQuote;

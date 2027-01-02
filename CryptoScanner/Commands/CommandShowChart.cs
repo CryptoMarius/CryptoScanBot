@@ -1,4 +1,5 @@
 ﻿using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Model;
 using CryptoScanner.Views;
 
 namespace CryptoScanner.Commands;
@@ -23,6 +24,10 @@ public class CommandShowChart : CommandBase
                 if (dto.position != null)
                     ChartWindowLauncher.Show(dto.symbol.Base, dto.symbol.Quote, dto.interval?.Name,
                         dto.position.CreateTime, dto.position.CloseTime);
+                else if (dto.signal != null)
+                    // Opened from a signal: the live chart, with a vertical line at that signal
+                    ChartWindowLauncher.Show(dto.symbol.Base, dto.symbol.Quote, dto.interval?.Name,
+                        signalMarker: ChartSignalMarker.From(dto.signal));
                 else
                     ChartWindowLauncher.Show(dto.symbol.Base, dto.symbol.Quote, dto.interval?.Name);
             }

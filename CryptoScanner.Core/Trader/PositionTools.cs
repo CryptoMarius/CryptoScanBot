@@ -456,7 +456,12 @@ public static class PositionTools
                 // Send the position to the closed positions ViewModel
                 GlobalData.SendMvvmMessage(new PositionIsClosedMessage(position));
                 GlobalData.PositionClosed?.Invoke(position);
+                // A position that traded was already reported at its closing fill (TradeTools)
+                if (!position.Status.IsReady())
+                    GlobalData.PositionChanged?.Invoke(position, CryptoPositionEvent.Closed, null, null);
             }
+            else
+                GlobalData.PositionChanged?.Invoke(position, CryptoPositionEvent.Deleted, null, null);
         }
     }
 
@@ -721,7 +726,7 @@ public static class PositionTools
         if (marketTrend.Count != 0)
         {
             CryptoTrendData symbolTrend = trendType == TrendType.Primary ? symbol.Data.TrendPrimary : symbol.Data.TrendSecondary;
-            string trendLabel = trendType == TrendType.Primary ? "Markettrend(P)" : "Markettrend(S)";
+            string trendLabel = trendType == TrendType.Primary ? "Symbol trend (primary)" : "Symbol trend (secondary)";
 
             if (!symbolTrend.Percentage.HasValue)
             {

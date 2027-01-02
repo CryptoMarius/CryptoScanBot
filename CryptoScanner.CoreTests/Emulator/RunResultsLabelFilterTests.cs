@@ -12,25 +12,25 @@ public class RunResultsLabelFilterTests
     [TestMethod]
     public void EmptyFilterShowsEverything()
     {
-        Assert.IsTrue(RunResultsViewModel.LabelMatches(Label, ""));
-        Assert.IsTrue(RunResultsViewModel.LabelMatches(Label, "   "));
-        Assert.IsTrue(RunResultsViewModel.LabelMatches(null, null));
+        Assert.IsTrue(RunResultsViewModel.DescriptionMatches(Label, ""));
+        Assert.IsTrue(RunResultsViewModel.DescriptionMatches(Label, "   "));
+        Assert.IsTrue(RunResultsViewModel.DescriptionMatches(null, null));
     }
 
 
     [TestMethod]
     public void EveryWordMustBePresentInAnyOrderAndCase()
     {
-        Assert.IsTrue(RunResultsViewModel.LabelMatches(Label, "open mac"));
-        Assert.IsTrue(RunResultsViewModel.LabelMatches(Label, "WOLK 12h"));
-        Assert.IsFalse(RunResultsViewModel.LabelMatches(Label, "open dbr"));
-        Assert.IsFalse(RunResultsViewModel.LabelMatches(null, "mac"));
+        Assert.IsTrue(RunResultsViewModel.DescriptionMatches(Label, "open mac"));
+        Assert.IsTrue(RunResultsViewModel.DescriptionMatches(Label, "WOLK 12h"));
+        Assert.IsFalse(RunResultsViewModel.DescriptionMatches(Label, "open dbr"));
+        Assert.IsFalse(RunResultsViewModel.DescriptionMatches(null, "mac"));
     }
 
 
     private static RunRow Row() => new()
     {
-        Label = "bbm long 1h",
+        Description = "bbm long 1h",
         Profit = 250m,
         Invested = 10_000m,               // profit% 2,5
         PositionsWon = 6,
@@ -119,7 +119,7 @@ public class RunResultsLabelFilterTests
         }
 
         // Text columns: the label is the word filter, the rest are dates, names and durations of the run itself.
-        string[] textColumns = ["Started", "Build", "Label", "Period", "Finished", "Duration", "Result"];
+        string[] textColumns = ["Started", "Build", "Description", "Period", "Finished", "Duration", "Result"];
         List<string> missing = [];
         // A column that is commented out in the view (the Score column since 14-12-2026) is not a column
         string withoutComments = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(view), "<!--.*?-->", "",

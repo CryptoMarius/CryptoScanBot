@@ -34,6 +34,12 @@ public sealed class SymbolRunState
     public string Symbol { get; set; } = "";
     public List<IntervalState> Intervals { get; set; } = [];
 
+    /// <summary>
+    /// The coin was not being analysed when the state was taken, so its zones have to catch up on the
+    /// first candle that is (<see cref="ZoneCatchUp"/>). False in a state stored before 30-12-2026.
+    /// </summary>
+    public bool LastCandleSkipped { get; set; }
+
 
     /// <summary>The state of one interval of the symbol.</summary>
     public sealed class IntervalState
@@ -44,6 +50,13 @@ public sealed class SymbolRunState
         public List<ZoneState> Zones { get; set; } = [];
 
         public uint? DlzCommittedPivotMarker { get; set; }
+
+        /// <summary>
+        /// Up to where the DLZ zones were brought, only stored for a coin that was not being analysed
+        /// (<see cref="SymbolRunState.LastCandleSkipped"/>): it says which candles they still have to be given.
+        /// </summary>
+        public uint? DlzProcessedCandleMarker { get; set; }
+
         public decimal? DlzTriggerRangeLow { get; set; }
         public decimal? DlzTriggerRangeHigh { get; set; }
         public decimal? DlzLastSwingLow { get; set; }
@@ -66,7 +79,7 @@ public sealed class SymbolRunState
         /// <summary>Per trend slot (Primary, Secondary, BosPrimary, BosSecondary) the last calculated trend.</summary>
         public Dictionary<string, TrendState> Trends { get; set; } = [];
 
-        internal bool IsEmpty => Zones.Count == 0 && DlzCommittedPivotMarker == null && DlzTriggerRangeLow == null
+        internal bool IsEmpty => Zones.Count == 0 && DlzCommittedPivotMarker == null && DlzProcessedCandleMarker == null && DlzTriggerRangeLow == null
             && DlzTriggerRangeHigh == null && DlzLastSwingLow == null && DlzLastSwingHigh == null && DlzTimeLastSwingPoint == null
             && FvgProcessedCandleMarker == null && SmcProcessedCandleMarker == null && !SmcDetectPending
             && FiredStructureEvents.Count == 0 && ZigZags.Count == 0 && Trends.Count == 0;
@@ -98,6 +111,18 @@ public sealed class SymbolRunState
         public decimal? PrevPivotValue { get; set; }
         public uint? PrevPivotTime { get; set; }
         public List<StructureEventState> StructureEvents { get; set; } = [];
+        // Null in a state stored before 30-12-2026; the next trend calculation fills them
+        public StructureTurnState? TurnUp { get; set; }
+        public StructureTurnState? TurnDown { get; set; }
+    }
+
+
+    /// <summary>The level of a turn of a trend slot and the swing the move started from.</summary>
+    public sealed class StructureTurnState
+    {
+        public decimal Level { get; set; }
+        public decimal Origin { get; set; }
+        public uint OriginTime { get; set; }
     }
 
 
@@ -108,6 +133,8 @@ public sealed class SymbolRunState
         public int Type { get; set; }
         public decimal Price { get; set; }
         public int TrendAfter { get; set; }
+        // The broken level; 0 in a state stored before 30-12-2026
+        public decimal Level { get; set; }
     }
 
 
@@ -137,7 +164,7 @@ public sealed class SymbolRunState
     /// <summary>The state of <paramref name="symbol"/>, or null when it carries nothing.</summary>
     public static SymbolRunState? Capture(CryptoSymbol symbol)
     {
-        SymbolRunState state = new() { Symbol = symbol.Name };
+        SymbolRunState state = new() { Symbol = symbol.Name, LastCandleSkipped = symbol.Data.LastCandleSkipped };
         foreach (CryptoSymbolInterval symbolInterval in symbol.Data.SymbolIntervalList)
         {
             if (symbolInterval.Interval == null)
@@ -147,6 +174,7 @@ public sealed class SymbolRunState
             {
                 Interval = symbolInterval.Interval.Name,
                 DlzCommittedPivotMarker = symbolInterval.Dlz.CommittedPivotMarker?.Minutes,
+                DlzProcessedCandleMarker = state.LastCandleSkipped ? symbolInterval.Dlz.ProcessedCandleMarker?.Minutes : null,
                 DlzTriggerRangeLow = symbolInterval.Dlz.TriggerRangeLow,
                 DlzTriggerRangeHigh = symbolInterval.Dlz.TriggerRangeHigh,
                 DlzLastSwingLow = symbolInterval.Dlz.LastSwingLow,
@@ -247,7 +275,9 @@ public sealed class SymbolRunState
             symbolInterval.Dlz.TimeLastSwingPoint = Time(item.DlzTimeLastSwingPoint);
             symbolInterval.Dlz.CommittedPivotMarker = Time(item.DlzCommittedPivotMarker);
             // Not the DLZ cursor: see the remarks on the class
-            symbolInterval.Dlz.ProcessedCandleMarker = null;
+            //symbolInterval.Dlz.ProcessedCandleMarker = null;
+            // Except for a coin that was not being analysed, which catches up from there (ZoneCatchUp)
+            symbolInterval.Dlz.ProcessedCandleMarker = LastCandleSkipped ? Time(item.DlzProcessedCandleMarker) : null;
 
             symbolInterval.Fvg.ProcessedCandleMarker = Time(item.FvgProcessedCandleMarker);
             symbolInterval.Smc.ProcessedCandleMarker = Time(item.SmcProcessedCandleMarker);
@@ -296,6 +326,7 @@ public sealed class SymbolRunState
 
         symbolData.ZonesLoaded = true;
         symbolData.ZonesLoadedRunId = emulatorRunId;
+        symbolData.LastCandleSkipped = LastCandleSkipped;
         return count;
     }
 
@@ -360,8 +391,18 @@ public sealed class SymbolRunState
             Type = (int)e.Type,
             Price = e.Price,
             TrendAfter = (int)e.TrendAfter,
+            Level = e.Level,
         }).ToList(),
+        TurnUp = ToState(trend.TurnUp),
+        TurnDown = ToState(trend.TurnDown),
     };
+
+
+    private static StructureTurnState? ToState(StructureTurn? turn)
+        => turn == null ? null : new() { Level = turn.Level, Origin = turn.Origin, OriginTime = turn.OriginTime.Minutes };
+
+    private static StructureTurn? FromState(StructureTurnState? turn)
+        => turn == null ? null : new(turn.Level, turn.Origin, new CandleTime(turn.OriginTime));
 
 
     private static void FromState(TrendState state, CryptoTrendData trend)
@@ -380,7 +421,9 @@ public sealed class SymbolRunState
         trend.PrevPivotTime = Time(state.PrevPivotTime);
         trend.StructureEvents.Clear();
         foreach (StructureEventState e in state.StructureEvents)
-            trend.StructureEvents.Add(new StructureEvent(new CandleTime(e.Time), (CryptoStructureEvent)e.Type, e.Price, (CryptoTrendIndicator)e.TrendAfter));
+            trend.StructureEvents.Add(new StructureEvent(new CandleTime(e.Time), (CryptoStructureEvent)e.Type, e.Price, (CryptoTrendIndicator)e.TrendAfter, e.Level));
+        trend.TurnUp = FromState(state.TurnUp);
+        trend.TurnDown = FromState(state.TurnDown);
     }
 
 

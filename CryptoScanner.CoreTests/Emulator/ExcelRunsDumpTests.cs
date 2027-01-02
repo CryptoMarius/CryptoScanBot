@@ -36,7 +36,7 @@ public class ExcelRunsDumpTests
     {
         RunRow run = new()
         {
-            Id = 634, Label = "N01 storsi.multi", StartedAt = new DateTime(2026, 10, 24, 20, 37, 0),
+            Id = 634, Description = "N01 storsi.multi", StartedAt = new DateTime(2026, 10, 24, 20, 37, 0),
             FinishedAt = new DateTime(2026, 10, 24, 21, 37, 0),
             FromDate = new DateTime(2026, 1, 1), ToDate = new DateTime(2026, 10, 1),
             PositionCount = 3410, PositionsWon = 3376, PositionsLost = 17, Profit = 2614.25m,
@@ -48,7 +48,7 @@ public class ExcelRunsDumpTests
         Assert.AreEqual(2, sheet.LastRowNum);
         IRow row = sheet.GetRow(1);
         Assert.AreEqual(634, row.GetCell(Column(sheet, "Id")).NumericCellValue);
-        Assert.AreEqual("N01 storsi.multi", row.GetCell(Column(sheet, "Label")).StringCellValue);
+        Assert.AreEqual("N01 storsi.multi", row.GetCell(Column(sheet, "Description")).StringCellValue);
         Assert.AreEqual(273, row.GetCell(Column(sheet, "Days")).NumericCellValue);
         Assert.AreEqual(2614.25, row.GetCell(Column(sheet, "Profit")).NumericCellValue, 1e-9);
         Assert.AreEqual(-114.25, row.GetCell(Column(sheet, "Unrealized PnL")).NumericCellValue, 1e-9);

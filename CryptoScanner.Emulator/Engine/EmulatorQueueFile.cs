@@ -43,7 +43,12 @@ public static class EmulatorQueueFile
     private static void RenameLegacyStrategy(EmulatorQueueEntry entry)
     {
         if (!string.IsNullOrEmpty(entry.Algorithm))
-            entry.Algorithm = PluginManager.CurrentName(entry.Algorithm);
+            entry.Algorithm = string.Join(", ", QueueStrategies.Names(entry.Algorithm));
+        foreach (EmulatorSideConfig? side in new[] { entry.Long, entry.Short })
+        {
+            if (side?.Strategy != null)
+                side.Strategy = QueueStrategies.Current(side.Strategy);
+        }
 
         foreach (string section in entry.SignalOverrides.Keys.ToList())
         {
@@ -187,7 +192,8 @@ public static class EmulatorQueueFile
                 if (!reader.Read())
                     break;
 
-                if (string.Equals(name, "Label", StringComparison.OrdinalIgnoreCase)
+                if ((string.Equals(name, "Description", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(name, "Label", StringComparison.OrdinalIgnoreCase))
                     && reader.TokenType == JsonTokenType.String)
                     entryLabel = reader.GetString();
                 else if (string.Equals(name, "Force", StringComparison.OrdinalIgnoreCase)

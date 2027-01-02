@@ -276,18 +276,33 @@ public class ThreadSaveObjects
                         list.Add(x);
 
 
+                    // The signals inserted (not updated) in this transaction, for the SignalR broadcast below
+                    List<CryptoSignal> newSignals = [];
                     var transaction = databaseThread.BeginTransaction();
                     try
                     {
                         foreach (var o in list)
+                        {
+                            bool isInsert = o is CryptoSignal { Id: 0 };
                             WriteObject(databaseThread, transaction, o);
+                            if (isInsert)
+                                newSignals.Add((CryptoSignal)o);
+                        }
                         transaction.Commit();
                     }
                     catch (Exception error)
                     {
+                        // Nothing was stored, so there is nothing to report either
+                        newSignals.Clear();
                         transaction.Rollback();
                         ScannerLog.Logger.Error(error, "");
                     }
+
+                    // Only after the commit: the receiver gets the real Id and can find the record
+                    // in the database right away. Does not wait for the receiver.
+                    foreach (CryptoSignal signal in newSignals)
+                        GlobalData.SignalRService?.BroadcastSignal(signal);
+
                     Thread.Sleep(250);
                 }
             }

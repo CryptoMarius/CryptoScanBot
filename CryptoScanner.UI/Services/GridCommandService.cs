@@ -47,9 +47,10 @@ public class GridCommandService
     /// <param name="interval">Interval of the row the chart was opened from, so the chart lands on
     /// the same interval the user was looking at (the Avalonia ChartWindowLauncher does the same).
     /// Null means the caller has no opinion: the chart keeps the interval of its own session.</param>
-    public void OpenChart(CryptoSymbol symbol, CryptoInterval? interval = null)
+    /// <param name="signal">The signal the chart was opened from, marked with a vertical line.</param>
+    public void OpenChart(CryptoSymbol symbol, CryptoInterval? interval = null, ChartSignalMarker? signal = null)
     {
-        _symbolService.SetSelectedSymbol(symbol, interval);
+        _symbolService.SetSelectedSymbol(symbol, interval, null, null, signal);
         ShowChart();
     }
 
@@ -149,9 +150,9 @@ public class GridCommandService
             {
                 var trend = GlobalData.Settings.Trend.Primary;
                 var log = new System.Text.StringBuilder();
-                log.AppendLine($"Markettrend {symbol.Name}");
+                log.AppendLine($"Symbol trend {symbol.Name}");
                 GlobalData.AddTextToLogTab("");
-                GlobalData.AddTextToLogTab($"Markettrend {symbol.Name}");
+                GlobalData.AddTextToLogTab($"Symbol trend {symbol.Name}");
 
                 var symbolTrend = await SymbolTrend.CalculateSymbolTrendAsync(symbol, trend, log);
 
@@ -175,16 +176,16 @@ public class GridCommandService
 
                 string t;
                 if (symbolTrend.Percentage == null)
-                    t = $"{symbol.Name} Markettrend unknown";
+                    t = $"{symbol.Name} Symbol trend unknown";
                 else
                 {
                     var marketTrend = symbolTrend.Percentage;
                     if (marketTrend < 0)
-                        t = $"{symbol.Name} Markettrend={marketTrend:N2}% bearish";
+                        t = $"{symbol.Name} Symbol trend={marketTrend:N2}% bearish";
                     else if (marketTrend > 0)
-                        t = $"{symbol.Name} Markettrend={marketTrend:N2}% bullish";
+                        t = $"{symbol.Name} Symbol trend={marketTrend:N2}% bullish";
                     else
-                        t = $"{symbol.Name} Markettrend={marketTrend:N2}% unknown";
+                        t = $"{symbol.Name} Symbol trend={marketTrend:N2}% unknown";
                 }
                 GlobalData.AddTextToLogTab(t);
                 log.AppendLine(t);
@@ -544,14 +545,14 @@ public class GridCommandService
         });
     }
 
-    public void HandleDoubleClick(CryptoSymbol symbol, CryptoInterval? interval)
+    public void HandleDoubleClick(CryptoSymbol symbol, CryptoInterval? interval, ChartSignalMarker? signal = null)
     {
         switch (GlobalData.Settings.General.DoubleClickAction)
         {
             case CryptoDoubleClickAction.ActivateChartForm:
                 // This host has its own chart page now, so "Show chart form" shows that chart instead of
                 // the old TradingView-in-an-external-browser fallback (same as Avalonia CommandShowChart).
-                OpenChart(symbol, interval);
+                OpenChart(symbol, interval, signal);
                 break;
             case CryptoDoubleClickAction.TradingViewInternal:
                 OpenTradingViewInternal(symbol, interval);

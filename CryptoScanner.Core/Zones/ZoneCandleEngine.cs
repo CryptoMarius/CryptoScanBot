@@ -394,6 +394,12 @@ public class ZoneCandleEngine
         CandleTime unixNowTime = CandleTime.AlignFromDateTime(GlobalData.Clock.UtcNow, 0);
         unixNowTime = IntervalTools.StartOfIntervalCandle(unixNowTime, interval.Duration);
 
+        // During a replay the candle that opens now is already complete in candles.db, with the high, low
+        // and close it only gets later. So nothing beyond the last closed one (30-12-2026): the zones of
+        // 1h were calculated with a candle from the hour ahead.
+        if (GlobalData.IsEmulatorMode && GlobalData.CurrentEmulatorRunId.HasValue)
+            unixNowTime -= interval.Duration;
+
         if (unixMaxTime >= unixNowTime)
             return (unixMinTime, unixNowTime); // 1 to much?
         else

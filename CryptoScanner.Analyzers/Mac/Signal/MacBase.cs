@@ -104,7 +104,7 @@ public class MacBase : SignalCreateBase
         MacSettings settings = Settings;
         if (!settings.EntryOnOpenMarker && !settings.EntryOnCrossMarker
             && !settings.EntryOnCloseMarker && !settings.EntryOnBreakMarker
-            && !settings.EntryOnFastSlowCross)
+            && !settings.EntryOnFastSlowCross && !settings.EntryOnProjectedCross)
         {
             ExtraText = "no signal marker is switched on";
             return false;
@@ -125,7 +125,9 @@ public class MacBase : SignalCreateBase
         bool lineCrossed = false;
         bool closeCrossedSecond = false;
         bool fastSlowCrossed = false;
-        if ((settings.EntryOnCrossMarker || settings.EntryOnCloseMarker || settings.EntryOnFastSlowCross)
+        bool projectedCrossed = false;
+        if ((settings.EntryOnCrossMarker || settings.EntryOnCloseMarker || settings.EntryOnFastSlowCross
+                || settings.EntryOnProjectedCross)
             && GetPrevCandle(CandleLast, out candlePrev) && candlePrev != null)
         {
             macPrev = candlePrev.CandleData!.GetPluginData<MacCandleData>();
@@ -135,17 +137,21 @@ public class MacBase : SignalCreateBase
                 closeCrossedSecond = CloseCrossedTheSecondLine(mac, macPrev, candlePrev);
             if (settings.EntryOnFastSlowCross)
                 fastSlowCrossed = FastCrossedTheSlow(mac, macPrev);
+            if (settings.EntryOnProjectedCross)
+                projectedCrossed = ProjectedFastCrossesTheSlow(mac, macPrev, settings.ProjectedCrossFactor);
         }
 
         // Cheapest test first: on most candles the cloud simply points the other way. It holds for
         // both triggers - a cross ends with the cloud on our side, a breakout wants it there too.
         //
-        // Three crossings are exempt, and for the same reason: all three fire while the cloud of
+        // Four crossings are exempt, and for the same reason: all four fire while the cloud of
         // the Open marker (fast against the SECOND line) may still point the other way. The line
         // cross runs ahead of that cloud, the close crossing the second line is the very marker the
         // strategy draws to CLOSE the opposite position, and the fast line crossing the SLOW line
-        // is a cloud-defining event of its own rather than one the Open marker's cloud confirms.
-        if (!lineCrossed && !closeCrossedSecond && !fastSlowCrossed && !IsCloudOnOurSide(mac))
+        // (confirmed or projected) is a cloud-defining event of its own rather than one the Open
+        // marker's cloud confirms - the projected cross by definition fires before the fast/slow gap
+        // has even closed, let alone the Open marker's cloud.
+        if (!lineCrossed && !closeCrossedSecond && !fastSlowCrossed && !projectedCrossed && !IsCloudOnOurSide(mac))
         {
             ExtraText = SignalSide == CryptoTradeSide.Long
                 ? "cloud points down, a long wants the fast ema above the second one"
@@ -279,6 +285,21 @@ public class MacBase : SignalCreateBase
                 missed = missed.Length > 0
                     ? $"{missed}; the fast line stayed on its side of the slow line"
                     : "the fast line stayed on its side of the slow line";
+            }
+        }
+        if (trigger.Length == 0 && settings.EntryOnProjectedCross)
+        {
+            if (projectedCrossed)
+            {
+                trigger = SignalSide == CryptoTradeSide.Long
+                    ? "fast line projected to cross over the slow line"
+                    : "fast line projected to cross under the slow line";
+            }
+            else
+            {
+                missed = missed.Length > 0
+                    ? $"{missed}; the projected gap does not reach the slow line next candle"
+                    : "the projected gap does not reach the slow line next candle";
             }
         }
         if (trigger.Length == 0 && settings.EntryOnBreakMarker)
@@ -610,6 +631,28 @@ public class MacBase : SignalCreateBase
         return SignalSide == CryptoTradeSide.Long
             ? fastPrev <= slowPrev && fast > slow
             : fastPrev >= slowPrev && fast < slow;
+    }
+
+
+    /// <summary>
+    /// One candle before <see cref="FastCrossedTheSlow"/>: the gap between the fast and the slow
+    /// line (EmaFast - SmaSlow) has NOT crossed zero yet as of this candle, but projecting its last
+    /// candle's closing speed <paramref name="factor"/> times further already reaches zero - so the
+    /// candle after this one is expected to be the confirmed cross. See
+    /// <see cref="MacSettings.EntryOnProjectedCross"/> for what was measured.
+    /// </summary>
+    private bool ProjectedFastCrossesTheSlow(MacCandleData mac, MacCandleData? macPrev, decimal factor)
+    {
+        if (mac.EmaFast == null || mac.SmaSlow == null
+            || macPrev?.EmaFast == null || macPrev.SmaSlow == null)
+            return false;
+        double diff = mac.EmaFast.Value - mac.SmaSlow.Value;
+        double diffPrev = macPrev.EmaFast.Value - macPrev.SmaSlow.Value;
+        double rate = diff - diffPrev;
+        double projected = diff + (double)factor * rate;
+        return SignalSide == CryptoTradeSide.Long
+            ? diffPrev <= 0 && diff <= 0 && projected > 0
+            : diffPrev >= 0 && diff >= 0 && projected < 0;
     }
 
 

@@ -24,7 +24,7 @@ namespace CryptoScanner.CoreTests.Trend;
 [TestClass]
 public class ZigZagStartPointMeasurement : TestBase
 {
-    private const string CandleDatabase = @"E:\CryptoScanBot\Data\Emulator\Binance Perpetual.db";
+    private const string CandleDatabase = @"F:\CryptoScanBot\Data\Emulator\Binance Perpetual.db";
 
     /// <summary>The warmup depth of the emulator for the intervals above 1m (IndicatorWarmup.WarmupDepth).</summary>
     private const int WarmupDepth = 270;

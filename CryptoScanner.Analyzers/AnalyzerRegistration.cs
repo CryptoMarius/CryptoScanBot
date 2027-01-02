@@ -59,7 +59,9 @@ public static class AnalyzerRegistration
         // Experimental strategies (not yet fully tested or documented)
 #if DEBUG || EXPERIMENTAL_STRATEGIES
         // ATR based bands, it does not perform well
-        PluginManager.Register(new AtrRb.AtrRbPlugin());
+        // Unregistered on 01-01-2027 (the code stays): a structural loss in the emulator, see AtrRb/AtrRb.md.
+        // MacdCrossBand still uses its band calculation, with the default settings of AtrRbSettings.
+        //PluginManager.Register(new AtrRb.AtrRbPlugin());
 
         // From the Malysian trader Oma Ally, not much signals but performs well (no profits yet)
         //PluginManager.Register(new Bbma.BbmaPlugin());

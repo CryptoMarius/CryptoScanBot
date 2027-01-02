@@ -44,6 +44,9 @@ public class SubscriptionManagerTests
 
         /// <summary>Something arrived from the exchange: counts a ticker and marks the activity.</summary>
         public void SimulateUpdate() => IncrementTickerCount();
+
+        /// <summary>A (re)start marks the activity without delivering anything, like the real one.</summary>
+        public void SimulateStart() => MarkActivity();
     }
 
 
@@ -604,5 +607,119 @@ public class SubscriptionManagerTests
 
         Assert.IsTrue(manager.NeedsRestart());
         Assert.IsFalse(manager.HasReconnectingSubscriptions);
+    }
+
+
+    /// <summary>
+    /// HyperLiquid Perpetual, 27-11-2026 23:57:32: the check ran a second after a drop, so the session
+    /// looked again 30 seconds later. Nothing had been delivered in those 30 seconds, which is normal
+    /// for a 1m stream, and 61 healthy subscriptions were restarted for it.
+    /// </summary>
+    [TestMethod]
+    public async Task TwoChecksShortlyAfterEachOtherDoNotFlagAHealthySubscription()
+    {
+        CryptoQuoteData quoteData = PrepareQuote();
+        AddSymbol(quoteData, "AAA");
+
+        IClock previousClock = GlobalData.Clock;
+        FixedClock clock = new() { UtcNow = new DateTime(2026, 11, 27, 22, 57, 0, DateTimeKind.Utc) };
+        GlobalData.Clock = clock;
+        try
+        {
+            SubscriptionManager manager = CreateManager(symbolsPerSubscription: 10);
+            await manager.StartAsync();
+            FakeSubscription subscription = AllSubscriptions(manager)[0];
+
+            subscription.SimulateUpdate();
+            clock.UtcNow = clock.UtcNow.AddSeconds(5);
+            Assert.IsFalse(manager.NeedsRestart());
+
+            clock.UtcNow = clock.UtcNow.AddSeconds(30);
+            Assert.IsFalse(manager.NeedsRestart(), "30 seconds without a message is normal for a 1m stream");
+            Assert.IsFalse(subscription.NeedsRestart, "and the flag must not be left standing either");
+        }
+        finally
+        {
+            GlobalData.Clock = previousClock;
+        }
+    }
+
+
+    /// <summary>
+    /// Binance Perpetual, 29-11-2026 16:05: one subscription had failed to start, the round restarted it
+    /// successfully, and the check right after the round still said no because the count was the same as
+    /// at the check before the round. That one was more than five minutes old, so time between two
+    /// checks alone is not enough: the start of the subscription has to count.
+    /// </summary>
+    [TestMethod]
+    public async Task SubscriptionThatWasJustRestartedIsNotFlaggedAgain()
+    {
+        CryptoQuoteData quoteData = PrepareQuote();
+        AddSymbol(quoteData, "AAA");
+
+        IClock previousClock = GlobalData.Clock;
+        FixedClock clock = new() { UtcNow = new DateTime(2026, 11, 29, 15, 0, 5, DateTimeKind.Utc) };
+        GlobalData.Clock = clock;
+        try
+        {
+            SubscriptionManager manager = CreateManager(symbolsPerSubscription: 10);
+            await manager.StartAsync();
+            FakeSubscription subscription = AllSubscriptions(manager)[0];
+
+            subscription.SimulateUpdate();
+            Assert.IsFalse(manager.NeedsRestart());
+
+            // The start at the hourly symbol change fails, the five minute check finds it
+            subscription.NeedsRestart = true;
+            subscription.ErrorDuringStartup = true;
+            clock.UtcNow = clock.UtcNow.AddMinutes(5);
+            Assert.IsTrue(manager.NeedsRestart());
+
+            await manager.CheckSubscriptions();
+            Assert.AreEqual(1, subscription.StopCount);
+
+            // What Subscription.StartAsync does, the fake only counts
+            subscription.NeedsRestart = false;
+            subscription.ErrorDuringStartup = false;
+            subscription.SimulateStart();
+            Assert.IsFalse(manager.NeedsRestart(), "the round succeeded, nothing arrived yet");
+
+            clock.UtcNow = clock.UtcNow.AddSeconds(30);
+            Assert.IsFalse(manager.NeedsRestart(), "nor 30 seconds later, at the check that used to escalate");
+        }
+        finally
+        {
+            GlobalData.Clock = previousClock;
+        }
+    }
+
+
+    /// <summary>The reason the check exists: a socket that stays up but stops delivering is still found.</summary>
+    [TestMethod]
+    public async Task SubscriptionThatReallyFellSilentIsStillRestarted()
+    {
+        CryptoQuoteData quoteData = PrepareQuote();
+        AddSymbol(quoteData, "AAA");
+
+        IClock previousClock = GlobalData.Clock;
+        FixedClock clock = new() { UtcNow = new DateTime(2026, 11, 29, 15, 0, 0, DateTimeKind.Utc) };
+        GlobalData.Clock = clock;
+        try
+        {
+            SubscriptionManager manager = CreateManager(symbolsPerSubscription: 10);
+            await manager.StartAsync();
+            AllSubscriptions(manager)[0].SimulateUpdate();
+            Assert.IsFalse(manager.NeedsRestart());
+
+            clock.UtcNow = clock.UtcNow.AddMinutes(4);
+            Assert.IsFalse(manager.NeedsRestart(), "four minutes is still inside the limit");
+
+            clock.UtcNow = clock.UtcNow.AddMinutes(2);
+            Assert.IsTrue(manager.NeedsRestart(), "six minutes without anything is a dead subscription");
+        }
+        finally
+        {
+            GlobalData.Clock = previousClock;
+        }
     }
 }

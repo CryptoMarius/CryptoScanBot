@@ -154,6 +154,12 @@ public class ZoneFvg
             if (!symbolInterval.CandleList.TryGetValue(lastCandle1mCloseTime - 3 * interval.Duration, out CryptoCandle prev2))
                 return;
 
+            // A DLZ recalculation on the same interval runs before this in the emulator and takes the gaps
+            // along (ZoneThreadCalculate.CalculateZones). Without this the newest gap was in the list twice
+            // and a touch was counted twice (30-12-2026).
+            if (GlobalData.IsEmulatorMode && symbolInterval.Fvg.ProcessedCandleMarker >= candle.OpenTime)
+                return;
+
             // scan voor long FVG
             //if (side == CryptoTradeSide.Long)
             {
@@ -501,6 +507,34 @@ public class ZoneFvg
         }
         ZoneCandleGaps.Report(symbol, interval, "fvgIncremental", gaps,
             lastProcessed + interval.Duration, maxDate);
+    }
+
+
+    /// <summary>
+    /// Bring the gaps up to and including the candle <paramref name="lastClosed"/>, for a coin that was
+    /// not analysed for a while (<see cref="ZoneCatchUp"/>). From the cursor on, however far back that is:
+    /// <see cref="CalculateZonesAsync"/> falls back to a full scan when the cursor left the candle window,
+    /// and then the older gaps are carried without the candles they missed. Without a cursor the full scan.
+    /// The caller holds the ZoneLock.
+    /// </summary>
+    internal static async Task CatchUpAsync(CryptoSymbol symbol, CryptoInterval interval, CandleTime lastClosed)
+    {
+        CryptoSymbolInterval symbolInterval = symbol.GetSymbolInterval(interval.IntervalPeriod);
+        if (symbolInterval.Fvg.ProcessedCandleMarker is CandleTime cursor)
+        {
+            if (cursor < lastClosed)
+            {
+                // A gap needs the two candles before it as well
+                await ZoneCatchUp.LoadCandlesAsync(symbol, interval, cursor - interval.Duration, lastClosed);
+                ProcessNewCandlesIncremental(symbol, interval, symbolInterval, symbolInterval.Fvg.Zones,
+                    cursor, lastClosed, SignalPrepare.ZoneFvgActive());
+                symbolInterval.Fvg.ProcessedCandleMarker = lastClosed;
+            }
+            return;
+        }
+
+        await CalculateZonesAsync(null, symbol, interval, symbol.Data.ZoneCandleWindows);
+        ZoneCatchUp.SettleCursors(symbolInterval, lastClosed);
     }
 
 

@@ -140,6 +140,39 @@ public class EmulatorRunFingerprintTests : TestBase
     }
 
 
+    private static string Hash(EmulatorRunConfig config) =>
+        EmulatorRunFingerprint.Compute(System.Text.Json.JsonSerializer.Serialize(config), Settings);
+
+
+    /// <summary>
+    /// A run replays the whole exchange (29-12-2026), so its configuration names no coins and a listing
+    /// or delisting cannot make the same experiment look new.
+    /// </summary>
+    [TestMethod]
+    public void TheConfigurationOfARunNamesNoCoins()
+    {
+        string json = System.Text.Json.JsonSerializer.Serialize(new EmulatorRunConfig { ExchangeName = "Binance Perpetual" });
+
+        StringAssert.DoesNotMatch(json, new System.Text.RegularExpressions.Regex("Symbols|FullExchange"));
+    }
+
+
+    /// <summary>
+    /// A run from before that date on a list of its own measured something else. It may not make the
+    /// queue skip the run over the whole exchange, and that run may not go on from its stored state.
+    /// </summary>
+    [TestMethod]
+    public void AnOlderRunOnACoinListIsNotTheRunOverTheWholeExchange()
+    {
+        string now = Hash(new EmulatorRunConfig { ExchangeName = "Binance Perpetual" });
+        System.Text.Json.Nodes.JsonObject older = (System.Text.Json.Nodes.JsonObject)System.Text.Json.JsonSerializer.SerializeToNode(
+            new EmulatorRunConfig { ExchangeName = "Binance Perpetual" })!;
+        older["Symbols"] = new System.Text.Json.Nodes.JsonArray("AAAUSDT.PERP", "BBBUSDT.PERP");
+
+        Assert.AreNotEqual(now, EmulatorRunFingerprint.Compute(older.ToJsonString(), Settings));
+    }
+
+
     [TestMethod]
     public void WithoutAWindowTheCheckReachesBackNoFurtherThanTheBuild()
     {

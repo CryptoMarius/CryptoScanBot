@@ -137,6 +137,29 @@ public class EmptyWindowTests
 
 
     [TestMethod]
+    public void AFullPageWithOnlyCandlesAfterTheWindowProvesItWhenThePageStartsAtTheWindow()
+    {
+        // Kraken Perpetual (CATIUSD 02-01-2026): the first candles at or after the start, all after the window
+        long answered = CandleBase.PageAnsweredUpTo(100, 109, Limit, Limit, null, false, 1000, true);
+        Assert.AreEqual(108, answered);
+
+        // A candle inside the window still limits what is proven
+        Assert.AreEqual(104, CandleBase.PageAnsweredUpTo(100, 109, Limit, Limit, 104, false, 1000, true));
+    }
+
+
+    [TestMethod]
+    public void OnlyKrakenPerpetualSaysThatAPageStartsAtTheWindow()
+    {
+        ICandle kraken = new CryptoScanner.Core.Exchange.Kraken.Perpetual.Candle(null!);
+        ICandle bybit = new CryptoScanner.Core.Exchange.BybitApi.Perpetual.Candle(null!);
+
+        Assert.IsTrue(kraken.PageStartsAtWindow);
+        Assert.IsFalse(bybit.PageStartsAtWindow);
+    }
+
+
+    [TestMethod]
     public void AFullPageProvesUpToItsNewestCandleInTheWindow()
     {
         long answered = CandleBase.PageAnsweredUpTo(100, 109, Limit, Limit, 104, true, 1000);

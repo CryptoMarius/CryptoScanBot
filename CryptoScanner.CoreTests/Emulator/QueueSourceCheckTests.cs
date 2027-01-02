@@ -198,6 +198,44 @@ public class QueueSourceCheckTests : TestBase
     }
 
 
+    [TestMethod]
+    public void SignalAndTradingIntervalsThatShareOneAreFine()
+    {
+        string json = """{"Signal":{"Long":{"Interval":["5m","15m","30m","1h"]}},"Trading":{"Long":{"Interval":["1h","5m","15m","30m"]}}}""";
+
+        Assert.AreEqual(0, QueueIntervalCheck.CheckIntervalOverlap(json).Count);
+    }
+
+
+    [TestMethod]
+    public void SignalAndTradingIntervalsWithNoOverlapAreReported()
+    {
+        // The 205-atrrb-controle-op-doorlichting-b42-correctie.json mistake of 28-12-2026: signals on
+        // 5m/15m/30m/1h, trading fell back to the code default 1m/2m/3m - zero positions, no refusal.
+        string json = """{"Signal":{"Long":{"Interval":["5m","15m","30m","1h"]},"Short":{"Interval":["5m","15m","30m","1h"]}},"Trading":{"Long":{"Interval":["1m","2m","3m"]},"Short":{"Interval":["1m","2m","3m"]}}}""";
+
+        var problems = QueueIntervalCheck.CheckIntervalOverlap(json);
+
+        Assert.AreEqual(2, problems.Count);
+        StringAssert.Contains(problems[0], "Long");
+        StringAssert.Contains(problems[1], "Short");
+    }
+
+
+    [TestMethod]
+    public void AMissingOrEmptyIntervalListOnEitherSideIsNotCompared()
+    {
+        // Zone strategies (fvg, smc) use IntervalList, not Interval: nothing to compare, not a refusal
+        string noTradingInterval = """{"Signal":{"Long":{"Interval":["5m"]}},"Trading":{"Long":{}}}""";
+        string noSignalInterval = """{"Signal":{"Long":{}},"Trading":{"Long":{"Interval":["5m"]}}}""";
+        string emptyBoth = """{"Signal":{"Long":{"Interval":[]}},"Trading":{"Long":{"Interval":["5m"]}}}""";
+
+        Assert.AreEqual(0, QueueIntervalCheck.CheckIntervalOverlap(noTradingInterval).Count);
+        Assert.AreEqual(0, QueueIntervalCheck.CheckIntervalOverlap(noSignalInterval).Count);
+        Assert.AreEqual(0, QueueIntervalCheck.CheckIntervalOverlap(emptyBoth).Count);
+    }
+
+
     /// <summary>
     /// Runs the real check over a real queue folder and writes a report. Only when the environment
     /// variable CRYPTOSCANBOT_QUEUE_CHECK points at a session folder (for example
@@ -235,10 +273,34 @@ public class QueueSourceCheckTests : TestBase
                 List<EmulatorQueueEntry> entries = EmulatorQueueFile.LoadFrom(file);
                 for (int i = 0; i < entries.Count; i++)
                 {
-                    if (string.IsNullOrWhiteSpace(entries[i].SourceRun))
-                        continue;
+                    // The interval-overlap check runs on every entry, with or without a SourceRun: a side
+                    // whose signal and trading intervals never meet produces zero positions, silently.
                     checkedEntries++;
                     string? reason;
+                    try
+                    {
+                        // The base configuration first, the same way the batch does
+                        reason = EmulatorQueueBase.Resolve(entries[i]);
+                        if (reason != null)
+                        {
+                            refused++;
+                            report.Add($"{Path.GetFileName(file)}\t{i + 1}\t{entries[i].Algorithm}\t{entries[i].SourceRun}\t{reason}");
+                            continue;
+                        }
+                        reason = QueueIntervalCheck.CheckEntry(entries[i]);
+                    }
+                    catch (Exception ex)
+                    {
+                        reason = $"interval check failed: {ex.GetType().Name}: {ex.Message}";
+                    }
+                    if (reason != null)
+                    {
+                        refused++;
+                        report.Add($"{Path.GetFileName(file)}\t{i + 1}\t{entries[i].Algorithm}\t{entries[i].SourceRun}\t{reason}");
+                    }
+
+                    if (string.IsNullOrWhiteSpace(entries[i].SourceRun))
+                        continue;
                     try
                     {
                         reason = QueueSourceCheck.CheckEntry(entries[i]);

@@ -27,6 +27,12 @@ public abstract class SignalChochLongBase : SignalCreateBase
     /// </summary>
     protected virtual bool RequirePullback => false;
 
+    /// <summary>
+    /// When true the pullback is one to the broken level, read from the candles (<see cref="ChochPullback"/>),
+    /// instead of an opposite ZigZag pivot. choch.primary.pullback, since 30-12-2026.
+    /// </summary>
+    protected virtual bool PullbackToLevel => false;
+
     private SettingsZigZag TrendSettings => TrendType == TrendType.Primary
         ? GlobalData.Settings.Trend.Primary
         : GlobalData.Settings.Trend.Secondary;
@@ -73,6 +79,31 @@ public abstract class SignalChochLongBase : SignalCreateBase
         CryptoTrendData trendData = GetBosTrend();
         bool debugLog = GlobalData.Settings.General.DebugSignalCreate;
 
+        // Before the checks on the CHoCH event: that event only comes when the swing beyond the level is
+        // confirmed, and the pullback can be there earlier. No warm start guard either: an entry is only
+        // given on its own candle.
+        if (PullbackToLevel)
+        {
+            _overrideSignalPrice = null;
+            if (!ChochPullback.IsEntry(SymbolInterval.CandleList, CandleLast.Candle, Interval.Duration, trendData.TurnUp,
+                isLong: true, ChochPlugin.Settings.MinimumBreakPercentage, ChochPlugin.Settings.PullbackMaxCandles, out string reason))
+            {
+                ExtraText = reason;
+                return false;
+            }
+
+            // One entry per move, see ChochPullback
+            CandleTime origin = trendData.TurnUp!.OriginTime;
+            if (trendData.LastFiredStructureEventTimes.TryGetValue(SignalStrategy, out CandleTime firedOrigin) && firedOrigin == origin)
+            {
+                ExtraText = "already fired on this move";
+                return false;
+            }
+            trendData.LastFiredStructureEventTimes[SignalStrategy] = origin;
+            ExtraText = $"CHoCH, pullback to {trendData.TurnUp!.Level:N8}";
+            return true;
+        }
+
         bool requireBos = RequirePullback && ChochPlugin.Settings.RequireBosConfirmation;
         var lastChoCh = trendData.LastChoCh();
         if (lastChoCh == null)
@@ -106,10 +137,27 @@ public abstract class SignalChochLongBase : SignalCreateBase
             }
         }
 
-        if (trendData.LastFiredStructureEventTimes.TryGetValue(SignalStrategy, out var firedAt) &&
-            firedAt == lastChoCh.Time)
+        // Not just "another time than the one fired": see LastChoChAlreadyFired
+        trendData.LastFiredStructureEventTimes.TryGetValue(SignalStrategy, out var firedAt);
+        if (trendData.LastChoChAlreadyFired(SignalStrategy))
         {
             ExtraText = "CHoCH already fired";
+            return false;
+        }
+
+        // Only a change of character that just happened; for the pullback variants it is the pullback
+        // that has to be recent, the change of character itself is earlier by definition.
+        CandleTime oldestAllowed = CandleLast.Candle.OpenTime - ChochPlugin.MaxPivotAgeCandles * Interval.Duration;
+        if (!RequirePullback && lastChoCh.Time < oldestAllowed)
+        {
+            ExtraText = $"CHoCH more than {ChochPlugin.MaxPivotAgeCandles} candles ago";
+            return false;
+        }
+
+        // Not marked as fired: the swing can still extend on a later candle and then be far enough
+        if (lastChoCh.BreakPercentage < ChochPlugin.Settings.MinimumBreakPercentage)
+        {
+            ExtraText = $"CHoCH only {lastChoCh.BreakPercentage:N2}% beyond the level {lastChoCh.Level:N8}";
             return false;
         }
 
@@ -126,9 +174,25 @@ public abstract class SignalChochLongBase : SignalCreateBase
                 return false;
             }
 
+            if (trendData.LastPivotTime < oldestAllowed)
+            {
+                ExtraText = $"pullback pivot more than {ChochPlugin.MaxPivotAgeCandles} candles ago";
+                return false;
+            }
+
             if (requireBos && !trendData.HasBosAfterLastChoCh())
             {
                 ExtraText = "waiting for BOS confirmation after CHoCH";
+                return false;
+            }
+
+            // Only the first pullback after the turn (after the confirming BOS when that is required). The
+            // pivot before the pullback is then the swing of that event itself; any pivot in between means
+            // the new trend is already further on, and a later pullback is no change of character any more.
+            StructureEvent? turn = requireBos ? trendData.FirstBosAfterLastChoCh() : lastChoCh;
+            if (turn == null || trendData.PrevPivotTime > turn.Time)
+            {
+                ExtraText = "not the first pullback after the CHoCH";
                 return false;
             }
 
@@ -160,6 +224,16 @@ public abstract class SignalChochLongBase : SignalCreateBase
 
     public override bool GiveUpStrategy(CryptoSignal signal)
     {
+        // The entry can come before the trend itself has turned, so the trend says nothing here
+        if (PullbackToLevel)
+        {
+            StructureTurn? turn = GetBosTrend().TurnUp;
+            if (turn == null || CandleLast.Candle.Close >= turn.Origin)
+                return false;
+            ExtraText = $"closed below the swing {turn.Origin:N8} the move started from";
+            return true;
+        }
+
         // Setup invalidated when the BOS trend has flipped back to Bearish — applies to
         // both variants (a direct entry waiting to step in OR a pullback entry that
         // already fired but the trader hasn't picked up yet).

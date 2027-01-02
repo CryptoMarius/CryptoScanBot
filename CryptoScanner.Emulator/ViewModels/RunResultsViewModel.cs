@@ -47,11 +47,36 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     {
         foreach (System.Reflection.PropertyInfo property in StoredProperties)
             property.SetValue(this, property.GetValue(fresh));
+        NotifyAll();
+    }
 
+    /// <summary>Takes over only what a hold, release or extend changes (<see cref="QueueColumns"/>).</summary>
+    public void CopyQueueFieldsFrom(RunRow fresh)
+    {
+        StartedAt = fresh.StartedAt;
+        FinishedAt = fresh.FinishedAt;
+        Description = fresh.Description;
+        FromDate = fresh.FromDate;
+        ToDate = fresh.ToDate;
+        Result = fresh.Result;
+        QueuePriority = fresh.QueuePriority;
+        NotifyAll();
+    }
+
+    /// <summary>The columns of <see cref="CopyQueueFieldsFrom"/>; all of them small and in front of the large ones.</summary>
+    internal const string QueueColumns = "Id, StartedAt, FinishedAt, Label as Description, FromDate, ToDate, Result, QueuePriority";
+
+    private void NotifyAll()
+    {
         if (PropertyChanged == null)
             return;
         foreach (System.Reflection.PropertyInfo property in AllProperties)
-            PropertyChanged(this, new System.ComponentModel.PropertyChangedEventArgs(property.Name));
+        {
+            // The last listener can leave halfway (30-12-2026): Avalonia drops the binding of a row that
+            // scrolled out of view while it handles an event, and then PropertyChanged is null again
+            //PropertyChanged(this, new System.ComponentModel.PropertyChangedEventArgs(property.Name));
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(property.Name));
+        }
     }
 
     public int Id { get; set; }
@@ -73,7 +98,7 @@ public class RunRow : System.ComponentModel.INotifyPropertyChanged
     // Label is now its own EmulatorRun column (filled from the run config at run start), so the grid
     // binds it directly. Previously it was parsed out of ConfigJson per row, which is what made the
     // Results tab take ~10s to open. Legacy runs created before the column show a blank label.
-    public string Label { get; set; } = "";
+    public string Description { get; set; } = "";
 
     public string? Result { get; set; }
 
@@ -500,7 +525,7 @@ public partial class RunResultsViewModel : ObservableObject
     /// the bbm runs with more than 5% return and less than 20% drawdown (see <see cref="FilterFields"/>).
     /// </summary>
     [ObservableProperty]
-    private string _labelFilter = "";
+    private string _descriptionFilter = "";
 
     /// <summary>
     /// What the grid shows: <see cref="Runs"/> through the label filter. The grid sorts this view;
@@ -699,8 +724,8 @@ public partial class RunResultsViewModel : ObservableObject
     /// refresh, and EmulatorDb now stores them (with the rest of the run summary) at run end. That
     /// keeps the grid correct for a database whose positions have been archived away.
     /// </summary>
-    private const string RunSelect =
-        "SELECT r.Id, r.StartedAt, r.FinishedAt, r.BuildStamp, r.Label, r.FromDate, r.ToDate, r.Result, r.QueuePriority, " +
+    internal const string RunSelect =
+        "SELECT r.Id, r.StartedAt, r.FinishedAt, r.BuildStamp, r.Label as Description, r.FromDate, r.ToDate, r.Result, r.QueuePriority, " +
         "       r.SignalCount, r.PositionCount, r.PositionsOpen, r.PositionsWon, r.PositionsLost, r.PositionsTimeout, r.PositionsCancelled, r.PositionsExpired, r.Profit, r.Invested, " +
         "       r.PeakInvested, r.PeakPositions, r.MaxDrawdownPercentage, r.PositionsLong, r.PositionsShort, r.ProfitLong, r.ProfitShort, " +
         "       r.UnrealizedPnlLong, r.UnrealizedPnlShort, r.OpenDrawdown, r.UlcerIndex, r.ProfitWithoutBestTen, r.SystemQualityNumber, " +
@@ -709,8 +734,12 @@ public partial class RunResultsViewModel : ObservableObject
         // First and last value of the equity curve, for the unrealised and total PnL columns. CAST
         // because json_extract returns an integer for a round value (100000) and a real otherwise,
         // and Dapper stops at the first row whose type differs from the one it started with.
-        "       CAST(json_extract(r.EquityCurveJson, '$.rows[0][1]') AS REAL) AS EquityStart, " +
-        "       CAST(json_extract(r.EquityCurveJson, '$.rows[#-1][1]') AS REAL) AS EquityEnd, " +
+        //"       CAST(json_extract(r.EquityCurveJson, '$.rows[0][1]') AS REAL) AS EquityStart, " +
+        //"       CAST(json_extract(r.EquityCurveJson, '$.rows[#-1][1]') AS REAL) AS EquityEnd, " +
+        // Since 30-12-2026 (database version 126) columns with the same expressions, kept in the index
+        // EmulatorRunTable.GridIndexName. Every column here has to be in that index: one that is not
+        // makes the grid read every run row again, a disk seek per run.
+        "       r.EquityStart, r.EquityEnd, " +
         // Start capital and the asset-management switch live in the run configuration blob. SQLite's
         // json_extract reads them in the query, which keeps the grid fast (parsing ConfigJson per row
         // in C# is what once made this tab take ten seconds to open) and needs no new column.
@@ -726,6 +755,9 @@ public partial class RunResultsViewModel : ObservableObject
         // with the same expressions (EmulatorRunTable.FillDerivedSql)
         "       r.StartCapital, r.UseAssetManagement, r.QuoteCoinCount " +
         "FROM EmulatorRun r ";
+
+    /// <summary>All runs, newest first, straight from the index.</summary>
+    internal const string RunSelectAll = $"INDEXED BY {EmulatorRunTable.GridIndexName} ORDER BY r.StartedAt DESC";
 
 
     /// <summary>Loads a single run row (same projection as <see cref="Refresh"/>); null when not found.</summary>
@@ -744,7 +776,7 @@ public partial class RunResultsViewModel : ObservableObject
 
 
     /// <summary>True when the run's label contains every word of <see cref="LabelFilter"/>.</summary>
-    internal static bool LabelMatches(string? label, string? filter)
+    internal static bool DescriptionMatches(string? label, string? filter)
     {
         if (string.IsNullOrWhiteSpace(filter))
             return true;
@@ -908,7 +940,7 @@ public partial class RunResultsViewModel : ObservableObject
 
     private static bool Passes(RunRow row, List<string> words, List<FilterCondition> conditions)
     {
-        string label = row.Label ?? "";
+        string label = row.Description ?? "";
         return words.All(word => label.Contains(word, StringComparison.OrdinalIgnoreCase))
             && conditions.All(condition => condition.Test(row));
     }
@@ -990,7 +1022,7 @@ public partial class RunResultsViewModel : ObservableObject
     //}
 
 
-    partial void OnLabelFilterChanged(string value)
+    partial void OnDescriptionFilterChanged(string value)
     {
         (_filterWords, _filterConditions) = ParseFilter(value, out _filterUnknown);
         //UpdateScores();
@@ -1003,10 +1035,10 @@ public partial class RunResultsViewModel : ObservableObject
     {
         if (Runs.Count == 0)
             Status = "No runs yet — start one from the main window.";
-        else if (string.IsNullOrWhiteSpace(LabelFilter))
+        else if (string.IsNullOrWhiteSpace(DescriptionFilter))
             Status = $"{Runs.Count} run(s).";
         else
-            Status = $"{RunsView.Count} of {Runs.Count} run(s) match \"{LabelFilter}\"."
+            Status = $"{RunsView.Count} of {Runs.Count} run(s) match \"{DescriptionFilter}\"."
                 + (_filterUnknown.Count > 0
                     ? $" Unknown field(s): {string.Join(", ", _filterUnknown)} - known: {string.Join(", ", FilterFields.Keys)}."
                     : "");
@@ -1028,7 +1060,8 @@ public partial class RunResultsViewModel : ObservableObject
             using var database = new CryptoDatabase();
             database.Open();
 
-            var rows = database.Connection.Query<RunRow>(RunSelect + "ORDER BY r.StartedAt DESC");
+            //var rows = database.Connection.Query<RunRow>(RunSelect + "ORDER BY r.StartedAt DESC");
+            var rows = database.Connection.Query<RunRow>(RunSelect + RunSelectAll);
 
             var sortedRows = ApplyConfigSort(rows);
             foreach (var row in sortedRows)
@@ -1045,6 +1078,48 @@ public partial class RunResultsViewModel : ObservableObject
         catch (Exception ex)
         {
             Status = $"Failed to load runs: {ex.Message}";
+        }
+    }
+
+
+    /// <summary>
+    /// Reads the queue columns of only these runs again, after a hold, release or extend, and updates
+    /// their rows in place (30-12-2026), off the UI thread. The numbers do not change by that. A
+    /// full <see cref="Refresh"/> reads the equity curve of every run; with 3.300 runs next to a running
+    /// replay that took 40 to 170 seconds, on the UI thread. The rows keep their place and selection.
+    /// </summary>
+    public async Task ReloadRowsAsync(IReadOnlyList<int> runIds)
+    {
+        try
+        {
+            List<RunRow> freshRows = await Task.Run(() =>
+            {
+                using var database = new CryptoDatabase();
+                database.Open();
+                return database.Connection.Query<RunRow>(
+                    $"select {RunRow.QueueColumns} from EmulatorRun indexed by {EmulatorRunTable.GridIndexName} "
+                    + "where StartedAt >= '' and +Id in @runIds", new { runIds }).AsList();
+            });
+
+            Dictionary<int, RunRow> rows = Runs.ToDictionary(r => r.Id);
+            bool filterChanged = false;
+            foreach (RunRow fresh in freshRows)
+            {
+                // The run that is going shows its numbers from memory (RefreshActiveRun), not from its row
+                if (fresh.Id == GlobalData.CurrentEmulatorRunId || !rows.TryGetValue(fresh.Id, out RunRow? row))
+                    continue;
+                bool visible = MatchesFilter(row);
+                row.CopyQueueFieldsFrom(fresh);
+                filterChanged |= visible != MatchesFilter(row);
+            }
+            if (filterChanged)
+                RunsView.Refresh();
+        }
+        catch (Exception ex)
+        {
+            // Only what the grid shows: the action itself is already in the database, so this may not be
+            // reported as a failed hold, release or extend (30-12-2026)
+            GlobalData.AddErrorToLogTab($"Results: the changed rows could not be shown, use Refresh — {ex}");
         }
     }
 
@@ -1142,18 +1217,18 @@ public partial class RunResultsViewModel : ObservableObject
     /// Stores a new free-text label (remark) for one run, then reloads the grid so the change shows.
     /// The caller (the view) collects the text via an input dialog; an empty string clears the label.
     /// </summary>
-    public void UpdateLabel(int runId, string label)
+    public void UpdateDescription(int runId, string label)
     {
         try
         {
-            EmulatorDb.UpdateLabel(runId, label);
+            EmulatorDb.UpdateDescription(runId, label);
             Refresh();
-            Status = $"Run #{runId} label updated.";
+            Status = $"Run #{runId} description updated.";
         }
         catch (Exception ex)
         {
             Refresh();
-            Status = $"Failed to update label: {ex.Message}";
+            Status = $"Failed to update description: {ex.Message}";
         }
     }
 
@@ -1183,7 +1258,7 @@ public partial class RunResultsViewModel : ObservableObject
         Func<RunRow, object?> key = sortMemberPath switch
         {
             "Id" => r => r.Id,
-            "Label" => r => r.Label,
+            "Description" or "Label" => r => r.Description,
             "Period" => r => r.FromDate,
             "StartedLocal" => r => r.StartedAt,
             "FinishedLocal" => r => r.FinishedAt,

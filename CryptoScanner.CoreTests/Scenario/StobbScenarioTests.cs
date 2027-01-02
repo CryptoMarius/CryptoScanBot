@@ -459,11 +459,19 @@ public class StobbScenarioTests : TestBase
     /// </summary>
     private async Task<(CryptoSignal Signal, DateTime StepIn, CryptoPosition Position, CryptoPositionStep FirstExit, CryptoPositionStep FirstDca, DateTime? Closed)>
         Trade(string file, DateTime signalCandle, int curveCandles, bool takeProfitMoving, int minutes = 90,
-            CryptoTradeSide side = CryptoTradeSide.Long, decimal minimumK = 0m, decimal maxDurationDays = 0m)
+            CryptoTradeSide side = CryptoTradeSide.Long, decimal minimumK = 0m, decimal maxDurationDays = 0m,
+            decimal profitExitHours = 0m, decimal profitExitPercentage = 0.1m, List<CryptoTpEntry>? fixedTps = null)
     {
         GlobalData.Settings.Trading = Rules(curveCandles, stopBandWidths: 3m, takeProfitMoving);
         GlobalData.Settings.Trading.EntryConditions.IncreasingStochMinimumK = minimumK;
         GlobalData.Settings.Trading.MaxPositionDurationDays = maxDurationDays;
+        GlobalData.Settings.Trading.ProfitExitAfterHours = profitExitHours;
+        GlobalData.Settings.Trading.ProfitExitPercentage = profitExitPercentage;
+        if (fixedTps != null)
+        {
+            GlobalData.Settings.Trading.TakeProfitUnit = CryptoTakeProfitUnit.Percentage;
+            GlobalData.Settings.Trading.TpList = fixedTps;
+        }
         // Up to the close of the candle before the signal; the rest arrives minute by minute
         var (database, symbol) = Environment(file, signalCandle.AddMinutes(-2));
 
@@ -799,6 +807,112 @@ public class StobbScenarioTests : TestBase
         Assert.AreEqual(CryptoPositionStatus.Expired, position.Status);
         Assert.IsTrue(position.Status.IsReady(), "Expired counts as a finished trade");
         Assert.AreEqual(0m, position.Quantity, "everything sold");
+    }
+
+
+    /// <summary>
+    /// Trading.ProfitExitAfterHours on real candles: the minute the position leaves and the price it
+    /// gets are worked out here from the candles alone - the first candle after the deadline that closes
+    /// the percentage beyond the break-even price asks for the exit, and the order goes one tick through
+    /// the last close every minute until a minute reaches it (on MORPHO the 07:32 candle does not: 1.3256
+    /// against an order on 1.3260, so it fills a minute later on 1.3255).
+    /// </summary>
+    [TestMethod]
+    [DataRow(MorphoFile, CryptoTradeSide.Long, 0.01, 0.1)]
+    [DataRow(MorphoFile, CryptoTradeSide.Long, 0.05, 0.0)]
+    [DataRow(StrkFile, CryptoTradeSide.Short, 0.01, 0.0)]
+    public async Task ProfitExit_LeavesOnTheFirstCloseInProfitAfterTheDeadline(string file, CryptoTradeSide side, double hours, double percentage)
+    {
+        bool isLong = side == CryptoTradeSide.Long;
+        decimal after = (decimal)hours;
+        decimal pct = (decimal)percentage;
+        DateTime signalCandle = file == MorphoFile ? SignalCandle : new(2026, 12, 4, 9, 10, 0, DateTimeKind.Utc);
+        var (_, _, position, _, _, closed) = await Trade(file, signalCandle, curveCandles: 3, takeProfitMoving: false,
+            minutes: 300, side: side, profitExitHours: after, profitExitPercentage: pct);
+        Assert.IsNotNull(closed, "closed within the window");
+
+        List<CryptoPositionStep> entries = Steps(position, position.GetEntryOrderSide(), s => s.Status.IsFilled()).ToList();
+        decimal fee = position.Symbol.Exchange!.TakerFeeRate;
+        decimal average = entries.Sum(s => s.QuantityFilled * s.AveragePrice) / entries.Sum(s => s.QuantityFilled);
+        Assert.AreEqual(1, entries.Count, "no DCA in these trades, so one break-even price all along");
+        decimal level = isLong ? average * (1m + 2m * fee / 100m) * (1m + pct / 100m) : average * (1m - 2m * fee / 100m) * (1m - pct / 100m);
+
+        CryptoCandleList candles = position.Symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1m).CandleList;
+        DateTime deadline = position.CreateTime.AddHours(hours);
+        DateTime asked = position.CreateTime;
+        while (asked.AddMinutes(1) < deadline || (isLong ? candles[CandleTime.FromDateTime(asked)].Close < level : candles[CandleTime.FromDateTime(asked)].Close > level))
+            asked = asked.AddMinutes(1);
+        TestContext.WriteLine($"created {position.CreateTime:HH:mm} deadline {deadline:HH:mm:ss} level {level} asked {asked:HH:mm} closed {closed:HH:mm} profit {position.Profit}");
+        DateTime fill = asked;
+        decimal order;
+        do
+        {
+            decimal close = candles[CandleTime.FromDateTime(fill)].Close;
+            order = isLong ? close - _tickSize : close + _tickSize;
+            fill = fill.AddMinutes(1);
+        }
+        while (isLong ? candles[CandleTime.FromDateTime(fill)].High < order : candles[CandleTime.FromDateTime(fill)].Low > order);
+        Assert.AreEqual(fill, closed, "filled on the first minute that reaches the order");
+
+        CryptoPositionStep exit = Steps(position, position.GetTakeProfitOrderSide(), s => s.Status.IsFilled()).Single();
+        Assert.AreEqual(order, exit.AveragePrice, "one tick through the last close");
+        Assert.AreEqual(entries.Sum(s => s.QuantityFilled), exit.QuantityFilled, "the whole position in one order");
+        Assert.AreEqual(0m, position.Quantity, "everything sold");
+        Assert.IsTrue(position.ExitRequested);
+        Assert.AreEqual(CryptoPositionStatus.Ready, position.Status, "Ready, not Expired");
+        Assert.IsFalse(ThreadCheckFinishedPosition.ClosedOnTakeProfit(position, closed!.Value.AddMinutes(1)), "Altrady gets the close signal");
+        Assert.IsFalse(Steps(position, position.GetEntryOrderSide(), s => s.Status == CryptoOrderStatus.New).Count > 0, "the DCA is off the book");
+    }
+
+
+    /// <summary>
+    /// The same trade of 03-12-2026 with its filled DCA and two take profits far away (8% and 16%): the
+    /// 17:19 close of 0.0375 asks for the exit, measured from the break-even price after the DCA, and
+    /// both take profits leave together for the whole quantity.
+    /// </summary>
+    [TestMethod]
+    public async Task ProfitExit_AfterTheDcaWithTwoTakeProfits_ClosesEverything()
+    {
+        var (_, _, position, _, _, closed) = await Trade(StrkFile, new DateTime(2026, 12, 3, 16, 12, 0, DateTimeKind.Utc),
+            curveCandles: 3, takeProfitMoving: false, minutes: 180, profitExitHours: 0.5m,
+            fixedTps: [new CryptoTpEntry { Percentage = 8m, Factor = 50m }, new CryptoTpEntry { Percentage = 16m, Factor = 50m }]);
+
+        List<CryptoPositionStep> exits = Steps(position, CryptoOrderSide.Sell, s => s.Status.IsFilled()).ToList();
+        foreach (CryptoPositionStep exit in exits)
+            TestContext.WriteLine($"exit {exit.AveragePrice} x {exit.QuantityFilled} at {exit.CloseTime:HH:mm}");
+        Assert.IsNotNull(closed, "closed within the window");
+        Assert.IsTrue(closed > new DateTime(2026, 12, 3, 17, 19, 0, DateTimeKind.Utc), "after the candle that asked for it");
+        Assert.IsTrue(position.ExitRequested);
+        List<CryptoPositionStep> buys = Steps(position, CryptoOrderSide.Buy, s => s.Status.IsFilled()).ToList();
+        Assert.AreEqual(2, buys.Count, "the entry and the one DCA");
+        Assert.AreEqual(2, exits.Count, "both take profits");
+        Assert.AreEqual(buys.Sum(s => s.QuantityFilled), exits.Sum(s => s.QuantityFilled), "the whole position, not more");
+        decimal average = buys.Sum(s => s.QuantityFilled * s.AveragePrice) / buys.Sum(s => s.QuantityFilled);
+        Assert.IsTrue(exits.All(s => s.AveragePrice > average && s.AveragePrice < average * 1.08m), "before its own target");
+        Assert.AreEqual(0m, position.Quantity);
+        Assert.AreEqual(CryptoPositionStatus.Ready, position.Status);
+        Assert.AreEqual(0, position.PartList.Values.SelectMany(p => p.StepList.Values).Count(s => s.Status == CryptoOrderStatus.New), "no order left behind");
+    }
+
+
+    /// <summary>
+    /// The trade of 03-12-2026 stays under its break-even price until the 17:19 candle jumps from there
+    /// through the take profit. That candle closes far beyond the level as well, but the take profit has
+    /// filled by then: the position closes on its target and no exit was asked for, so Altrady gets no
+    /// close signal either.
+    /// </summary>
+    [TestMethod]
+    public async Task ProfitExit_ACandleThroughTheTakeProfit_ClosesOnTheTakeProfit()
+    {
+        var (_, _, position, _, _, closed) = await Trade(StrkFile, new DateTime(2026, 12, 3, 16, 12, 0, DateTimeKind.Utc),
+            curveCandles: 3, takeProfitMoving: false, minutes: 180, profitExitHours: 0.5m);
+
+        Assert.AreEqual(new DateTime(2026, 12, 3, 17, 19, 0, DateTimeKind.Utc), closed);
+        CryptoPositionStep exit = Steps(position, CryptoOrderSide.Sell, s => s.Status.IsFilled()).Single();
+        Assert.AreEqual(exit.Price, exit.AveragePrice, "filled on its own target");
+        Assert.AreEqual(0.03678m, exit.AveragePrice);
+        Assert.IsFalse(position.ExitRequested);
+        Assert.IsTrue(ThreadCheckFinishedPosition.ClosedOnTakeProfit(position, closed!.Value.AddMinutes(1)));
     }
 
 

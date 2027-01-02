@@ -141,6 +141,40 @@ public class MacSettings : SettingsSignalStrategyBase
     public bool EntryOnFastSlowCross { get; set; } = false;
 
     /// <summary>
+    /// One candle before <see cref="EntryOnFastSlowCross"/>: the gap between the fast and the slow
+    /// line has not closed yet, but it is closing fast enough that projecting the last candle's
+    /// closing speed one more step (times <see cref="ProjectedCrossFactor"/>) already reaches zero.
+    /// <para>
+    /// Measured 15-12-2026 (1785 crossings, 1D): projecting the FULL last-candle speed (factor 1.0)
+    /// got the direction right 78.4% of the time but still lost to just waiting for the confirmed
+    /// cross (6.31%/trade against 7.07%) - the 21.6% where the gap did not keep closing at the same
+    /// speed cost more than the earlier entries won. A gentler factor of 0.5 (28-12-2026, 8h, 510
+    /// coins) raises the hit rate to 94.8%, but the trades it keeps are the same quality as waiting
+    /// (36.7% win rate against 36.9%, +0.66%/trade against +0.65%) - it only takes out half of them,
+    /// it does not pick a better half. On its own this adds nothing over
+    /// <see cref="EntryOnFastSlowCross"/>; it exists to be measured together with the other filters
+    /// and stops, not as a replacement for the confirmed cross.
+    /// </para>
+    /// </summary>
+    [SettingCaption("Signal on projected fast/slow cross",
+        Tooltip = "One candle before the fast/slow cross confirms: fires when projecting the gap's "
+            + "last-candle closing speed (times the factor below) already reaches zero. Measured to "
+            + "add nothing over waiting for the confirmed cross - same trade quality, fewer of them.")]
+    public bool EntryOnProjectedCross { get; set; } = false;
+
+    /// <summary>
+    /// How much of the last candle's gap-closing speed the projection trusts for one more candle.
+    /// 1.0 trusts it fully (measured 78.4% right); 0.5 asks for roughly twice that speed relative to
+    /// the remaining gap before it fires, which measured 94.8% right but on the same quality of
+    /// trades as waiting for the confirmed cross - see <see cref="EntryOnProjectedCross"/>.
+    /// </summary>
+    [SettingCaption("Projection factor", Indented = true, EnabledWhen = nameof(EntryOnProjectedCross),
+        Tooltip = "Lower asks for a relatively faster gap-closing speed before it fires (fewer, more "
+            + "reliable early signals). 1.0 trusts the last candle's speed in full, 0.5 needs about "
+            + "twice that speed.")]
+    public decimal ProjectedCrossFactor { get; set; } = 0.5m;
+
+    /// <summary>
     /// How many break entries one POSITION may carry, counted from the candle the fast line crossed
     /// the second.
     /// <para>

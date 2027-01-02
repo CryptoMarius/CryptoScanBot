@@ -1,4 +1,5 @@
 using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
 
 using Microsoft.AspNetCore.Builder;
@@ -87,6 +88,7 @@ public sealed class SignalRService : IDisposable
             await _app.StartAsync();
 
             _hubContext = _app.Services.GetRequiredService<IHubContext<CryptoSignalHub>>();
+            GlobalData.PositionChanged = BroadcastPosition;
 
             // Tick every 2s so candle-load progress can be pushed live; once Running the tick throttles
             // itself back to a ~1-minute broadcast cadence (see OnDashboardTimerTick).
@@ -106,6 +108,9 @@ public sealed class SignalRService : IDisposable
 
     public async Task StopAsync()
     {
+        if (_app != null)
+            GlobalData.PositionChanged = null;
+
         if (_dashboardTimer != null)
         {
             await _dashboardTimer.DisposeAsync();
@@ -148,6 +153,26 @@ public sealed class SignalRService : IDisposable
         catch (Exception ex)
         {
             ScannerLog.Logger.Error(ex, "SignalR broadcast error");
+        }
+    }
+
+    /// <summary>
+    /// Broadcast what just happened to a position to all connected clients. The message is built here
+    /// and now, so a later change of the position does not end up in it.
+    /// </summary>
+    public void BroadcastPosition(CryptoPosition position, CryptoPositionEvent positionEvent, CryptoPositionPart? part, CryptoPositionStep? step)
+    {
+        if (_hubContext == null || GlobalData.IsEmulatorMode)
+            return;
+
+        try
+        {
+            var dto = CryptoPositionDto.FromPosition(position, positionEvent, part, step);
+            _ = _hubContext.Clients.All.SendAsync("ReceivePosition", dto);
+        }
+        catch (Exception ex)
+        {
+            ScannerLog.Logger.Error(ex, "SignalR position broadcast error");
         }
     }
 

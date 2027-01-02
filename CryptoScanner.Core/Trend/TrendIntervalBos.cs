@@ -1,4 +1,5 @@
 using CryptoScanner.Core.Enums;
+using CryptoScanner.Core.Model;
 
 using System.Text;
 
@@ -30,7 +31,18 @@ public class TrendIntervalBos
     /// </summary>
     public static CryptoTrendIndicator InterpretZigZagPoints(ZigZagIndicator indicator, StringBuilder? log,
         out List<StructureEvent> structureEvents)
+        => InterpretZigZagPoints(indicator, log, out structureEvents, out _, out _);
+
+    /// <summary>
+    /// The same, plus the turn up and the turn down: the level that is to be broken while the trend still
+    /// goes the other way, and after the CHoCH the level that was broken, up to the next CHoCH back. A level
+    /// is thereby known before the swing that breaks it is confirmed (choch.primary.pullback, 30-12-2026).
+    /// </summary>
+    public static CryptoTrendIndicator InterpretZigZagPoints(ZigZagIndicator indicator, StringBuilder? log,
+        out List<StructureEvent> structureEvents, out StructureTurn? turnUp, out StructureTurn? turnDown)
     {
+        turnUp = null;
+        turnDown = null;
         // Skip dummy pivots — these are provisional points added by TryAddDummyPoints when
         // price has ALREADY broken the last swing high/low but the underlying pivot candle
         // is not yet confirmed by the Lance Beggs buffer (it can still shift to a later
@@ -86,10 +98,23 @@ public class TrendIntervalBos
         // protected level drift down with every LH inside a downtrend (and up with every HL
         // inside an uptrend), eventually triggering a false CHoCH on a minor reactionary move
         // even though price never actually broke the structural high/low.
+        //
+        // Since 30-12-2026 a BOS moves the OPPOSITE protected level along with the trend: a new high in an
+        // uptrend puts the protected low on the lowest low since the previous protected high, the low the
+        // rise to that new high started from (a downtrend mirrored). It used to stay at the start of the
+        // whole trend, so a trend practically never ended, and the events that did come out depended on
+        // which pivot happened to be the oldest one in the 500 candles window. A higher low without a new
+        // high still moves nothing, so the false CHoCH described above does not come back.
+        //   lowSinceHigh / highSinceLow   — the extreme since the protected level of the other side was set.
         double protectedHigh;
         double protectedLow;
         double recentHigh;
         double recentLow;
+        double? lowSinceHigh = null;
+        double? highSinceLow = null;
+        // The candles of the two protected levels, only read for the side the trend goes to
+        CandleTime protectedHighTime = zigZagList[zigZagList[first].PointType == 'H' ? first : second].Candle.OpenTime;
+        CandleTime protectedLowTime = zigZagList[zigZagList[first].PointType == 'L' ? first : second].Candle.OpenTime;
         if (zigZagList[second].Value > zigZagList[first].Value)
         {
             recentLow = protectedLow = zigZagList[first].Value;
@@ -109,6 +134,8 @@ public class TrendIntervalBos
             if (zigZag.Dummy)
                 continue;
             CryptoStructureEvent structureEvent = CryptoStructureEvent.None;
+            // The level this swing has to break, taken before a break moves it
+            double brokenLevel = zigZag.PointType == 'H' ? protectedHigh : protectedLow;
 
             if (zigZag.PointType == 'H')
             {
@@ -123,18 +150,25 @@ public class TrendIntervalBos
                         // bearish can fire when price breaks THAT low, not the prehistoric one.
                         structureEvent = CryptoStructureEvent.ChoCh;
                         trend = CryptoTrendIndicator.Bullish;
+                        turnUp = new((decimal)protectedHigh, (decimal)protectedLow, protectedLowTime);
                         protectedLow = recentLow;
                     }
                     else
                     {
                         // Higher High in an uptrend = Break of Structure (continuation)
                         structureEvent = CryptoStructureEvent.Bos;
+                        if (lowSinceHigh != null)
+                            protectedLow = lowSinceHigh.Value;
                     }
                     protectedHigh = zigZag.Value;
+                    protectedHighTime = zigZag.Candle.OpenTime;
+                    lowSinceHigh = null;
                 }
                 // else: this is a Lower High inside the current trend — no event, and the
                 // protected high stays put. Only the recent tracker moves.
                 recentHigh = zigZag.Value;
+                if (highSinceLow == null || zigZag.Value > highSinceLow)
+                    highSinceLow = zigZag.Value;
             }
             else // 'L'
             {
@@ -146,22 +180,29 @@ public class TrendIntervalBos
                         // Reset opposite protected level to the most recent high.
                         structureEvent = CryptoStructureEvent.ChoCh;
                         trend = CryptoTrendIndicator.Bearish;
+                        turnDown = new((decimal)protectedLow, (decimal)protectedHigh, protectedHighTime);
                         protectedHigh = recentHigh;
                     }
                     else
                     {
                         // Lower Low in a downtrend = Break of Structure (continuation)
                         structureEvent = CryptoStructureEvent.Bos;
+                        if (highSinceLow != null)
+                            protectedHigh = highSinceLow.Value;
                     }
                     protectedLow = zigZag.Value;
+                    protectedLowTime = zigZag.Candle.OpenTime;
+                    highSinceLow = null;
                 }
                 // else: Higher Low inside the current trend — no event, protected low stays.
                 recentLow = zigZag.Value;
+                if (lowSinceHigh == null || zigZag.Value < lowSinceHigh)
+                    lowSinceHigh = zigZag.Value;
             }
 
             if (structureEvent != CryptoStructureEvent.None)
             {
-                structureEvents.Add(new StructureEvent(zigZag.Candle!.OpenTime, structureEvent, (decimal)zigZag.Value, trend));
+                structureEvents.Add(new StructureEvent(zigZag.Candle!.OpenTime, structureEvent, (decimal)zigZag.Value, trend, (decimal)brokenLevel));
             }
 
             if (log != null)
@@ -172,6 +213,12 @@ public class TrendIntervalBos
                     log.AppendLine($"date={zigZag.Candle!.Date.ToLocalTime()} {zigZag.PointType} {zigZag.Value:N8} trend={trend}");
             }
         }
+
+        // The turn that is still to come, against the trend of now
+        if (trend == CryptoTrendIndicator.Bearish)
+            turnUp = new((decimal)protectedHigh, (decimal)protectedLow, protectedLowTime);
+        else
+            turnDown = new((decimal)protectedLow, (decimal)protectedHigh, protectedHighTime);
 
         log?.AppendLine("");
         return trend;

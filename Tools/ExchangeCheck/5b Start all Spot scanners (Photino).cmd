@@ -31,8 +31,8 @@ rem  The scanner creates its data folder itself, so a new market only needs a
 rem  line here.
 rem
 rem  Change these lines if your folders are somewhere else:
-set "BIN=E:\CryptoScanBot\bin\Release\Bin"
-set "DATA=E:\CryptoScanBot\Data"
+set "BIN=F:\CryptoScanBot\bin\Release\Bin"
+set "DATA=F:\CryptoScanBot\Data"
 rem
 rem  Seconds between two starts. Twenty scanners hitting their exchange api
 rem  and the disk in the same second only makes the slow ones slower.

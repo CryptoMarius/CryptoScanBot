@@ -1,4 +1,5 @@
 ﻿using CryptoScanner.Core.Core;
+using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Model;
 
 using Dapper;
@@ -67,6 +68,18 @@ public partial class CandleDatabase : IDisposable
     {
         MaxDegreeOfParallelism = Math.Min(8, Environment.ProcessorCount)
     };
+
+    /// <summary>
+    /// The page size of a candle file: set on a new file (<see cref="Open"/>) and on an existing one by its
+    /// next VACUUM (<see cref="VacuumNow"/>).
+    /// </summary>
+    private const int PageSize = 8192;
+
+    /// <summary>
+    /// The page cache of every connection to a candle file, in MB; 0 keeps the 2 MB of SQLite. Per
+    /// connection, so only for a process that has a few of them (CandleSync), not for a scanner or a replay.
+    /// </summary>
+    public static int CacheMegabytes { get; set; }
 
     public SqliteConnection Connection { get; private set; }
 
@@ -148,11 +161,87 @@ public partial class CandleDatabase : IDisposable
     }
 
 
+    /// <summary>
+    /// What the store holds of <paramref name="symbol"/> between <paramref name="from"/> and
+    /// <paramref name="until"/> (inclusive), or null when it has no 1m candle there. A few lookups in the
+    /// primary key, so it can be asked for a whole exchange before a run. The emulator uses it to pick the
+    /// coins of a run and to check its stored barometer series (29-12-2026).
+    /// </summary>
+    public static CandleCoverage? ReadCoverage(SqliteConnection connection, CryptoSymbol symbol, CandleTime from, CandleTime until)
+    {
+        if (!TryGetLocalSymbolId(connection, symbol, out int localSymbolId))
+            return null;
+
+        long first = from.Minutes;
+        long last = until.Minutes;
+        int minute = GlobalData.IntervalListPeriod[CryptoIntervalPeriod.interval1m].Id;
+        int hour = GlobalData.IntervalListPeriod[CryptoIntervalPeriod.interval1h].Id;
+        int day = GlobalData.IntervalListPeriod[CryptoIntervalPeriod.interval1d].Id;
+
+        long? inPeriod = connection.ExecuteScalar<long?>(
+            "SELECT OpenTime FROM Candle WHERE SymbolId = $SymbolId AND IntervalId = $IntervalId AND OpenTime BETWEEN $From AND $To LIMIT 1",
+            new { SymbolId = localSymbolId, IntervalId = minute, From = first, To = last });
+        if (inPeriod == null)
+            return null;
+
+        long firstCandle = connection.ExecuteScalar<long>(
+            "SELECT MIN(OpenTime) FROM Candle WHERE SymbolId = $SymbolId AND IntervalId = $IntervalId",
+            new { SymbolId = localSymbolId, IntervalId = minute });
+
+        // 24 hours touch at most two daily candles, so twice the busiest day is never less than the
+        // highest rolling volume. The last two days from the 1h candles: the daily candle of a day that
+        // is still running does not exist yet.
+        const long twoDays = 2 * 24 * 60;
+        double busiestDay = connection.ExecuteScalar<double?>(
+            "SELECT MAX(Volume) FROM Candle WHERE SymbolId = $SymbolId AND IntervalId = $IntervalId AND OpenTime BETWEEN $From AND $To",
+            new { SymbolId = localSymbolId, IntervalId = day, From = first - twoDays, To = last }) ?? 0;
+        double lastDays = connection.ExecuteScalar<double?>(
+            "SELECT SUM(Volume) FROM Candle WHERE SymbolId = $SymbolId AND IntervalId = $IntervalId AND OpenTime BETWEEN $From AND $To",
+            new { SymbolId = localSymbolId, IntervalId = hour, From = last - twoDays, To = last }) ?? 0;
+
+        return new CandleCoverage(new CandleTime((uint)firstCandle), Math.Max(2 * busiestDay, lastDays));
+    }
+
+
+    /// <summary>
+    /// Deletes every stored candle of one symbol. Meant for a series the application calculates itself
+    /// and is about to calculate again (the barometer of the emulator), not for candles of an exchange.
+    /// In slices, so another process never waits long for the write lock. Throws when it fails: the
+    /// caller must know that something of the old series may be left.
+    /// </summary>
+    public static int DeleteCandles(Model.CryptoExchange exchange, CryptoSymbol symbol)
+    {
+        const long slice = 100_000;
+        using CandleDatabase database = new(exchange);
+        database.Open();
+        if (!TryGetLocalSymbolId(database.Connection, symbol, out int localSymbolId))
+            return 0;
+
+        int deleted = 0;
+        foreach (CryptoInterval interval in GlobalData.IntervalList)
+        {
+            while (database.Connection.ExecuteScalar<long?>(
+                "SELECT MIN(OpenTime) FROM Candle WHERE SymbolId = $SymbolId AND IntervalId = $IntervalId",
+                new { SymbolId = localSymbolId, IntervalId = interval.Id }) is long first)
+            {
+                deleted += database.Connection.Execute(
+                    "DELETE FROM Candle WHERE SymbolId = $SymbolId AND IntervalId = $IntervalId AND OpenTime < $To",
+                    new { SymbolId = localSymbolId, IntervalId = interval.Id, To = first + slice });
+            }
+        }
+        return deleted;
+    }
+
+
     /// <summary>The Meta key with the moment (UTC, round-trip format) of the last full VACUUM</summary>
     public const string LastVacuumMetaKey = "LastVacuum";
 
-    /// <summary>How long a candle file goes without a full VACUUM, see <see cref="VacuumIfDue"/></summary>
-    public static readonly TimeSpan VacuumInterval = TimeSpan.FromDays(7);
+    /// <summary>
+    /// How long a candle file goes without a full VACUUM, see <see cref="VacuumIfDue"/>. Weekly until
+    /// 27-12-2026; since then monthly, now that the candle folder lives on a much larger HDD and
+    /// reclaiming its space weekly no longer outweighs the time a VACUUM takes away from the sync.
+    /// </summary>
+    public static readonly TimeSpan VacuumInterval = TimeSpan.FromDays(30);
 
 
     /// <summary>
@@ -173,21 +262,49 @@ public partial class CandleDatabase : IDisposable
     /// it open: when an emulator, a scanner or CandleSync still uses it, the VACUUM is skipped and
     /// tried again the next time, without writing the date.
     /// </para>
+    /// <para>
+    /// Since 31-12-2026 the VACUUM does change the page size, to <see cref="PageSize"/>: not for the size of
+    /// the file but for the number of reads, on a hard disk that does about 130 of them per second.
+    /// </para>
     /// </summary>
     /// <param name="starting">Called with the file size (bytes) right before the VACUUM itself begins,
     /// so a caller can show that minutes of work are coming (a 15 GB file took 8 minutes)</param>
     /// <returns>A line for the log, or null when the VACUUM was not due</returns>
     public static string? VacuumIfDue(Model.CryptoExchange exchange, TimeSpan minimalAge, Action<long>? starting = null)
     {
+        if (!IsDue(exchange, minimalAge))
+            return null;
+        return VacuumNow(exchange, starting);
+    }
+
+
+    /// <summary>
+    /// Whether <see cref="VacuumIfDue"/> would do anything for this exchange at <paramref name="minimalAge"/>
+    /// right now: a candle file that exists and whose last VACUUM is that long ago (or never happened).
+    /// Lets a caller decide to vacuum (<see cref="VacuumNow"/>) without paying for a VACUUM it would
+    /// only skip - since 27-12-2026, CandleSync hands a due VACUUM off to its own detached process
+    /// (see <see cref="CryptoScanner.CandleSync.Program"/>) instead of running it in the sync itself,
+    /// so the next exchange in candle-sync-all.cmd does not wait for it; that detached process checks
+    /// this first so it never starts for nothing.
+    /// </summary>
+    public static bool IsDue(Model.CryptoExchange exchange, TimeSpan minimalAge)
+    {
         string dbFile = Path.Combine(ResolveCandleFolder(), exchange.Name + ".db");
         if (!File.Exists(dbFile))
-            return null;
+            return false;
 
         string? lastText = ReadMeta(exchange, LastVacuumMetaKey);
         if (DateTime.TryParse(lastText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime last)
             && DateTime.UtcNow - last < minimalAge)
-            return null;
+            return false;
+        return true;
+    }
 
+
+    /// <summary>The VACUUM itself, without the due check - see <see cref="VacuumIfDue"/>.</summary>
+    private static string? VacuumNow(Model.CryptoExchange exchange, Action<long>? starting)
+    {
+        string dbFile = Path.Combine(ResolveCandleFolder(), exchange.Name + ".db");
         Semaphore.Wait();
         try
         {
@@ -217,6 +334,8 @@ public partial class CandleDatabase : IDisposable
             starting?.Invoke(sizeBefore);
             try
             {
+                // Only possible outside WAL, and it takes effect in the VACUUM itself
+                connection.Execute($"PRAGMA page_size = {PageSize};");
                 connection.Execute("VACUUM;");
                 connection.Execute("INSERT OR REPLACE INTO Meta (Key, Value) VALUES ($Key, $Value)",
                     new { Key = LastVacuumMetaKey, Value = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) });
@@ -233,7 +352,7 @@ public partial class CandleDatabase : IDisposable
         }
         catch (Exception error)
         {
-            ScannerLog.Logger.Error(error, $"CandleDatabase.VacuumIfDue({exchange.Name})");
+            ScannerLog.Logger.Error(error, $"CandleDatabase.VacuumNow({exchange.Name})");
             return $"candles.db vacuum {exchange.Name}: FAILED - {error.Message}";
         }
         finally
@@ -280,9 +399,15 @@ public partial class CandleDatabase : IDisposable
                 // 30s is a generous safety net for edge cases (WAL checkpoint collisions, an
                 // external tool like DB Browser briefly holding a lock, exceptionally large
                 // INSERT transactions for symbols with tens of thousands of candles).
+                // page_size first: WAL writes the first page of a new file, after which the size is fixed.
+                // Without effect on a file that exists already.
+                Connection.Execute($"PRAGMA page_size = {PageSize};");
                 Connection.Execute("PRAGMA journal_mode = WAL;");
                 Connection.Execute("PRAGMA synchronous = NORMAL;");
                 Connection.Execute("PRAGMA busy_timeout = 30000;");
+                // A negative number is a size in KB
+                if (CacheMegabytes > 0)
+                    Connection.Execute($"PRAGMA cache_size = {-1024 * CacheMegabytes};");
                 return;
             }
             catch (ObjectDisposedException) when (attempt < maxAttempts)
@@ -350,6 +475,9 @@ public partial class CandleDatabase : IDisposable
 
         // page_size and auto_vacuum must be set BEFORE any table is created to take effect.
         // For a populated DB they are silently no-ops, which is fine — we never change them.
+        // Both come too late here even for a new file, Open has switched it to WAL already (found
+        // 31-12-2026). The page size is set in Open since then; auto_vacuum stays off, it would move
+        // the last pages of the file into the holes and take the candles out of key order.
         db.Connection.Execute("PRAGMA page_size = 8192;");
         db.Connection.Execute("PRAGMA auto_vacuum = INCREMENTAL;");
 
@@ -1624,13 +1752,83 @@ public partial class CandleDatabase : IDisposable
     }
 
     /// <summary>
+    /// The start of the emulator: only up to where every (symbol, interval) is synchronized, without a
+    /// single candle. A run clears the lists and reads its own period (IndicatorWarmup), the chart of a
+    /// run reads its own window and a fetch reads what it needs, so the candles that
+    /// <see cref="LoadCandlesAsync"/> brought in were thrown away unused. They cost one seek per symbol
+    /// per interval in a file of 48 GB: 52 to 123 seconds on a hard disk for Binance Perpetual (01-01-2027).
+    /// The live scanner keeps using <see cref="LoadCandlesAsync"/>, it works with those candles.
+    /// </summary>
+    public static async Task LoadSyncStateAsync()
+    {
+        await Semaphore.WaitAsync();
+        try
+        {
+            var exchange = GlobalData.ActiveExchange;
+            if (exchange == null)
+            {
+                GlobalData.AddTextToLogTab("candles.db sync state: no active exchange — skipped");
+                return;
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int loaded = 0;
+            try
+            {
+                // The same refusal of an unconverted file as in LoadCandlesAsync
+                InitializeSchema(exchange);
+
+                using var db = new CandleDatabase(exchange);
+                db.Open();
+                foreach (CryptoSymbol symbol in exchange.SymbolListName.Values.ToList())
+                {
+                    if (!symbol.QuoteData.FetchCandles || symbol.Status != 1)
+                        continue;
+
+                    // Nothing may be left of another data folder (Change database)
+                    symbol.ClearCandles();
+                    symbol.Data.ResetTrendDataAndCaches();
+
+                    if (!TryGetLocalSymbolId(db.Connection, symbol, out int localSymbolId))
+                        continue;
+                    LoadSymbolIntervals(db.Connection, localSymbolId, symbol);
+                    loaded++;
+                }
+            }
+            catch (CandleDatabaseSchemaException error)
+            {
+                GlobalData.AddErrorToLogTab($"candles.db sync state {exchange.Name}: SKIPPED — {error.Message}");
+                return;
+            }
+            catch (SqliteException error)
+            {
+                ScannerLog.Logger.Error(error, "candles.db sync state failed for " + exchange.Name);
+                GlobalData.AddErrorToLogTab($"candles.db sync state {exchange.Name}: FAILED — {error.Message}");
+                return;
+            }
+
+            GlobalData.AddTextToLogTab($"candles.db sync state {exchange.Name}: {loaded} symbols in {sw.ElapsedMilliseconds} ms (no candles loaded)");
+        }
+        finally
+        {
+            Semaphore.Release();
+        }
+    }
+
+
+    /// <summary>
     /// Upsert all candles for one symbol's intervals into the candle DB. Uses INSERT OR REPLACE
     /// inside a single transaction with a prepared statement for performance. Reads CryptoCandle
     /// raw ticks via the public Open/High/Low/Close decimal accessors — TickDecimals is preserved
     /// so the conversion is lossless.
     /// </summary>
-    public static void SaveCandlesForSymbol(SqliteConnection connection, CryptoSymbol symbol)
+    /// <param name="countAdded">Count how many candles were not in the database yet. It counts the stretch
+    /// that is written, before and after, so it only touches pages the save itself needs.</param>
+    /// <returns>The number of candles that were new, 0 without <paramref name="countAdded"/></returns>
+    public static long SaveCandlesForSymbol(SqliteConnection connection, CryptoSymbol symbol, bool countAdded = false)
     {
+        long added = 0;
+
         // Registers the name if this database has not seen it yet. Deliberately before
         // BeginTransaction — see ResolveLocalSymbolId.
         int localSymbolId = ResolveLocalSymbolId(connection, symbol);
@@ -1667,6 +1865,12 @@ public partial class CandleDatabase : IDisposable
             //int intervalId = symbolInterval.Interval.Id;
             pInterval.Value = symbolInterval.Interval.Id;
 
+            CandleTime first = default;
+            CandleTime last = default;
+            bool count = countAdded && symbolInterval.CandleList.TryGetFirstAndLastKey(out first, out last);
+            if (count)
+                added -= CountCandles(connection, tx, localSymbolId, symbolInterval.Interval.Id, first, last);
+
             symbolInterval.CandleList.Lock();
             try
             {
@@ -1685,6 +1889,9 @@ public partial class CandleDatabase : IDisposable
 
                     cmd.ExecuteNonQuery();
                 }
+
+                if (count)
+                    added += CountCandles(connection, tx, localSymbolId, symbolInterval.Interval.Id, first, last);
             }
             finally
             {
@@ -1699,6 +1906,16 @@ public partial class CandleDatabase : IDisposable
 
         tx.Commit();
 
+        return added;
+    }
+
+
+    /// <summary>The number of stored candles of one interval from <paramref name="first"/> up to and including <paramref name="last"/></summary>
+    private static long CountCandles(SqliteConnection connection, SqliteTransaction tx, int localSymbolId, int intervalId, CandleTime first, CandleTime last)
+    {
+        return connection.ExecuteScalar<long>(
+            "SELECT COUNT(*) FROM Candle WHERE SymbolId = $SymbolId AND IntervalId = $IntervalId AND OpenTime BETWEEN $First AND $Last",
+            new { SymbolId = localSymbolId, IntervalId = intervalId, First = (long)first.Minutes, Last = (long)last.Minutes }, tx);
     }
 
 
@@ -1781,7 +1998,7 @@ public partial class CandleDatabase : IDisposable
     /// serialisation explicit so we don't rely on busy_timeout races for large symbols.
     ///
     /// Returns true when every symbol was written. The emulator only marks a barometer series as
-    /// whole after that (BarometerReplay.WriteMarkers); a symbol that failed is logged and skipped
+    /// whole after that (BarometerReplay.WriteMarkers; until 29-12-2026, see BarometerSeriesMarker); a symbol that failed is logged and skipped
     /// here, which is fine for a scanner that saves again within the hour but not for a marker.
     /// </summary>
     public static async Task<bool> SaveCandlesAsync()

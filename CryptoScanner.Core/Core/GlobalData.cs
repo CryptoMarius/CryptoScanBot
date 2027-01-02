@@ -284,6 +284,13 @@ public static class GlobalData
     public static Action<CryptoPosition>? PositionDeleted { get; set; }
     public static Action? PositionDeletedAll { get; set; }
 
+    /// <summary>
+    /// Everything that happens to a position (created, filled, closed, see CryptoPositionEvent), with the
+    /// part and the order that filled when it is about a fill. Called after the position is stored.
+    /// Set by SignalRService while its server runs, so it is null in the emulator.
+    /// </summary>
+    public static Action<CryptoPosition, CryptoPositionEvent, CryptoPositionPart?, CryptoPositionStep?>? PositionChanged { get; set; }
+
     public static SignalRService? SignalRService { get; set; }
 
 

@@ -79,6 +79,42 @@ public class CandleTickDecimalsTests
     }
 
     /// <summary>
+    /// Binance took the tick size of BNB from 0.01 to 0.1 on 17-12-2026. A candle from before that day
+    /// that is written again keeps its second decimal.
+    /// </summary>
+    [TestMethod]
+    public void FitTickDecimals_PriceFinerThanTheTickSizeOfToday_KeepsItsDecimals()
+    {
+        Assert.AreEqual(2, CryptoCandle.FitTickDecimals(1, 652.3m, 655m, 650.1m, 652.34m));
+        Assert.AreEqual(2, CryptoCandle.FitTickDecimals(1, 652.34m, 655m, 650.1m, 652.3m));
+        Assert.AreEqual(2, CryptoCandle.FitTickDecimals(1, 652.3m, 655.67m, 650.1m, 652.3m));
+        Assert.AreEqual(2, CryptoCandle.FitTickDecimals(1, 652.3m, 655m, 650.12m, 652.3m));
+    }
+
+    /// <summary>
+    /// Trailing zeros are no decimals: an exchange sends 652.30000000 for 652.3.
+    /// </summary>
+    [TestMethod]
+    public void FitTickDecimals_TrailingZeros_DoNotCount()
+    {
+        Assert.AreEqual(1, CryptoCandle.FitTickDecimals(1, 652.30000000m, 655.00000000m, 650.10000000m, 652.30000000m));
+    }
+
+    /// <summary>
+    /// A price that needs more digits than an int holds still gets the most that fit.
+    /// </summary>
+    [TestMethod]
+    public void FitTickDecimals_MorePrecisionThanFits_IsStillLimited()
+    {
+        const decimal price = 87654.123456m;
+
+        byte decimals = CryptoCandle.FitTickDecimals(1, price, price, price, price);
+
+        Assert.AreEqual(4, decimals);
+        AssertStorable(decimals, price);
+    }
+
+    /// <summary>
     /// Storing the price at these decimals must not throw, and must still give the price back.
     /// </summary>
     private static void AssertStorable(byte tickDecimals, decimal price)

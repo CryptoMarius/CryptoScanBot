@@ -21,6 +21,10 @@ public class CryptoTrendData
     // NOT the candle on which the calculation was last run.
     public List<StructureEvent> StructureEvents { get; } = [];
 
+    // The level a turn up (down) has to break or just broke, see TrendIntervalBos. Null when not known.
+    public StructureTurn? TurnUp { get; set; }
+    public StructureTurn? TurnDown { get; set; }
+
     public StructureEvent? LastChoCh()
     {
         for (int i = StructureEvents.Count - 1; i >= 0; i--)
@@ -33,6 +37,39 @@ public class CryptoTrendData
     // (e.g. choch.primary and choch.primary.pullback both read TrendBosPrimary); if they
     // shared a single field the first one to fire would block the others on the same event.
     public Dictionary<string, CandleTime> LastFiredStructureEventTimes { get; } = [];
+
+    /// <summary>
+    /// Whether this strategy already fired on the last CHoCH, or on something later than it. Comparing the
+    /// two times for equality is not enough (30-12-2026):
+    /// - the oldest pivots drop out of the 500 candles window, and with that the last CHoCH can become an
+    ///   OLDER one than the one already fired;
+    /// - the swing that broke the level can still extend, which moves the event to a later candle while it
+    ///   is the same change of character. It only counts as a new one when the previous trend showed itself
+    ///   again after the fired one: a structure event in the opposite direction in between.
+    /// </summary>
+    public bool LastChoChAlreadyFired(string strategy)
+    {
+        if (!LastFiredStructureEventTimes.TryGetValue(strategy, out CandleTime firedAt))
+            return false;
+
+        for (int i = StructureEvents.Count - 1; i >= 0; i--)
+        {
+            StructureEvent last = StructureEvents[i];
+            if (last.Type != CryptoStructureEvent.ChoCh)
+                continue;
+            if (last.Time <= firedAt)
+                return true;
+
+            for (int j = i - 1; j >= 0; j--)
+            {
+                if (StructureEvents[j].TrendAfter != last.TrendAfter)
+                    return firedAt > StructureEvents[j].Time;
+            }
+            // Nothing of the opposite trend left in the window: a fired event is not known to be the same
+            return false;
+        }
+        return false;
+    }
 
     // Last confirmed ZigZag pivot — used by AllowStepIn to detect pullbacks after a signal.
     // 'H' = swing high, 'L' = swing low.
@@ -61,6 +98,20 @@ public class CryptoTrendData
         return false;
     }
 
+    /// <summary>The first BOS after the last CHoCH, the one that confirms the new trend; null when there is none yet.</summary>
+    public StructureEvent? FirstBosAfterLastChoCh()
+    {
+        StructureEvent? first = null;
+        for (int i = StructureEvents.Count - 1; i >= 0; i--)
+        {
+            if (StructureEvents[i].Type == CryptoStructureEvent.ChoCh)
+                return first;
+            if (StructureEvents[i].Type == CryptoStructureEvent.Bos)
+                first = StructureEvents[i];
+        }
+        return null;
+    }
+
     public void Reset()
     {
         Time = null;
@@ -73,6 +124,8 @@ public class CryptoTrendData
         PrevTrend = CryptoTrendIndicator.Unknown;
 
         StructureEvents.Clear();
+        TurnUp = null;
+        TurnDown = null;
         LastFiredStructureEventTimes.Clear();
 
         LastPivotType = null;

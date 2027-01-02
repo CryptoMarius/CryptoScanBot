@@ -467,9 +467,27 @@ public partial class ZigZagIndicator
 
                 if (diff1 < perc1 && diff2 < perc2)
                 {
-                    ZigZagList.Remove(p1);
-                    ZigZagList.Remove(p2);
+                    // Until 30-12-2026 the last two points always went, whatever their value, so a lower
+                    // low (or higher high) at p1 disappeared: BTC 23-04-2024 kept the low of 65900.7 and
+                    // lost the one of 65750.0 four hours later. Now the two points of the SMALLEST move
+                    // go: the points on both sides of it are at least as extreme, so no high or low is lost.
+                    //ZigZagList.Remove(p1);
+                    //ZigZagList.Remove(p2);
+
+                    // The move after p1 is smaller still, so that one has to go first. It is up next, or -
+                    // when it ends in the last point, which can still move - as soon as a new point follows.
+                    if (diff1 <= diff2 && Math.Abs(ZigZagList[index + 1].Value - value1) < diff1)
+                    {
+                        index++;
+                        continue;
+                    }
+
+                    // Equal moves: p1 and p3 have the same value, keep the oldest as before
+                    ZigZagList.RemoveRange(diff1 <= diff2 ? index - 1 : index - 2, 2);
                     recalculate = true;
+
+                    // The points around the gap are neighbours now, look at them again
+                    index = Math.Max(2, index - 2);
                 }
                 else index++;
             }
@@ -512,6 +530,25 @@ public partial class ZigZagIndicator
     }
 
 
+    /// <summary>
+    /// The version of the rules that decide which points the ZigZag has. Raise it with every change that
+    /// gives other points on the same candles: the emulator stores it with the state of a run, and replays
+    /// a run that uses the trend or the zones from its start instead of extending it over two sets of rules.
+    /// 1 = until 30-12-2026 (states without a version), 2 = since 31-12-2026: the smallest move goes first
+    /// in OptimizeList, and <see cref="HighComesFirst"/>. 3 = since 31-12-2026, later that day: five or more
+    /// equal highs (lows) in a row are a high (low) as well.
+    /// </summary>
+    //public const int RuleVersion = 2;
+    public const int RuleVersion = 3;
+
+
+    /// <summary>
+    /// The order of the high and the low of one candle that is both, see <see cref="Calculate"/>.
+    /// RebuildPivots has to find the pivots in the same order.
+    /// </summary>
+    private static bool HighComesFirst(CryptoCandle candle) => candle.Close < candle.Open;
+
+
     public void Calculate(CryptoCandle candle, bool batchProcess)
     {
         CandleCount++;
@@ -531,8 +568,23 @@ public partial class ZigZagIndicator
             // only then put the edge marker back. batchProcess now only defers that last step,
             // which is what it was meant to do - it was never meant to change the outcome.
             RemoveDummyPoints();
-            CheckNewLow(true, 5, false);
-            CheckNewHigh(true, 5, false);
+            // One candle can be both a high and a low, and then the order decides what the ZigZag looks
+            // like. Until 31-12-2026 the low always came first, so a candle that made its high first and
+            // fell from there gave a low and a high too many (TAO 3m, 30-12-2026 11:15: high 162.30,
+            // then low 159.44, then on down to 154.75). A candle does not tell which came first; its
+            // direction is the best guess: down = first the high, up (or flat) = first the low.
+            //CheckNewLow(true, 5, false);
+            //CheckNewHigh(true, 5, false);
+            if (HighComesFirst(ZigZagLanceBeggs.queue[5]))
+            {
+                CheckNewHigh(true, 5, false);
+                CheckNewLow(true, 5, false);
+            }
+            else
+            {
+                CheckNewLow(true, 5, false);
+                CheckNewHigh(true, 5, false);
+            }
             OptimizeList();
             if (!batchProcess)
                 TryAddDummyPoints();

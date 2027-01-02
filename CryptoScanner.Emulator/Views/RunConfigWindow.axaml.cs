@@ -37,9 +37,6 @@ public partial class RunConfigWindow : Window
     {
         InitializeComponent();
 
-        // A hover hint per column header, like the grids of the Results tab.
-        Helpers.ColumnHints.Apply(SymbolsGrid, Helpers.ColumnHints.Symbols);
-
         ViewModel = new RunConfigViewModel();
         DataContext = ViewModel;
     }
@@ -52,18 +49,19 @@ public partial class RunConfigWindow : Window
     /// EmulatorRerunQueue.LoadRunAsConfig); an Id to keep editing that same row (opened from the Pending
     /// runs context menu). <paramref name="settingsJson"/> is kept and stored as-is on Save as
     /// draft/Hold/Queue - not reapplied to the live session.
+    /// <para>
+    /// <paramref name="initial"/>'s own symbols and base interval are not taken over (29-12-2026): this
+    /// window no longer offers either, every run always replays the full coin universe at 1m.
+    /// </para>
     /// </summary>
     public RunConfigWindow(EmulatorRunConfig initial, string? settingsJson, int? existingRunId) : this()
     {
         _existingRunId = existingRunId;
         _initialSettingsJson = settingsJson;
 
-        ViewModel.Label = initial.Label;
+        ViewModel.Description = initial.Description;
         ViewModel.FromDate = initial.FromDate == default ? ViewModel.FromDate : initial.FromDate;
         ViewModel.ToDate = initial.ToDate == default ? ViewModel.ToDate : initial.ToDate;
-        if (ViewModel.BaseIntervals.Contains(initial.BaseInterval))
-            ViewModel.SelectedBaseInterval = initial.BaseInterval;
-        ViewModel.SelectSymbols(initial.Symbols);
     }
 
 
@@ -115,8 +113,8 @@ public partial class RunConfigWindow : Window
         string configJson = System.Text.Json.JsonSerializer.Serialize(config);
         try
         {
-            int id = EmulatorDb.SavePreparedRun(_existingRunId, config.Label, configJson, settingsJson, result, priority);
-            GlobalData.AddTextToLogTab($"Run #{id} \"{config.Label}\" saved as {result}");
+            int id = EmulatorDb.SavePreparedRun(_existingRunId, config.Description, configJson, settingsJson, result, priority);
+            GlobalData.AddTextToLogTab($"Run #{id} \"{config.Description}\" saved as {result}");
         }
         catch (Exception ex)
         {

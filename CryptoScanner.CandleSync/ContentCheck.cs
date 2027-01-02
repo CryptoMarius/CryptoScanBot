@@ -3,6 +3,7 @@ using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Enums;
 using CryptoScanner.Core.Exchange;
 using CryptoScanner.Core.Model;
+using CryptoScanner.Emulator.Engine;
 
 using Microsoft.Data.Sqlite;
 
@@ -26,6 +27,10 @@ namespace CryptoScanner.CandleSync;
 /// The flat runs of an hour or more of the reference symbols are looked up as well. When the exchange has
 /// trades at the start of such a run, every flat row of that run is removed (only flat rows, nothing it
 /// received): the run becomes a hole again, and the repair round of the next run asks it page by page.
+/// </para>
+/// <para>
+/// Since 02-01-2027 a candle with prices that lost decimals is replaced as well (<see cref="CandleRounding"/>), although
+/// it is far within the tolerance. Those are counted apart: nothing was wrong enough to matter for a run.
 /// </para>
 /// </summary>
 internal static class ContentCheck
@@ -139,7 +144,7 @@ internal static class ContentCheck
         }
 
         GlobalData.AddTextToLogTab($"CandleSync: content check {result.Symbols} symbol(s), {result.Pages} page(s), {result.Compared:N0} candle(s) compared: " +
-            $"{result.Missing:N0} missing, {result.FlatButTraded:N0} flat with a trade, {result.Different:N0} different, {result.Corrected:N0} corrected, " +
+            $"{result.Missing:N0} missing, {result.FlatButTraded:N0} flat with a trade, {result.Different:N0} different, {result.Corrected:N0} corrected, {result.Rounded:N0} too coarse and replaced, " +
             $"{result.Extra:N0} the exchange does not have; 1h {result.HourDifferent} of {result.HourChecked} different; " +
             $"{result.FlatRuns.Count} flat run(s) of {FlatRunMinutes}+ minutes, {result.FlatRemoved:N0} flat minute(s) removed");
         return result;
@@ -157,7 +162,7 @@ internal static class ContentCheck
     /// <summary>
     /// Asks one page and lays it next to the database. Returns the first minute that was corrected, if any.
     /// </summary>
-    private static async Task<long?> ComparePageAsync(SqliteConnection connection, ICandle candleApi, IDisposable client, CryptoSymbol symbol,
+    internal static async Task<long?> ComparePageAsync(SqliteConnection connection, ICandle candleApi, IDisposable client, CryptoSymbol symbol,
         long symbolId, long pageFrom, long pageTo, ContentResult result)
     {
         CryptoInterval interval1m = GlobalData.IntervalList[0];
@@ -175,6 +180,8 @@ internal static class ContentCheck
 
             Dictionary<long, StoredCandle> stored = ReadStored(connection, symbolId, interval1m.Id, pageFrom, pageTo);
             HashSet<long> exchangeMinutes = [];
+            Dictionary<long, decimal> closes = [];
+            long rounded = 0;
             long? firstCorrected = null;
             foreach (CandleTime key in symbolInterval.CandleList.Keys.ToList())
             {
@@ -186,6 +193,7 @@ internal static class ContentCheck
                     continue;
                 }
                 exchangeMinutes.Add(minute);
+                closes[minute] = candle.Close;
                 result.Compared++;
 
                 string? kind = null;
@@ -209,6 +217,14 @@ internal static class ContentCheck
                         kind = "different";
                         result.Different++;
                     }
+                    else if (CandleRounding.IsRoundedCandle((row.Open, row.High, row.Low, row.Close), (candle.Open, candle.High, candle.Low, candle.Close)))
+                    {
+                        // Stays in the list, so it is saved; no finding, the report only counts these
+                        rounded++;
+                        if (!firstCorrected.HasValue || minute < firstCorrected.Value)
+                            firstCorrected = minute;
+                        continue;
+                    }
                 }
 
                 if (kind == null)
@@ -231,11 +247,43 @@ internal static class ContentCheck
 
             // A real candle with volume the exchange does not have, in a page that was not full: only counted
             if (count < ExchangeBase.ExchangeOptions.CandleLimit)
-                result.Extra += stored.Count(p => !exchangeMinutes.Contains(p.Key) && !p.Value.IsFilled && p.Value.Volume > 0);
+            {
+                // Not the last minute (since 02-01-2027): BloFin leaves that one out of every page, so none of its days was ever accepted
+                //result.Extra += stored.Count(p => !exchangeMinutes.Contains(p.Key) && !p.Value.IsFilled && p.Value.Volume > 0);
+                result.Extra += stored.Count(p => p.Key != pageTo && !exchangeMinutes.Contains(p.Key) && !p.Value.IsFilled && p.Value.Volume > 0);
+            }
 
+            // The flat minutes the exchange does not send hold the close of the minute before them, rounded just as well
+            foreach ((long minute, StoredCandle row) in stored.Where(p => p.Value.IsFilled && !exchangeMinutes.Contains(p.Key)).OrderBy(p => p.Key))
+            {
+                if (!closes.TryGetValue(minute - 1, out decimal close))
+                    continue;
+                closes[minute] = row.Close;
+                if (!CandleRounding.IsRounded(row.Close, close))
+                    continue;
+                closes[minute] = close;
+                CandleTime openTime = new((uint)minute);
+                symbolInterval.CandleList.Add(openTime, new CryptoCandle
+                {
+                    OpenTime = openTime,
+                    TickDecimals = CryptoCandle.FitTickDecimals(symbol.PriceDecimals, close, close, close, close),
+                    Open = close,
+                    High = close,
+                    Low = close,
+                    Close = close,
+                    Volume = 0,
+                    IsFilled = true,
+                });
+                rounded++;
+                if (!firstCorrected.HasValue || minute < firstCorrected.Value)
+                    firstCorrected = minute;
+            }
+
+            result.Rounded += rounded;
             if (symbolInterval.CandleList.Count > 0)
             {
-                result.Corrected += symbolInterval.CandleList.Count;
+                //result.Corrected += symbolInterval.CandleList.Count;
+                result.Corrected += symbolInterval.CandleList.Count - rounded;
                 CandleDatabase.SaveCandlesForSymbolInterval(connection, symbol, symbolInterval);
             }
 
@@ -424,6 +472,8 @@ internal sealed class ContentResult
     public long Different { get; set; }
     /// <summary>Candles replaced by the exchange's</summary>
     public long Corrected { get; set; }
+    /// <summary>Candles that got the decimals back they had lost; not part of <see cref="Corrected"/></summary>
+    public long Rounded { get; set; }
     /// <summary>Received candles with volume the exchange does not have (a page that was not full); only counted</summary>
     public long Extra { get; set; }
     public int HourChecked { get; set; }

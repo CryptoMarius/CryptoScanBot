@@ -396,11 +396,29 @@ public class EmulatorTradingConfig
 public class EmulatorQueueEntry
 {
     /// <summary>Optional free-form label; used as part of the run label in the Results tab.</summary>
-    public string Label { get; set; } = "";
+    public string Description { get; set; } = "";
+
+    /// <summary>
+    /// The name of <see cref="Description"/> until 02-01-2027. Only read, never written: queue files, run
+    /// configurations and stored runs from before that date say "Label". A Description in the same object wins.
+    /// </summary>
+    public string? Label
+    {
+        set
+        {
+            if (string.IsNullOrEmpty(Description))
+                Description = value ?? "";
+        }
+    }
 
     /// <summary>
     /// When set, this entry only runs for the named algorithm
     /// When empty/null, the entry runs for every selected algorithm.
+    /// <para>
+    /// Several names separated by a comma ("stobb, storsi.multi") trade together in one run, on both
+    /// sides (02-01-2027). Another strategy per side goes in <see cref="EmulatorSideConfig.Strategy"/>
+    /// of <see cref="Long"/> and <see cref="Short"/>, which wins for that side.
+    /// </para>
     /// </summary>
     public string? Algorithm { get; set; }
 
@@ -426,6 +444,22 @@ public class EmulatorQueueEntry
     public List<string>? AcceptedSourceDifferences { get; set; }
 
     /// <summary>
+    /// The base configuration this entry starts from: the name of a file in the Base folder of the
+    /// queue, without ".json" (<see cref="EmulatorQueueBase"/>). The base is laid over the defaults of
+    /// the code and this entry over the base, so the entry only names what is different. Omitted = the
+    /// defaults of the code, as before. Cannot be combined with <see cref="SettingsFromRun"/>, which
+    /// is another starting point.
+    /// </summary>
+    public string? Base { get; set; }
+
+    /// <summary>
+    /// The base configuration named by <see cref="Base"/>, read by <see cref="EmulatorQueueBase.Resolve"/>
+    /// before the batch starts. Never in a queue file.
+    /// </summary>
+    [JsonIgnore]
+    public EmulatorQueueEntry? BaseEntry { get; set; }
+
+    /// <summary>
     /// The run whose stored settings are the starting point of this entry, as "Session1/1951" (a
     /// session folder next to this one) or "1951" (a run of this session). Without it an entry starts
     /// from the defaults of the code (<see cref="QueueBaseline"/>); with it the signal and trading
@@ -445,6 +479,10 @@ public class EmulatorQueueEntry
     /// (25-11-2026). Nothing is deleted when the repeat was stopped, failed, or was skipped as a
     /// duplicate. Written by the "Run again" choice of the Results tab; a hand-written entry with
     /// only <see cref="SettingsFromRun"/> leaves its source run alone.
+    /// <para>
+    /// Not used since 01-01-2027: "Run again" replays a run on its own row and nothing is deleted any
+    /// more. Only still here so an older queue file can be read.
+    /// </para>
     /// </summary>
     public int? ReplacesRun { get; set; }
 
@@ -452,7 +490,7 @@ public class EmulatorQueueEntry
     /// The run of this session that this entry EXTENDS: it goes on from the state that run stored at
     /// its end, up to <see cref="ToDate"/>, and the run row is completed with the new period instead of
     /// a new run being made (12-12-2026). Written by the "Extend to…" choice of the Results tab, with
-    /// <see cref="SettingsFromRun"/> on the same run and the coins, base interval, barometer and funding
+    /// <see cref="SettingsFromRun"/> on the same run and the base interval, barometer and funding
     /// of its run configuration. A setting that the run had and this build no longer has, or the other
     /// way round, is only logged.
     /// </summary>
@@ -462,6 +500,10 @@ public class EmulatorQueueEntry
     /// The symbols this run replays, in place of the symbol list of the run configuration. Null or
     /// empty keeps the list of the run configuration. <see cref="ExcludeSymbols"/> still applies on
     /// top. A symbol without candles in the database simply produces nothing.
+    /// <para>
+    /// Retired on 29-12-2026: a run always replays the whole exchange. Only here so an entry that still
+    /// has the key is refused (SignalGridExpander.Validate) instead of silently running on other coins.
+    /// </para>
     /// </summary>
     public List<string>? Symbols { get; set; }
 
@@ -517,6 +559,9 @@ public class EmulatorQueueEntry
     /// The symbol list is part of the run configuration that is hashed for the duplicate check, so a
     /// run with symbols left out never counts as a repeat of the same entry with all of them.
     /// </para>
+    /// <para>
+    /// Retired on 29-12-2026 together with <see cref="Symbols"/>; refused, not read.
+    /// </para>
     /// </summary>
     public List<string>? ExcludeSymbols { get; set; }
 
@@ -546,6 +591,14 @@ public class EmulatorQueueEntry
     /// </para>
     /// </summary>
     public double? MinimalVolume { get; set; }
+
+    /// <summary>
+    /// The quote coins this run trades on, e.g. ["USDT"]: these are switched on for the run and every
+    /// other one off, whatever the session has. Belongs in the base configuration, where every entry
+    /// gets it from. Null or omitted (also in the base) leaves the switches of the session.
+    /// See <see cref="QueueQuotes"/>.
+    /// </summary>
+    public List<string>? Quotes { get; set; }
 
     /// <summary>
     /// Runs the trade half of every minute serially (true) or the whole pipeline in parallel (false),

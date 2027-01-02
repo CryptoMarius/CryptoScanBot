@@ -14,6 +14,7 @@ using Dapper;
 using Dapper.Contrib.Extensions;
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace CryptoScanner.Emulator.Engine;
 
@@ -178,6 +179,13 @@ public static partial class EmulatorDb
             database.Connection.Execute("update EmulatorRun set Result = @result, FinishedAt = @now where Id = @id",
                 new { result = InterruptedSavedPrefix + savedUpTo, now = DateTime.UtcNow, id = run.Id });
             GlobalData.AddTextToLogTab($"Run #{run.Id} stopped: kept as saved up to {savedUpTo}, the next start of the queue takes it up again from there");
+
+            // Put it straight back on "queued" itself, to its own original end date (Marius, 27-12-2026:
+            // a Stop must never mean starting over). The run's own ConfigJson still holds that end date -
+            // nothing overwrites it except an Extend or a completed continuation - so it is read from there.
+            if (JsonNode.Parse(run.ConfigJson ?? "{}") is JsonObject configObject
+                && configObject["ToDate"] is JsonValue toDateValue && toDateValue.TryGetValue(out DateTime toDate))
+                RequeueInterrupted(run.Id, toDate);
         }
         else if (run != null)
         {
@@ -280,7 +288,12 @@ public static partial class EmulatorDb
             using var database = new CryptoDatabase();
             database.Open();
 
-            List<int> ids = database.Connection.Query<int>("select Id from EmulatorRun where FinishedAt is null").AsList();
+            //List<int> ids = database.Connection.Query<int>("select Id from EmulatorRun where FinishedAt is null").AsList();
+            // Without the prepared rows (30-12-2026): the loop reads the whole row, megabytes for an
+            // extended run, only to skip it - and there can be a thousand of them waiting
+            List<int> ids = database.Connection.Query<int>(
+                "select Id from EmulatorRun where FinishedAt is null and (Result is null or Result not in @pending)",
+                new { pending = PendingResults }).AsList();
             int marked = 0;
             foreach (int id in ids)
             {
@@ -428,6 +441,74 @@ public static partial class EmulatorDb
         else
             database.Connection.Execute("update EmulatorRun set Result = @result where Id = @id",
                 new { result, id = runId });
+    }
+
+
+    /// <summary>
+    /// <see cref="SetQueueStatus"/> for a whole selection (30-12-2026), over one connection. With a
+    /// <paramref name="firstPriority"/> the rows get that priority and up, in the order given; null
+    /// leaves the priorities alone. Returns how many rows changed.
+    /// <para>
+    /// Only rows that are still prepared (draft/hold/queued) change: this runs beside the queue, which
+    /// may have started one of them in the meantime. Each row is its own transaction on purpose: SQLite
+    /// rewrites the whole row, a megabyte or more with its positions, and one transaction over a large
+    /// selection would keep the write lock longer than a running replay waits for it (busy_timeout).
+    /// </para>
+    /// </summary>
+    public static int SetQueueStatuses(IReadOnlyList<int> runIds, string result, int? firstPriority)
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        int changed = 0;
+        for (int i = 0; i < runIds.Count; i++)
+        {
+            if (firstPriority is int first)
+                changed += database.Connection.Execute(
+                    "update EmulatorRun set Result = @result, QueuePriority = @p where Id = @id and Result in @pending",
+                    new { result, p = first + i, id = runIds[i], pending = PendingResults });
+            else
+                changed += database.Connection.Execute(
+                    "update EmulatorRun set Result = @result where Id = @id and Result in @pending and Result <> @result",
+                    new { result, id = runIds[i], pending = PendingResults });
+        }
+        return changed;
+    }
+
+
+    /// <summary>
+    /// Puts a queued run on hold when it turns out it cannot go on from its stored state, so the queue
+    /// does not pick the same row again and again. A row that is not queued is left alone.
+    /// </summary>
+    internal static void HoldIfQueued(int runId)
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        database.Connection.Execute("update EmulatorRun set Result = @hold where Id = @runId and Result = @queued",
+            new { hold = HoldResult, runId, queued = QueuedResult });
+    }
+
+
+    /// <summary>
+    /// Queues an existing run on its own row with a new end date ("Extend to…", 30-12-2026): the part of
+    /// <see cref="SavePreparedRun"/> an extension needs, in one update. The settings and the coins stay
+    /// the same, so the settings snapshot and the derived columns are not written again.
+    /// </summary>
+    internal static void QueueExistingRun(CryptoDatabase database, int runId, EmulatorRunConfig config, string configJson, int priority)
+    {
+        database.Connection.Execute(
+            "update EmulatorRun set StartedAt = @startedAt, Label = @label, FromDate = @fromDate, ToDate = @toDate, " +
+            "ConfigJson = @configJson, Result = @result, QueuePriority = @priority, FinishedAt = null where Id = @runId",
+            new
+            {
+                startedAt = DateTime.UtcNow,
+                label = config.Description,
+                fromDate = config.FromDate,
+                toDate = config.ToDate,
+                configJson = JsonCompact.Flatten(configJson) ?? "",
+                result = QueuedResult,
+                priority,
+                runId,
+            });
     }
 
 
@@ -1235,10 +1316,14 @@ public static partial class EmulatorDb
         // going, and that run lost its numbers with no way back. One run without a digest is
         // enough to leave everything alone - the point of the check is not to lose data, and
         // clearing "all but that one" would only hide the problem.
+        // From the positions to the runs since 30-12-2026: comparing the digest with '' reads it, and
+        // doing that for every run took 92 seconds with 3.350 runs. Only the runs that still have
+        // positions matter, and that is seldom more than the last one.
         int unprotected = database.Connection.ExecuteScalar<int>(
             "select count(*) from EmulatorRun r " +
             "where (r.PositionDigestJson is null or r.PositionDigestJson = '') " +
-            "  and exists (select 1 from Position p where p.EmulatorRunId = r.Id)");
+            //"  and exists (select 1 from Position p where p.EmulatorRunId = r.Id)");
+            "  and r.Id in (select p.EmulatorRunId from Position p where p.EmulatorRunId is not null)");
         if (unprotected > 0)
             return new PurgeResult(false, unprotected);
 
@@ -1350,7 +1435,7 @@ public static partial class EmulatorDb
     /// Updates the free-text Label (remark) of one run. Used by the Results tab's "Edit label…" action so
     /// a run can be annotated or renamed after the fact. Only the Label column is touched.
     /// </summary>
-    public static void UpdateLabel(int runId, string label)
+    public static void UpdateDescription(int runId, string label)
     {
         using var database = new CryptoDatabase();
         database.Open();
@@ -1374,30 +1459,7 @@ public static partial class EmulatorDb
         {
             foreach (int runId in runIds)
             {
-                // Orders and Trades are linked via PositionStep.OrderId (the exchange order id).
-                // They must be removed before the steps themselves are deleted.
-                database.Connection.Execute(
-                    "delete from [Trade] where OrderId in (select OrderId from PositionStep where PositionId in (select Id from Position where EmulatorRunId = @id) union select Order2Id from PositionStep where Order2Id is not null and PositionId in (select Id from Position where EmulatorRunId = @id))",
-                    new { id = runId }, transaction);
-                database.Connection.Execute(
-                    "delete from [Order] where OrderId in (select OrderId from PositionStep where PositionId in (select Id from Position where EmulatorRunId = @id) union select Order2Id from PositionStep where Order2Id is not null and PositionId in (select Id from Position where EmulatorRunId = @id))",
-                    new { id = runId }, transaction);
-                database.Connection.Execute(
-                    "delete from PositionStep where PositionId in (select Id from Position where EmulatorRunId = @id)",
-                    new { id = runId }, transaction);
-                database.Connection.Execute(
-                    "delete from PositionPart where PositionId in (select Id from Position where EmulatorRunId = @id)",
-                    new { id = runId }, transaction);
-                database.Connection.Execute(
-                    "delete from Position where EmulatorRunId = @id", new { id = runId }, transaction);
-                database.Connection.Execute(
-                    "delete from Signal where EmulatorRunId = @id", new { id = runId }, transaction);
-                database.Connection.Execute(
-                    "delete from Zone where EmulatorRunId = @id", new { id = runId }, transaction);
-                database.Connection.Execute(
-                    "delete from AssetSnapshot where EmulatorRunId = @id", new { id = runId }, transaction);
-                database.Connection.Execute(
-                    "delete from AssetAdjustment where EmulatorRunId = @id", new { id = runId }, transaction);
+                DeleteRunData(database, runId, transaction);
                 database.Connection.Execute(
                     "delete from EmulatorRun where Id = @id", new { id = runId }, transaction);
             }
@@ -1408,6 +1470,51 @@ public static partial class EmulatorDb
             transaction.Rollback();
             throw;
         }
+    }
+
+
+    /// <summary>
+    /// Deletes everything a run left behind, but not its row: a run that is replayed from the beginning
+    /// on its own row ("Run again", 01-01-2027) may not find positions, zones or a state of last time.
+    /// </summary>
+    internal static void ClearRunData(int runId)
+    {
+        using var database = new CryptoDatabase();
+        database.Open();
+        using var transaction = database.BeginTransaction();
+        DeleteRunData(database, runId, transaction);
+        transaction.Commit();
+    }
+
+
+    private static void DeleteRunData(CryptoDatabase database, int runId, System.Data.IDbTransaction transaction)
+    {
+        // Orders and Trades are linked via PositionStep.OrderId (the exchange order id).
+        // They must be removed before the steps themselves are deleted.
+        database.Connection.Execute(
+            "delete from [Trade] where OrderId in (select OrderId from PositionStep where PositionId in (select Id from Position where EmulatorRunId = @id) union select Order2Id from PositionStep where Order2Id is not null and PositionId in (select Id from Position where EmulatorRunId = @id))",
+            new { id = runId }, transaction);
+        database.Connection.Execute(
+            "delete from [Order] where OrderId in (select OrderId from PositionStep where PositionId in (select Id from Position where EmulatorRunId = @id) union select Order2Id from PositionStep where Order2Id is not null and PositionId in (select Id from Position where EmulatorRunId = @id))",
+            new { id = runId }, transaction);
+        database.Connection.Execute(
+            "delete from PositionStep where PositionId in (select Id from Position where EmulatorRunId = @id)",
+            new { id = runId }, transaction);
+        database.Connection.Execute(
+            "delete from PositionPart where PositionId in (select Id from Position where EmulatorRunId = @id)",
+            new { id = runId }, transaction);
+        database.Connection.Execute(
+            "delete from Position where EmulatorRunId = @id", new { id = runId }, transaction);
+        database.Connection.Execute(
+            "delete from Signal where EmulatorRunId = @id", new { id = runId }, transaction);
+        database.Connection.Execute(
+            "delete from Zone where EmulatorRunId = @id", new { id = runId }, transaction);
+        database.Connection.Execute(
+            "delete from AssetSnapshot where EmulatorRunId = @id", new { id = runId }, transaction);
+        database.Connection.Execute(
+            "delete from AssetAdjustment where EmulatorRunId = @id", new { id = runId }, transaction);
+        database.Connection.Execute(
+            "delete from EmulatorRunState where RunId = @id", new { id = runId }, transaction);
     }
 
 
@@ -1455,6 +1562,7 @@ public static partial class EmulatorDb
             // all the same - and nothing else would ever remove them.
             database.Connection.Execute(
                 "delete from AssetAdjustment where EmulatorRunId is null", transaction: transaction);
+            database.Connection.Execute("delete from EmulatorRunState", transaction: transaction);
             database.Connection.Execute("delete from EmulatorRun", transaction: transaction);
 
             // Reset the auto-increment counters so the next run starts at id 1 again.

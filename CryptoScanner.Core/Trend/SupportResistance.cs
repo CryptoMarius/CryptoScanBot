@@ -65,7 +65,7 @@ public sealed class SupportResistanceLevel
     /// <summary>The candle of the oldest pivot in the level, where its zone starts.</summary>
     public int FirstIndex { get; internal set; }
 
-    /// <summary>The candle of the newest pivot in the level: how fresh it is (see <see cref="SupportResistance.ZonesAroundPrice"/>).</summary>
+    /// <summary>The candle of the newest pivot in the level: how fresh it is.</summary>
     public int LastIndex { get; internal set; }
 
     // Walk state: which side of the level the price is on (+1 above, -1 under), and a running break
@@ -127,7 +127,8 @@ public sealed class SupportResistanceLine
 
 
 /// <summary>One breakout or flip, at the close of candle <see cref="Index"/>. Touches is the number of
-/// pivots in a horizontal level, and 2 for a sloped line (the two pivots it runs through).</summary>
+/// pivots in a horizontal level, and 2 for a sloped line (the two pivots it runs through). Cancel is the
+/// price a close may not go back through: beyond it the breakout or flip has failed.</summary>
 /// <summary>
 /// A block drawn on the chart: one or more levels whose zones overlap, merged into one
 /// (see <see cref="SupportResistance.Zones"/>). Only for drawing.
@@ -144,7 +145,8 @@ public readonly record struct SupportResistanceEvent(
     CandleTime Time,
     double Level,
     double Stop,
-    int Touches);
+    int Touches,
+    double Cancel);
 
 
 /// <summary>What a scan found: every event on the way, and the levels and lines as they stand at the end.</summary>
@@ -170,6 +172,12 @@ public sealed class SupportResistanceResult
 /// one, change the other. Everything is causal: a pivot counts from the candle that confirms it
 /// (PivotRight candles later) and every decision at candle i uses nothing after i, so the scanner and
 /// the emulator see exactly what a live scanner would have seen.
+/// </para>
+/// <para>
+/// Since 31-12-2026 the scanner itself (<see cref="SupportResistancePivots.ZigZag"/>, the default) looks for
+/// its horizontal breakouts and flips on the zones of <see cref="SupportResistanceZones"/>, the ones the chart
+/// draws. The clustered levels are only left for the comparison with the measurement
+/// (<see cref="SupportResistancePivots.Fractal"/>); the sloped lines did not change.
 /// </para>
 /// </summary>
 public static class SupportResistance
@@ -218,9 +226,6 @@ public static class SupportResistance
     /// of them on HBARUSDT 12h into one block of 22% labelled "38x".
     /// </summary>
     public const double MinZoneHeightAtr = 0.25;
-
-    /// <summary>How many zones <see cref="ZonesAroundPrice"/> keeps on each side of the price.</summary>
-    public const int ZonesPerSide = 2;
 
     private readonly record struct Pivot(int Confirm, int Index, double Price, int Kind);
 
@@ -331,6 +336,8 @@ public static class SupportResistance
     /// at least two per level. A port of levels_at() in sr_context_positions.py, the measurement the
     /// short filter comes from (SupportResistanceTests holds the two together). Unlike the levels of
     /// <see cref="Scan"/> these are rebuilt for this very candle, not at the last new pivot.
+    /// The short filter itself works with <see cref="SupportResistanceZones"/> since 31-12-2026; this is only
+    /// left for the comparison with the measurement.
     /// </summary>
     public static List<(double Price, int Touches)> CurrentLevels(IReadOnlyList<CryptoCandle> candles, out double atr,
         Parameters? parameters = null)
@@ -410,8 +417,9 @@ public static class SupportResistance
     /// highest top, adds up the touches, starts at the oldest pivot, and its price is the average
     /// of the levels weighted by their touches. Sorted from low to high.
     /// </summary>
-    /// <remarks>No longer drawn since 08-11-2026, see <see cref="ZonesAroundPrice"/>: the merging
-    /// chained neighbouring levels into one block nobody could read.</remarks>
+    /// <remarks>No longer drawn since 08-11-2026, the merging
+    /// chained neighbouring levels into one block nobody could read. Since 31-12-2026 the chart draws
+    /// <see cref="SupportResistanceZones"/>.</remarks>
     public static List<SupportResistanceZone> Zones(IEnumerable<SupportResistanceLevel> levels)
     {
         List<SupportResistanceZone> result = [];
@@ -431,51 +439,6 @@ public static class SupportResistance
                 weighted = level.Price * level.Touches;
                 result.Add(new SupportResistanceZone(level.Low, level.High, level.Price, level.Touches, level.FirstIndex));
             }
-        }
-        return result;
-    }
-
-
-    /// <summary>
-    /// The zones for the chart since 08-11-2026: per side of <paramref name="price"/> the
-    /// <paramref name="perSide"/> strongest levels, each as its own zone, nothing merged.
-    /// <para>
-    /// A zone at or under the price (its bottom at or below it, so also one the price stands in) is
-    /// support, one above it is resistance. A level is built from tops and bottoms together: a broken
-    /// resistance under the price is support now (role reversal), so where it came from does not
-    /// decide the side, only where it lies.
-    /// </para>
-    /// <para>
-    /// Strength is the number of pivots times how fresh the level is: exp(-2 * age / LevelLookback),
-    /// with age the candles since its newest pivot. A level touched again recently counts fully, one
-    /// last touched at the edge of the lookback for about 14%. Both after Chung and Bellotti (2021):
-    /// more earlier bounces make a bounce more likely, and that likelihood fades with time. Of two
-    /// overlapping zones on one side only the stronger is kept.
-    /// </para>
-    /// </summary>
-    public static List<SupportResistanceZone> ZonesAroundPrice(IEnumerable<SupportResistanceLevel> levels, double price,
-        int lastIndex, int perSide = ZonesPerSide, Parameters? parameters = null)
-    {
-        Parameters p = parameters ?? Default;
-        double Score(SupportResistanceLevel level)
-            => level.Touches * Math.Exp(-2.0 * Math.Max(0, lastIndex - level.LastIndex) / Math.Max(1, p.LevelLookback));
-
-        List<SupportResistanceZone> result = [];
-        foreach (bool support in (bool[])[true, false])
-        {
-            List<SupportResistanceLevel> chosen = [];
-            foreach (SupportResistanceLevel level in levels
-                .Where(l => (l.Low <= price) == support)
-                .OrderByDescending(Score))
-            {
-                if (chosen.Count >= perSide)
-                    break;
-                if (chosen.Any(c => level.Low <= c.High && level.High >= c.Low))
-                    continue;
-                chosen.Add(level);
-            }
-            foreach (SupportResistanceLevel level in chosen.OrderBy(l => l.Price))
-                result.Add(new SupportResistanceZone(level.Low, level.High, level.Price, level.Touches, level.FirstIndex, support));
         }
         return result;
     }
@@ -540,9 +503,10 @@ public static class SupportResistance
     {
         Parameters p = parameters ?? Default;
         int n = candles.Count;
-        double[] high = new double[n], low = new double[n], close = new double[n];
+        double[] open = new double[n], high = new double[n], low = new double[n], close = new double[n];
         for (int i = 0; i < n; i++)
         {
+            open[i] = (double)candles[i].Open;
             high[i] = (double)candles[i].High;
             low[i] = (double)candles[i].Low;
             close[i] = (double)candles[i].Close;
@@ -571,10 +535,92 @@ public static class SupportResistance
             indexByTime[candles[i].OpenTime] = i;
         (int Count, CandleTime Time1, double Value1, CandleTime Time2, double Value2) signature = default;
         (int Index, double Price) lastTop = (-1, 0), lastBottom = (-1, 0);
+        // The scanner's own source works with the zones, which can only change when the price has turned
+        bool[] turnCompleted = useZigZag ? SupportResistanceZones.TurnCompleted(high, low, atr) : [];
 
-        void Add(SupportResistanceKind kind, SupportResistanceEventType type, int side, int i, double level, double stop, int touches = 2)
+        void Add(SupportResistanceKind kind, SupportResistanceEventType type, int side, int i, double level, double stop, int touches = 2,
+            double? cancel = null)
             => result.Events.Add(new SupportResistanceEvent(kind, type, side == 1 ? CryptoTradeSide.Long : CryptoTradeSide.Short,
-                i, candles[i].OpenTime, level, stop, touches));
+                i, candles[i].OpenTime, level, stop, touches, cancel ?? level - side * p.RetestAtr * atr[i]));
+
+        // The zones as they stand after candle i, for the candles that follow. A zone with a running break
+        // stays as it was when it broke; another one keeps its count of flips when it is found again.
+        void RebuildZones(int i)
+        {
+            List<SupportResistanceLevel> fresh = levels.FindAll(l => l.BreakIndex != null);
+            foreach ((SupportResistanceZone zone, List<int> reactions) in SupportResistanceZones.Find(open, high, low, close, atr, i + 1))
+            {
+                bool Same(SupportResistanceLevel l) => zone.Low <= l.High && zone.High >= l.Low;
+                if (fresh.Exists(l => l.BreakIndex != null && Same(l)))
+                    continue;
+
+                SupportResistanceLevel level = levels.Find(l => Same(l) && !fresh.Contains(l)) ?? new SupportResistanceLevel();
+                level.Price = zone.Price;
+                level.Touches = zone.Touches;
+                level.Low = zone.Low;
+                level.High = zone.High;
+                level.FirstIndex = zone.FirstIndex;
+                level.LastIndex = reactions[^1];
+                // The side of the last close outside the zone
+                level.State = 0;
+                for (int j = i; j >= 0 && level.State == 0; j--)
+                    level.State = close[j] > zone.High ? 1 : close[j] < zone.Low ? -1 : 0;
+                fresh.Add(level);
+            }
+            levels = fresh;
+        }
+
+        // The breakout and the flip on a zone, the same steps as on a level below but with two edges: a close
+        // beyond the zone breaks it, the wick comes back to the edge it left through, and the other edge is
+        // where it has failed. The stop lies StopAtr beyond that other edge.
+        void WalkZone(SupportResistanceLevel zone, int i)
+        {
+            if (zone.Retired)
+                return;
+
+            int outside = close[i] > zone.High ? 1 : close[i] < zone.Low ? -1 : 0;
+            if (zone.BreakIndex == null)
+            {
+                if (outside == 0 || outside == zone.State)
+                    return;
+                bool broken = zone.State != 0;
+                zone.State = outside;
+                if (!broken)
+                    return;
+                zone.BreakIndex = i;
+                zone.BreakSide = outside;
+                zone.Departed = false;
+            }
+
+            int side = zone.BreakSide;
+            double near = side == 1 ? zone.High : zone.Low;
+            double far = side == 1 ? zone.Low : zone.High;
+            double stop = far - side * p.StopAtr * atr[i];
+            bool departs = side == 1 ? high[i] >= near + p.DepartureAtr * atr[i] : low[i] <= near - p.DepartureAtr * atr[i];
+            bool returns = side == 1 ? low[i] <= near + p.RetestAtr * atr[i] : high[i] >= near - p.RetestAtr * atr[i];
+
+            if (i == zone.BreakIndex.Value)
+            {
+                zone.Departed = departs;
+                Add(SupportResistanceKind.Horizontal, SupportResistanceEventType.Breakout, side, i, zone.Price, stop, zone.Touches, far);
+            }
+            else if (i - zone.BreakIndex.Value > p.RetestWindow)
+                zone.BreakIndex = null;
+            else if (outside == -side)
+            {
+                zone.BreakIndex = null;
+                zone.State = -side;
+            }
+            else if (zone.Departed && returns && outside == side)
+            {
+                Add(SupportResistanceKind.Horizontal, SupportResistanceEventType.Flip, side, i, zone.Price, stop, zone.Touches, far);
+                zone.BreakIndex = null;
+                zone.Flips++;
+                zone.Retired = zone.Flips >= p.RetireFlips;
+            }
+            else if (departs)
+                zone.Departed = true;
+        }
 
         void RebuildLevels(int i)
         {
@@ -749,7 +795,7 @@ public static class SupportResistance
                 {
                     signature = now;
                     confirmed = ZigZagPivots(zigZag, indexByTime, i);
-                    RebuildLevels(i);
+                    //RebuildLevels(i);
 
                     // A new (or moved) top gives a new resistance line, a new bottom a new support line
                     int top = confirmed.FindLastIndex(q => q.Kind == 1);
@@ -800,6 +846,11 @@ public static class SupportResistance
 
             foreach (SupportResistanceLevel level in levels)
             {
+                if (useZigZag)
+                {
+                    WalkZone(level, i);
+                    continue;
+                }
                 if (level.Retired)
                     continue;
                 double price = level.Price;
@@ -876,6 +927,9 @@ public static class SupportResistance
                 if (level.Flips >= p.RetireFlips || level.Crossings >= p.RetireCrossings)
                     level.Retired = true;
             }
+            // After the walk: a zone counts from the candle after the turn that made it
+            if (useZigZag && turnCompleted[i])
+                RebuildZones(i);
 
             foreach (SupportResistanceLine line in lines)
             {

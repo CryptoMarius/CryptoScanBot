@@ -125,7 +125,13 @@ public partial class App : Application
         // start-up itself is short work the user waits for: at below normal it only got what the
         // live scanners left over, so an emulator started first was ready after the scanners
         // started later (05-12-2026). The runs come after this point, so they still give way.
-        LastFolderMemory.CreatePlatformService().LowerProcessPriority();
+        //LastFolderMemory.CreatePlatformService().LowerProcessPriority();
+        // Since 01-01-2027 only once the window is drawn and the UI thread is idle: Show() returns before
+        // the first layout and render, so those still ran below normal. With three scanners starting at
+        // the same time and a build running, the Results tab then took 38 seconds instead of 5.
+        Avalonia.Threading.Dispatcher.UIThread.Post(
+            () => LastFolderMemory.CreatePlatformService().LowerProcessPriority(),
+            Avalonia.Threading.DispatcherPriority.ContextIdle);
 
         // Signal readiness. Logged AFTER the MainWindow exists so the LogTabViewModel (which
         // subscribes in its constructor) is already hooked and shows it; the file log captures

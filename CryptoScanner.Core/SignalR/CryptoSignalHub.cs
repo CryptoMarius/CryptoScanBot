@@ -9,6 +9,7 @@ namespace CryptoScanner.Core.SignalR;
 /// <summary>
 /// SignalR hub that broadcasts generated crypto signals to connected clients.
 /// Clients receive signals on the "ReceiveSignal" method.
+/// Clients receive what happens to a position (new, filled, closed) on the "ReceivePosition" method.
 /// Clients can invoke GetBarometerValues(quote) for the 1h/4h/1d summary of their own quote.
 /// </summary>
 public class CryptoSignalHub : Hub

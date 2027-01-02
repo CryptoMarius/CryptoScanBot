@@ -14,7 +14,7 @@ rem  its log file open, so those files stay behind and you end up with half a
 rem  reset. This file checks and warns.
 rem
 rem  Change this line if your folders are somewhere else:
-set "DATA=E:\CryptoScanBot\Data"
+set "DATA=F:\CryptoScanBot\Data"
 rem ==========================================================================
 
 title Clear all logs

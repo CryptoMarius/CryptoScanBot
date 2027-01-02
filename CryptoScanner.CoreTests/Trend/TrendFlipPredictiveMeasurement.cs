@@ -42,7 +42,7 @@ public class TrendFlipPredictiveMeasurement : TestBase
 {
     private static readonly string[] CandleDatabaseCandidates =
     [
-        @"E:\CryptoScanBot\Data\Emulator\Binance Perpetual.db",
+        @"F:\CryptoScanBot\Data\Emulator\Binance Perpetual.db",
         @"E:\CryptoScanBot\Data\Binance\Emulator\Binance Perpetual.db",
         @"E:\CryptoScanBot\Data\Binance\Futures\Binance Perpetual.db",
     ];

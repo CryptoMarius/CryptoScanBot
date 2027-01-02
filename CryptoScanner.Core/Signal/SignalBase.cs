@@ -864,10 +864,12 @@ public class SignalCreateBase
     /// <summary>
     /// The short filter of SettingsEntryConditions.SkipShortAboveSupport: false when the nearest 1h
     /// support under the price is closer than <paramref name="minimumRoomAtr"/> average 1h candles.
+    /// Since 31-12-2026 the supports are the zones the chart draws, and the room is counted from the top of
+    /// the zone; inside the zone there is none.
     /// Too little 1h history (fewer than 60 candles) or no support at all lets the short through.
     /// </summary>
-    // Per symbol: the 1h candle the levels were made for, the levels and the ATR of that candle
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (CandleTime Hour, List<(double Price, int Touches)>? Levels, double Atr)> SupportLevelCache = new();
+    // Per symbol: the 1h candle the zones were made for, the zones and the ATR of that candle
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (CandleTime Hour, List<SupportResistanceZone>? Zones, double Atr)> SupportLevelCache = new();
 
     protected bool CheckRoomAboveSupport(decimal minimumRoomAtr)
     {
@@ -883,19 +885,20 @@ public class SignalCreateBase
         if (!SupportLevelCache.TryGetValue(key, out var cached) || cached.Hour != lastHour)
         {
             List<CryptoCandle> candles = SupportResistanceCandles.Collect(Symbol, hour, lastHour, CandleTools.CandleCountFetch);
-            var levels = candles.Count < 60 ? null : SupportResistance.CurrentLevels(candles, out double levelAtr);
-            cached = (lastHour, levels, levels == null ? double.NaN : SupportResistance.LastAtr(candles));
+            //var levels = candles.Count < 60 ? null : SupportResistance.CurrentLevels(candles, out double levelAtr);
+            List<SupportResistanceZone>? zones = candles.Count < 60 ? null : [.. SupportResistanceZones.Find(candles).Select(z => z.Zone)];
+            cached = (lastHour, zones, zones == null ? double.NaN : SupportResistance.LastAtr(candles));
             SupportLevelCache[key] = cached;
         }
-        if (cached.Levels == null)
+        if (cached.Zones == null)
             return true;
 
         double price = (double)CandleLast.Candle.Close;
-        double? room = SupportResistance.RoomToNextLevel(cached.Levels, cached.Atr, price, CryptoTradeSide.Short, out double level);
+        double? room = SupportResistanceZones.RoomAboveSupport(cached.Zones, cached.Atr, price, out SupportResistanceZone support);
         if (room == null || room.Value >= (double)minimumRoomAtr)
             return true;
 
-        ExtraText = $"short just above the 1h support {level.ToString(Symbol.PriceDisplayFormat)} ({room.Value:N2} ATR, minimum {minimumRoomAtr:N2})";
+        ExtraText = $"short just above the 1h support {support.Low.ToString(Symbol.PriceDisplayFormat)}-{support.High.ToString(Symbol.PriceDisplayFormat)} ({room.Value:N2} ATR, minimum {minimumRoomAtr:N2})";
         return false;
     }
 

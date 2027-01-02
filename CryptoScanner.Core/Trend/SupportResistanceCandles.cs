@@ -33,7 +33,7 @@ public static class SupportResistanceCandles
     /// <summary>
     /// Whether SkipShortAboveSupport is on in the trader's entry conditions or in those of any
     /// strategy. The emulator keeps a deeper 1h history when it is (see IndicatorWarmup.WarmupDepth),
-    /// the same 500 candles the live scanner keeps, so both see the same levels.
+    /// the same 500 candles the live scanner keeps, so both see the same zones.
     /// </summary>
     public static bool ShortFilterActive()
     {

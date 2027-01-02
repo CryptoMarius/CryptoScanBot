@@ -1029,6 +1029,12 @@ public class CryptoDatabase : IDisposable
         // Create Sequence UniqueSequenceId as int start with 1 increment by 1
         // SELECT NEXT VALUE FOR UniqueSequenceId AS Id
 
+        // During an emulator run the number comes from the counters of the run, like the Id of a position.
+        // Every number was a commit of its own, and each move of a take profit is a new order: more than
+        // half of what an emulator wrote to disk, 2.284 commits in 55 seconds (01-01-2027).
+        if (RunStore.Active)
+            return RunStore.NextUniqueId();
+
         using var transaction = Connection.BeginTransaction();
         {
             CryptoSequence sequence = new()
@@ -1141,7 +1147,9 @@ public class CryptoDatabase : IDisposable
             //")");
             connection.Connection.Execute(EmulatorRunTable.CreateSql("EmulatorRun"));
             connection.Connection.Execute("CREATE INDEX IdxEmulatorRunId ON EmulatorRun(Id)");
+            connection.Connection.Execute(EmulatorRunTable.CreateGridIndexSql);
         }
+        connection.Connection.Execute(EmulatorRunStateTable.CreateSql);
     }
 
     public static void CreateTables(CryptoDatabase connection)

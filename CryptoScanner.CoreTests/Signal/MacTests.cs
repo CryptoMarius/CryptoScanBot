@@ -57,6 +57,8 @@ public class MacTests : TestBase
         settings.EntryOnOpenMarker = fresh.EntryOnOpenMarker;
         settings.EntryOnCrossMarker = fresh.EntryOnCrossMarker;
         settings.EntryOnFastSlowCross = fresh.EntryOnFastSlowCross;
+        settings.EntryOnProjectedCross = fresh.EntryOnProjectedCross;
+        settings.ProjectedCrossFactor = fresh.ProjectedCrossFactor;
         settings.Speed = fresh.Speed;
         settings.FastEmaLength = fresh.FastEmaLength;
         settings.SecondEmaLength = fresh.SecondEmaLength;
@@ -717,6 +719,88 @@ public class MacTests : TestBase
 
         Assert.IsFalse(algorithm.IsSignal());
         StringAssert.Contains(algorithm.ExtraText, "stayed on its side of the slow line");
+    }
+
+
+    // ═══════════════════════════════════════════════════════════════════════
+    //  The projected fast/slow cross - one candle before TheFastSlowCross above
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// The gap has not closed yet (fast still under slow on both candles), but it closed fast
+    /// enough that half of the last candle's own speed already reaches zero.
+    /// </summary>
+    [TestMethod]
+    public void AGapClosingFastEnough_IsAProjectedCrossUp()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnProjectedCross = true;
+        MacPlugin.Settings.ProjectedCrossFactor = 0.5m;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Long, Enough, shape: mac =>
+        {
+            mac[1].EmaFast = 92;   // gap two candles ago: 92 - 97 = -5
+            mac[0].EmaFast = 96;   // gap now: 96 - 97 = -1, still under, but closing by 4
+        });
+
+        Assert.IsTrue(algorithm.IsSignal(), algorithm.ExtraText);
+        StringAssert.Contains(algorithm.ExtraText, "fast line projected to cross over the slow line");
+    }
+
+
+    /// <summary>The mirror: a gap above the slow line closing fast enough projects a short.</summary>
+    [TestMethod]
+    public void AGapClosingFastEnough_IsAProjectedCrossDown()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnProjectedCross = true;
+        MacPlugin.Settings.ProjectedCrossFactor = 0.5m;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Short, Enough, shape: mac =>
+        {
+            mac[1].EmaFast = 108;  // gap two candles ago: 108 - 103 = +5
+            mac[0].EmaFast = 104;  // gap now: 104 - 103 = +1, still over, but closing by 4
+        });
+
+        Assert.IsTrue(algorithm.IsSignal(), algorithm.ExtraText);
+        StringAssert.Contains(algorithm.ExtraText, "fast line projected to cross under the slow line");
+    }
+
+
+    /// <summary>
+    /// A gap already crossed is the confirmed cross's case, not this one - the projected trigger
+    /// only looks at candles where the fast line has NOT reached the slow line yet.
+    /// </summary>
+    [TestMethod]
+    public void AGapAlreadyCrossed_IsNoProjectedCross()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnProjectedCross = true;
+        // The default series: fast (99) over slow (97) on every candle - already crossed.
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Long, Enough);
+
+        Assert.IsFalse(algorithm.IsSignal());
+        StringAssert.Contains(algorithm.ExtraText, "the projected gap does not reach the slow line next candle");
+    }
+
+
+    /// <summary>A gap closing too slowly, even while still open, does not project a cross.</summary>
+    [TestMethod]
+    public void AGapClosingTooSlowly_IsNoProjectedCross()
+    {
+        MacPlugin.Settings.EntryOnBreakMarker = false;
+        MacPlugin.Settings.EntryOnProjectedCross = true;
+        MacPlugin.Settings.ProjectedCrossFactor = 0.5m;
+        var (algorithm, _, _) = MakeSeries(CryptoTradeSide.Long, Enough, shape: mac =>
+        {
+            // The second line is put under the fast line here only so the cloud gate (which is
+            // about the OPEN marker's cloud, a different pair of lines) does not mask the fast/slow
+            // gap this test is actually about.
+            mac[0].EmaSecond = 90;
+            mac[1].EmaFast = 94;   // gap two candles ago: 94 - 97 = -3
+            mac[0].EmaFast = 93;   // gap now: 93 - 97 = -4, widening, not closing at all
+        });
+
+        Assert.IsFalse(algorithm.IsSignal());
+        StringAssert.Contains(algorithm.ExtraText, "the projected gap does not reach the slow line next candle");
     }
 
 

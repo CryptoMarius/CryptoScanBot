@@ -79,6 +79,8 @@ public static class EmulatorRunTable
         ("EquityCurveJson", "TEXT NULL"),
         ("PositionDigestJson", "TEXT NULL"),
         ("MarketStateJson", "TEXT NULL"),
+        // Always null since 30-12-2026 (database version 127): the state is in EmulatorRunStateTable. The
+        // column stays because the rebuilds of version 121 and 123 still have to copy it.
         ("RunStateJson", "TEXT NULL"),
     ];
 
@@ -87,9 +89,61 @@ public static class EmulatorRunTable
     public static IReadOnlyList<string> ColumnNames { get; } = [.. Columns.Select(c => c.Name)];
 
 
+    /// <summary>The first (index "0") or last (index "#-1") value of an equity curve, or null without one.</summary>
+    private static string EquityValueSql(string curve, string index) =>
+        $"CASE WHEN json_valid({curve}) THEN CAST(json_extract({curve}, '$.rows[{index}][1]') AS REAL) END";
+
+    /// <summary>The account value at the start of the equity curve in <paramref name="curve"/> (a column or parameter).</summary>
+    public static string EquityStartSql(string curve) => EquityValueSql(curve, "0");
+
+    /// <summary>The account value at the end of the equity curve in <paramref name="curve"/> (a column or parameter).</summary>
+    public static string EquityEndSql(string curve) => EquityValueSql(curve, "#-1");
+
+
+    /// <summary>
+    /// Columns SQLite works out itself from the large ones (30-12-2026, database version 126). VIRTUAL:
+    /// they take no space in the row, so adding them rewrites nothing, and they can never differ from
+    /// the column they come from. Their values are stored in <see cref="GridIndexName"/>, which is where
+    /// a query should get them. Not in <see cref="ColumnNames"/>: they cannot be written.
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Definition)> GeneratedColumns { get; } =
+    [
+        ("EquityStart", $"REAL GENERATED ALWAYS AS ({EquityStartSql("EquityCurveJson")}) VIRTUAL"),
+        ("EquityEnd", $"REAL GENERATED ALWAYS AS ({EquityEndSql("EquityCurveJson")}) VIRTUAL"),
+    ];
+
+
+    /// <summary>The index that holds everything the Results grid shows of a run.</summary>
+    public const string GridIndexName = "IdxEmulatorRunGrid";
+
+    /// <summary>
+    /// The columns of <see cref="GridIndexName"/>. A run takes megabytes in the table, so even its small
+    /// columns are a disk seek per run away from each other; in the index all runs together are about a
+    /// megabyte. A query that uses only these columns never touches the table. StartedAt goes first: it
+    /// is the order of the grid, and "StartedAt >= ''" lets any query walk this index. A column added to
+    /// the grid has to be added here too (EmulatorRunGridIndexTests checks it).
+    /// </summary>
+    private static readonly string[] GridColumns =
+    [
+        "StartedAt", "Id", "FinishedAt", "BuildStamp", "Label", "FromDate", "ToDate", "Result", "QueuePriority",
+        "SignalCount", "PositionCount", "PositionsOpen", "PositionsWon", "PositionsLost", "PositionsTimeout",
+        "PositionsCancelled", "PositionsExpired", "Profit", "Invested", "PeakInvested", "PeakPositions",
+        "MaxDrawdownPercentage", "PositionsLong", "PositionsShort", "ProfitLong", "ProfitShort",
+        "UnrealizedPnlLong", "UnrealizedPnlShort", "OpenDrawdown", "UlcerIndex", "ProfitWithoutBestTen",
+        "SystemQualityNumber", "AvgInvested", "ExposurePercentage", "CapitalUseEstimated", "AverageWin",
+        "AverageLoss", "AvgDurationSec", "MinDurationSec", "MaxDurationSec", "StartCapital",
+        "UseAssetManagement", "QuoteCoinCount", "EquityStart", "EquityEnd",
+    ];
+
+    /// <summary>CREATE INDEX for <see cref="GridIndexName"/>.</summary>
+    public static string CreateGridIndexSql { get; } =
+        $"CREATE INDEX IF NOT EXISTS {GridIndexName} ON EmulatorRun({string.Join(", ", GridColumns)})";
+
+
     /// <summary>CREATE TABLE for the table under <paramref name="tableName"/>.</summary>
     public static string CreateSql(string tableName) =>
-        $"CREATE TABLE [{tableName}] (" + string.Join(",", Columns.Select(c => $"{c.Name} {c.Definition}")) + ")";
+        //$"CREATE TABLE [{tableName}] (" + string.Join(",", Columns.Select(c => $"{c.Name} {c.Definition}")) + ")";
+        $"CREATE TABLE [{tableName}] (" + string.Join(",", Columns.Concat(GeneratedColumns).Select(c => $"{c.Name} {c.Definition}")) + ")";
 
 
     /// <summary>

@@ -44,6 +44,12 @@ internal sealed class RunStateRestore : IDisposable
     /// <summary>The end date the run was going to (an interim state); null for a state taken at the end.</summary>
     public DateTime? Target { get; }
 
+    /// <summary>
+    /// The rules of the ZigZag the state was made with (ZigZagIndicator.RuleVersion); 1 for a state from
+    /// before 31-12-2026, which does not say.
+    /// </summary>
+    public int ZigZagRules { get; }
+
     /// <summary>What the run store held besides the positions.</summary>
     public RunStore.State Store { get; }
 
@@ -65,6 +71,8 @@ internal sealed class RunStateRestore : IDisposable
                 $"The stored state has format {version}; a run can only go on from format 2 (builds from 12-12-2026)");
         Time = Root.GetProperty("time").GetDateTime();
         Stopped = Root.TryGetProperty("stopped", out JsonElement stopped) && stopped.ValueKind == JsonValueKind.True;
+        ZigZagRules = Root.TryGetProperty("zigZagRules", out JsonElement rules) && rules.ValueKind == JsonValueKind.Number
+            ? rules.GetInt32() : 1;
         Target = Root.TryGetProperty("target", out JsonElement target) && target.ValueKind == JsonValueKind.String
             ? target.GetDateTime() : null;
         Store = Root.TryGetProperty("store", out JsonElement store) && store.ValueKind == JsonValueKind.Object
@@ -84,8 +92,9 @@ internal sealed class RunStateRestore : IDisposable
     /// <summary>The state stored on a run row, or null when the run has none.</summary>
     public static RunStateRestore? Load(CryptoDatabase database, int runId)
     {
-        string? stored = database.Connection.QueryFirstOrDefault<string?>(
-            "select RunStateJson from EmulatorRun where Id = @runId", new { runId });
+        //string? stored = database.Connection.QueryFirstOrDefault<string?>(
+        //    "select RunStateJson from EmulatorRun where Id = @runId", new { runId });
+        string? stored = EmulatorRunStateTable.Load(database.Connection, runId);
         return string.IsNullOrEmpty(stored) ? null : Parse(stored);
     }
 
@@ -103,6 +112,34 @@ internal sealed class RunStateRestore : IDisposable
             exchange.Data.AssetList.TryAdd(asset.Name, asset);
             Highest(typeof(CryptoAsset), asset.Id);
         }
+    }
+
+
+    /// <summary>The coins that had their candles in memory; null for a state from before 30-12-2026 (then every coin had).</summary>
+    public HashSet<string>? ActiveCoins()
+    {
+        if (!Root.TryGetProperty("activeCoins", out JsonElement coins) || coins.ValueKind != JsonValueKind.Array)
+            return null;
+        return [.. coins.EnumerateArray().Select(item => item.GetString() ?? "")];
+    }
+
+
+    /// <summary>The parked coins with the moment they left (minutes), the one that left first in front; empty for a state from before 31-12-2026.</summary>
+    public List<KeyValuePair<string, uint>> ParkedCoins()
+    {
+        if (!Root.TryGetProperty("parkedCoins", out JsonElement coins) || coins.ValueKind != JsonValueKind.Array)
+            return [];
+        return coins.Deserialize<List<KeyValuePair<string, uint>>>(JsonOptions) ?? [];
+    }
+
+
+    /// <summary>The names of the coins the stored state holds a position in.</summary>
+    public List<string> PositionSymbols()
+    {
+        return [.. Root.GetProperty("positions").EnumerateArray()
+            .Select(item => item.GetProperty("symbol").GetString() ?? "")
+            .Where(name => name.Length > 0)
+            .Distinct(StringComparer.Ordinal)];
     }
 
 
@@ -244,15 +281,44 @@ internal sealed class RunStateRestore : IDisposable
         Dictionary<string, CryptoSymbol> byName = symbols.ToDictionary(s => s.Name, StringComparer.Ordinal);
         int zoneCount = 0, symbolCount = 0, zigZagCount = 0, zigZagRefused = 0;
         List<string> refusedReasons = [];
+        // Per coin on every core (31-12-2026): nearly all the time goes into the ZigZag indicators, which
+        // read and work out millions of candles again, 25 to 38 seconds per run one coin after the other.
+        // A coin only touches its own data; what is counted over the coins follows below, in their order.
+        List<(CryptoScanner.Core.Zones.SymbolRunState State, CryptoSymbol Symbol)> work = [];
         foreach (CryptoScanner.Core.Zones.SymbolRunState state in
             symbolStates.Deserialize<List<CryptoScanner.Core.Zones.SymbolRunState>>(JsonOptions) ?? [])
         {
             if (!byName.TryGetValue(state.Symbol, out CryptoSymbol? symbol))
                 continue;
-            //zoneCount += state.Restore(symbol, runId);
-            // The trend and the zones of an interval read the same stretch: the database once per interval
-            Dictionary<CryptoInterval, (CandleTime From, CandleTime To, List<CryptoCandle> Candles)> loaded = [];
-            zoneCount += state.Restore(symbol, runId, (interval, from, to) => ZigZagCandles(symbol, interval, from, to, loaded));
+            work.Add((state, symbol));
+        }
+
+        // A coin twice in the state would be put back by two threads at once
+        if (work.Select(w => w.Symbol).Distinct().Count() != work.Count)
+            throw new InvalidOperationException("The stored state holds a coin twice");
+
+        int[] zoneCounts = new int[work.Count];
+        try
+        {
+            Parallel.For(0, work.Count, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i =>
+            {
+                (CryptoScanner.Core.Zones.SymbolRunState state, CryptoSymbol symbol) = work[i];
+                //zoneCount += state.Restore(symbol, runId);
+                // The trend and the zones of an interval read the same stretch: the database once per interval
+                Dictionary<CryptoInterval, (CandleTime From, CandleTime To, List<CryptoCandle> Candles)> loaded = [];
+                zoneCounts[i] = state.Restore(symbol, runId, (interval, from, to) => ZigZagCandles(symbol, interval, from, to, loaded));
+            });
+        }
+        catch (AggregateException ex) when (ex.InnerException != null)
+        {
+            // The caller sees the error itself, as before
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+        }
+
+        for (int i = 0; i < work.Count; i++)
+        {
+            CryptoScanner.Core.Zones.SymbolRunState state = work[i].State;
+            zoneCount += zoneCounts[i];
             zigZagCount += state.RestoredZigZagCount;
             zigZagRefused += state.RefusedZigZagCount;
             refusedReasons.AddRange(state.RefusedZigZagReasons);
@@ -265,7 +331,12 @@ internal sealed class RunStateRestore : IDisposable
         }
 
         // Why indicators were not put back, one line each, so a next difference can be traced
-        foreach (string reason in refusedReasons)
+        // Other rules explain them all at once (31-12-2026), that would be thousands of lines per run
+        bool otherRules = ZigZagRules != CryptoScanner.Core.Trend.ZigZagIndicator.RuleVersion;
+        if (otherRules && refusedReasons.Count > 0)
+            GlobalData.AddTextToLogTab($"{refusedReasons.Count} ZigZag indicator(s) not put back, they start from the warmup: "
+                + "the rules of the ZigZag changed since the state was stored, and this run does not trade on them");
+        foreach (string reason in otherRules ? [] : refusedReasons)
             GlobalData.AddTextToLogTab($"ZigZag not put back, starts from the warmup: {reason}");
 
         int hourCount = 0;

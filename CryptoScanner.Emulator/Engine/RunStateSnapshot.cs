@@ -79,9 +79,11 @@ internal static class RunStateSnapshot
     /// <summary>
     /// The state with what the run store holds (<paramref name="store"/>, taken at the same moment) and
     /// the end date the run is going to (<paramref name="target"/>), as compressed JSON.
+    /// <paramref name="activeCoins"/> are the coins that had their candles in memory (CoinParticipation),
+    /// <paramref name="parkedCoins"/> the ones that left but were still parked, with the moment they left.
     /// </summary>
     internal static string? Build(CryptoScanner.Core.Model.CryptoExchange exchange, List<CryptoSymbol> symbols, DateTime clock, bool stopped,
-        RunStore.State? store, DateTime? target)
+        RunStore.State? store, DateTime? target, List<string>? activeCoins = null, List<KeyValuePair<string, uint>>? parkedCoins = null)
     {
         var positions = new List<object>();
         foreach (CryptoPosition position in exchange.Data.PositionList.Values.OrderBy(p => p.Id))
@@ -172,6 +174,7 @@ internal static class RunStateSnapshot
             time = clock,
             stopped,
             build = GlobalData.AppVersion,
+            zigZagRules = CryptoScanner.Core.Trend.ZigZagIndicator.RuleVersion,
             positions,
             assets,
             pauseLong = Pause(exchange.Data.PauseTradingLong),
@@ -184,6 +187,8 @@ internal static class RunStateSnapshot
             marketMove = CryptoScanner.Core.Barometer.MarketMove.CaptureState(),
             recentEntries = CryptoScanner.Core.Signal.EntryFilters.CaptureRecentEntries(),
             plugins,
+            activeCoins,
+            parkedCoins,
             target,
             store,
         };
@@ -203,7 +208,9 @@ internal static class RunStateSnapshot
 
         using var database = new CryptoDatabase();
         database.Open();
-        database.Connection.Execute("update EmulatorRun set RunStateJson = @json where Id = @runId", new { json, runId });
+        //database.Connection.Execute("update EmulatorRun set RunStateJson = @json where Id = @runId", new { json, runId });
+        // A table of its own since 30-12-2026
+        EmulatorRunStateTable.Save(database.Connection, runId, json);
     }
 
 

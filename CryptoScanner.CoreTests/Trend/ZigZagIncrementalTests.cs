@@ -253,7 +253,8 @@ public class ZigZagIncrementalTests : TestBase
 
         Assert.AreEqual(3315, candles.Count,
             "test data changed — refresh the pinned values with DiscoverPinnedValues");
-        Assert.AreEqual(258, indicator.ZigZagList.Count,
+        // 258 until 30-12-2026: OptimizeList now drops the smallest move instead of always the last two points
+        Assert.AreEqual(262, indicator.ZigZagList.Count,
             "ZigZag point count moved. Fingerprint:" + Environment.NewLine + Fingerprint(indicator));
         Assert.AreEqual(new DateTime(2024, 12, 06, 00, 00, 00, DateTimeKind.Utc), indicator.LastSwingLow?.Candle.Date);
         Assert.AreEqual(new DateTime(2024, 12, 06, 20, 00, 00, DateTimeKind.Utc), indicator.LastSwingHigh?.Candle.Date);

@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 using CryptoScanner.Config.Views;
+using CryptoScanner.Core.Context;
 using CryptoScanner.Core.Core;
 using CryptoScanner.Core.Services;
 using CryptoScanner.Core.Settings;
@@ -153,7 +154,7 @@ public partial class RunResultsView : UserControl
     {
         if (RunsGrid.SelectedItem is RunRow row)
         {
-            SelectedRunLabel.Text = string.IsNullOrWhiteSpace(row.Label) ? $"#{row.Id}" : $"#{row.Id}  {row.Label}";
+            SelectedRunLabel.Text = string.IsNullOrWhiteSpace(row.Description) ? $"#{row.Id}" : $"#{row.Id}  {row.Description}";
             //SelectedRunLabel.IsVisible = true;
         }
         else
@@ -406,13 +407,13 @@ public partial class RunResultsView : UserControl
             return;
         }
 
-        string label = string.IsNullOrWhiteSpace(row.Label) ? "" : $" — {row.Label}";
+        string label = string.IsNullOrWhiteSpace(row.Description) ? "" : $" — {row.Description}";
         var window = new RunJsonWindow($"Run #{row.Id} settings JSON{label}", json);
         await window.ShowDialog(owner);
     }
 
 
-    private async void OnEditLabelClick(object? sender, RoutedEventArgs e)
+    private async void OnEditDescriptionClick(object? sender, RoutedEventArgs e)
     {
         // Single-row action: a label belongs to one run.
         List<RunRow> rows = RunsGrid.SelectedItems.OfType<RunRow>().ToList();
@@ -430,11 +431,11 @@ public partial class RunResultsView : UserControl
         RunRow row = rows[0];
         // A dedicated, wide, multi-line editor (14-12-2026): PromptTextAsync's single narrow line was
         // awkward for a label that has grown into a small paragraph, as many of them have.
-        string? newLabel = await PromptLabelAsync(owner, $"Edit label — run #{row.Id}", row.Label);
+        string? newLabel = await PromptDescriptionAsync(owner, $"Edit description — run #{row.Id}", row.Description);
         if (newLabel is null)   // cancelled / closed
             return;
 
-        viewModel.UpdateLabel(row.Id, newLabel.Trim());
+        viewModel.UpdateDescription(row.Id, newLabel.Trim());
         ShowSelectedRunLabel();
     }
 
@@ -444,7 +445,7 @@ public partial class RunResultsView : UserControl
     /// line), built for editing a label that has grown long. Ctrl+Enter confirms; plain Enter starts a
     /// new line, as it should in a text box that wraps.
     /// </summary>
-    private static async Task<string?> PromptLabelAsync(Window owner, string title, string initialText)
+    private static async Task<string?> PromptDescriptionAsync(Window owner, string title, string initialText)
     {
         string? result = null;
 
@@ -473,7 +474,7 @@ public partial class RunResultsView : UserControl
                 Spacing = 14,
                 Children =
                 {
-                    new TextBlock { Text = "Label (remark) — Ctrl+Enter to confirm:" },
+                    new TextBlock { Text = "Description (remark) — Ctrl+Enter to confirm:" },
                     textBox,
                     new StackPanel
                     {
@@ -590,10 +591,10 @@ public partial class RunResultsView : UserControl
 
 
     /// <summary>
-    /// Repeats the selected runs: a priority queue file with one entry per run, on the settings and the
-    /// run configuration stored on that run (EmulatorRerunQueue). It goes before every other queue file,
-    /// also between two entries of a file that is running. When the emulator is idle the queue folder
-    /// is started, so the repeats begin right away.
+    /// Runs the selected runs again on their own row (EmulatorRerunQueue.QueueRepeat): the results are
+    /// cleared when the run starts, the settings are those of the run with the minimum volume and the
+    /// quote coins of the base configuration. First in line, no queue file, and no run is deleted. When
+    /// the emulator is idle the runs start right away.
     /// </summary>
     private async void OnRunAgainClick(object? sender, RoutedEventArgs e)
     {
@@ -608,47 +609,61 @@ public partial class RunResultsView : UserControl
             return;
         }
 
-        bool busy = IsEmulatorBusy();
-        string which = rows.Count == 1 ? $"run #{rows[0].Id}" : $"these {rows.Count} runs";
+        bool one = rows.Count == 1;
+        string which = one ? $"run #{rows[0].Id}" : $"these {rows.Count} runs";
         string message = $"Run {which} again?\n\n"
-            + "A queue file is written that goes before every other queue file, with the settings, coins and period "
-            + "stored on each run. "
-            + "Once a repeat has completed, the original run is deleted. "
-            + (busy
-                ? "The queue that is going picks it up after the run in progress."
-                : "The queue folder is started right away; after these runs it goes on with the other queue files.");
+            + (one
+                ? "The run keeps its number. Its results are cleared when it starts, and it is replayed with its own settings and period. "
+                : "The runs keep their numbers. The results of a run are cleared when it starts, and it is replayed with its own settings and period. ")
+            + "Only the minimum volume and the quote coins come from the base configuration, when that has them.\n\n"
+            + (IsEmulatorBusy()
+                ? "First in line, after the run in progress."
+                : "Starts right away.");
         if (!await ConfirmAsync(owner, "Run again", message, "Run again"))
             return;
 
-        EmulatorRerunQueue.Result result;
+        if (_queueActionBusy)
+        {
+            viewModel.Status = QueueActionBusyText;
+            return;
+        }
+        EmulatorRerunQueue.RepeatResult result;
+        List<int> runIds = [.. rows.Select(r => r.Id)];
+        _queueActionBusy = true;
+        viewModel.Status = $"Run again: queueing {runIds.Count} run(s)…";
         try
         {
-            result = EmulatorRerunQueue.Write([.. rows.Select(r => r.Id)]);
+            result = await Task.Run(() => EmulatorRerunQueue.QueueRepeat(runIds));
+            await viewModel.ReloadRowsAsync(result.Queued);
         }
         catch (Exception ex)
         {
             viewModel.Status = $"Run again failed: {ex.Message}";
-            GlobalData.AddErrorToLogTab($"Run again: the queue file could not be written — {ex.GetType().Name}: {ex.Message}");
+            GlobalData.AddErrorToLogTab($"Run again: could not queue the run(s) — {ex.GetType().Name}: {ex.Message}");
             return;
+        }
+        finally
+        {
+            _queueActionBusy = false;
         }
 
         foreach (string skipped in result.Skipped)
             GlobalData.AddErrorToLogTab($"Run again: {skipped}");
-        if (result.FilePath == null)
+        if (result.Queued.Count == 0)
         {
             viewModel.Status = "Run again: none of the selected runs can be repeated — see the log.";
             return;
         }
 
-        string name = Path.GetFileName(result.FilePath);
-        GlobalData.AddTextToLogTab($"Run again: {result.Queued.Count} run(s) in {name} ({string.Join(", ", result.Queued.Select(id => "#" + id))})");
-        viewModel.Status = $"Run again: {result.Queued.Count} run(s) queued first in {name}"
+        GlobalData.AddTextToLogTab($"Run again: {result.Queued.Count} run(s) queued first ({string.Join(", ", result.Queued.Select(id => "#" + id))})"
+            + (result.BaseVolume is double volume ? $", minimum volume {volume:N0} from base configuration {result.BaseName}" : ""));
+        viewModel.Status = $"Run again: {result.Queued.Count} run(s) queued first"
             + (result.Skipped.Count > 0 ? $", {result.Skipped.Count} skipped (see the log)" : "");
 
-        // Idle: start the queue folder. A queue that is going picks the file up by itself.
+        // Idle: start them. A queue that is going picks them up by itself.
         if (!IsEmulatorBusy() && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel main
-            && main.RunQueueFolderCommand.CanExecute(null))
-            main.RunQueueFolderCommand.Execute(null);
+            && main.RunQueuedRowsCommand.CanExecute(null))
+            main.RunQueuedRowsCommand.Execute(null);
     }
 
 
@@ -676,22 +691,41 @@ public partial class RunResultsView : UserControl
 
         // The date last confirmed here, so repeated extends agree on the same date; only the first
         // time (or after that memory is gone) does it fall back to the end of the candles that are in.
-        DateTime defaultEnd = LastFolderMemory.LoadExtendDefaultDate() ?? EmulatorRerunQueue.CandlesEnd() ?? DateTime.UtcNow.Date;
+        if (_queueActionBusy)
+        {
+            viewModel.Status = QueueActionBusyText;
+            return;
+        }
+        DateTime defaultEnd = LastFolderMemory.LoadExtendDefaultDate() ?? await Task.Run(EmulatorRerunQueue.CandlesEnd) ?? DateTime.UtcNow.Date;
         (DateTime ToDate, bool First)? choice = await AskExtendAsync(owner, [.. rows.Select(r => r.Id)], defaultEnd);
         if (choice == null)
             return;
         LastFolderMemory.SaveExtendDefaultDate(choice.Value.ToDate);
 
+        if (_queueActionBusy)
+        {
+            viewModel.Status = QueueActionBusyText;
+            return;
+        }
         EmulatorRerunQueue.ExtendResult result;
+        List<int> runIds = [.. rows.Select(r => r.Id)];
+        _queueActionBusy = true;
+        viewModel.Status = $"Extend: queueing {runIds.Count} run(s)…";
         try
         {
-            result = EmulatorRerunQueue.QueueExtend([.. rows.Select(r => r.Id)], choice.Value.ToDate, choice.Value.First);
+            // Off the UI thread, and only the changed rows read again (30-12-2026)
+            result = await Task.Run(() => EmulatorRerunQueue.QueueExtend(runIds, choice.Value.ToDate, choice.Value.First));
+            await viewModel.ReloadRowsAsync(result.Queued);
         }
         catch (Exception ex)
         {
             viewModel.Status = $"Extend failed: {ex.Message}";
             GlobalData.AddErrorToLogTab($"Extend: could not prepare the run(s) — {ex.GetType().Name}: {ex.Message}");
             return;
+        }
+        finally
+        {
+            _queueActionBusy = false;
         }
 
         foreach (string skipped in result.Skipped)
@@ -706,7 +740,6 @@ public partial class RunResultsView : UserControl
             + $"{(choice.Value.First ? "first" : "last")} ({string.Join(", ", result.Queued.Select(id => "#" + id))})");
         viewModel.Status = $"Extend: {result.Queued.Count} run(s) queued {(choice.Value.First ? "first" : "last")}"
             + (result.Skipped.Count > 0 ? $", {result.Skipped.Count} skipped (see the log)" : "");
-        viewModel.Refresh();
 
         // Idle: start the queue folder. It also drains queued rows first, before it looks at the folder.
         if (!IsEmulatorBusy() && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel main
@@ -724,33 +757,68 @@ public partial class RunResultsView : UserControl
         var lastButton = new RadioButton { Content = "Last in the queue", IsChecked = true, GroupName = "ExtendPlace" };
         var firstButton = new RadioButton { Content = "First in the queue", GroupName = "ExtendPlace" };
         var runsText = new TextBlock { MaxWidth = 520, TextWrapping = TextWrapping.Wrap };
+        // One line per run in a list that only lays out the lines in view (30-12-2026), so a thousand runs
+        // show as quickly as ten. As one text every line had to be laid out before the dialog appeared.
+        var runsList = new ListBox
+        {
+            Width = 520,
+            MaxHeight = 360,
+            IsVisible = false,
+            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((line, _) =>
+                new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap }),
+        };
+        runsList.Styles.Add(new Avalonia.Styling.Style(x => Avalonia.Styling.Selectors.OfType<ListBoxItem>(x))
+        {
+            Setters =
+            {
+                new Avalonia.Styling.Setter(ListBoxItem.PaddingProperty, new Thickness(8, 1)),
+                new Avalonia.Styling.Setter(ListBoxItem.MinHeightProperty, 0d),
+            },
+        });
         var extendButton = new Button { Content = "Extend", MinWidth = 80 };
         var cancelButton = new Button { Content = "Cancel", MinWidth = 80, IsCancel = true };
 
         DateTime? Parse() => DateTime.TryParseExact(dateBox.Text?.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None, out DateTime date) ? date : null;
 
+        // Read once, in the background after the dialog is up (30-12-2026); null until then
+        Dictionary<int, EmulatorRerunQueue.ExtendRow>? extendRows = null;
+
         void Check()
         {
+            if (extendRows == null)
+            {
+                runsText.Text = $"Reading {runIds.Count} run(s)…";
+                extendButton.IsEnabled = false;
+                return;
+            }
             DateTime? date = Parse();
             if (date == null)
             {
                 runsText.Text = "Give the end date as yyyy-MM-dd.";
+                runsList.IsVisible = false;
                 extendButton.IsEnabled = false;
                 return;
             }
             List<string> lines = [];
             int can = 0;
+            // One connection and one query for the whole selection (28-12-2026): a connection AND a
+            // query per run made this lock up the UI for a long time with many runs selected, next to a
+            // run that is actively writing to the same database.
+            // Since 30-12-2026 no query here at all: the rows were read when the dialog opened.
+            Dictionary<int, (string? Reason, bool HasState)> reasons = EmulatorRerunQueue.ExtendReasons(runIds, date.Value, extendRows);
             foreach (int id in runIds)
             {
-                string? reason = EmulatorRerunQueue.ExtendReason(id, date.Value, out bool hasState);
+                (string? reason, bool hasState) = reasons[id];
                 if (reason == null)
                     can++;
                 lines.Add(reason == null
                     ? hasState ? $"#{id}: can be extended" : $"#{id}: can be extended (no stored state — replayed fresh)"
                     : $"#{id}: cannot — {reason}");
             }
-            runsText.Text = string.Join("\n", lines);
+            runsText.Text = $"{can} of {runIds.Count} run(s) can be extended";
+            runsList.ItemsSource = lines;
+            runsList.IsVisible = true;
             extendButton.IsEnabled = can > 0;
         }
         dateBox.TextChanged += (_, _) => Check();
@@ -785,6 +853,7 @@ public partial class RunResultsView : UserControl
                     },
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { lastButton, firstButton } },
                     runsText,
+                    runsList,
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
@@ -805,6 +874,24 @@ public partial class RunResultsView : UserControl
             }
         };
         cancelButton.Click += (_, _) => dialog.Close();
+
+        dialog.Opened += async (_, _) =>
+        {
+            try
+            {
+                extendRows = await Task.Run(() =>
+                {
+                    using var database = new CryptoDatabase();
+                    database.Open();
+                    return EmulatorRerunQueue.LoadExtendRows(runIds, database);
+                });
+                Check();
+            }
+            catch (Exception ex)
+            {
+                runsText.Text = $"The runs cannot be read: {ex.Message}";
+            }
+        };
 
         await dialog.ShowDialog(owner);
         return result;
@@ -855,22 +942,47 @@ public partial class RunResultsView : UserControl
     }
 
 
-    private void OnHoldClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is not RunResultsViewModel viewModel)
-            return;
-        List<RunRow> rows = SelectedPrepared(viewModel);
-        if (rows.Count == 0)
-            return;
+    // True while a hold, release or extend is being written in the background (30-12-2026)
+    private bool _queueActionBusy;
+    private const string QueueActionBusyText = "The previous hold, release or extend is still being written - try again in a moment.";
 
-        foreach (RunRow row in rows)
-            EmulatorDb.SetQueueStatus(row.Id, EmulatorDb.HoldResult, null);
-        viewModel.Status = $"{rows.Count} run(s) put on hold";
-        viewModel.Refresh();
+
+    /// <summary>
+    /// Gives the rows their new status off the UI thread and then reads only those rows again. Returns
+    /// how many changed, or null when it did not happen (the status line says why).
+    /// </summary>
+    private async Task<int?> SetQueueStatusAsync(RunResultsViewModel viewModel, List<RunRow> rows, string result, bool lastInLine)
+    {
+        if (_queueActionBusy)
+        {
+            viewModel.Status = QueueActionBusyText;
+            return null;
+        }
+
+        List<int> runIds = [.. rows.Select(r => r.Id)];
+        _queueActionBusy = true;
+        viewModel.Status = $"Putting {runIds.Count} run(s) on \"{result}\"…";
+        try
+        {
+            int changed = await Task.Run(() =>
+                EmulatorDb.SetQueueStatuses(runIds, result, lastInLine ? EmulatorDb.NextQueuePriority() : null));
+            await viewModel.ReloadRowsAsync(runIds);
+            return changed;
+        }
+        catch (Exception ex)
+        {
+            viewModel.Status = $"Putting the run(s) on \"{result}\" failed: {ex.Message}";
+            GlobalData.AddErrorToLogTab($"Results: putting run(s) on \"{result}\" failed — {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            _queueActionBusy = false;
+        }
     }
 
 
-    private void OnReleaseClick(object? sender, RoutedEventArgs e)
+    private async void OnHoldClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not RunResultsViewModel viewModel)
             return;
@@ -878,11 +990,22 @@ public partial class RunResultsView : UserControl
         if (rows.Count == 0)
             return;
 
-        int next = EmulatorDb.NextQueuePriority();
-        foreach (RunRow row in rows)
-            EmulatorDb.SetQueueStatus(row.Id, EmulatorDb.QueuedResult, next++);
-        viewModel.Status = $"{rows.Count} run(s) released - queued, last in line";
-        viewModel.Refresh();
+        if (await SetQueueStatusAsync(viewModel, rows, EmulatorDb.HoldResult, lastInLine: false) is int changed)
+            viewModel.Status = $"{changed} run(s) put on hold";
+    }
+
+
+    private async void OnReleaseClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not RunResultsViewModel viewModel)
+            return;
+        List<RunRow> rows = SelectedPrepared(viewModel);
+        if (rows.Count == 0)
+            return;
+
+        if (await SetQueueStatusAsync(viewModel, rows, EmulatorDb.QueuedResult, lastInLine: true) is not int changed)
+            return;
+        viewModel.Status = $"{changed} run(s) released - queued, last in line";
 
         // Idle: start the queue folder, which also drains queued rows first.
         if (!IsEmulatorBusy() && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel main
@@ -938,7 +1061,7 @@ public partial class RunResultsView : UserControl
         }
 
         RunRow row = rows[0];
-        string label = string.IsNullOrWhiteSpace(row.Label) ? "" : $" \"{row.Label}\"";
+        string label = string.IsNullOrWhiteSpace(row.Description) ? "" : $" \"{row.Description}\"";
         string message = $"Make the settings of run #{row.Id}{label} the current settings?\n\n"
             + "They are written over the settings file of this data folder and loaded right away. "
             + "Settings the run did not store keep their current value, and the exchange stays as it is. "
@@ -1005,7 +1128,7 @@ public partial class RunResultsView : UserControl
         // Header row — same order and names as the grid columns.
         // Since 31-10-2026 also Cancelled (after Timeout) and Capital use estimated (after RAR %): the
         // "ca." mark of the grid no longer goes along inside the cells.
-        sb.AppendLine("Id\tLabel\tPeriod\tStarted\tBuild\tFinished\tDuration\tResult\tSignals\tPositions\tOpen\tWon\tLost\tTimeout\tCancelled\tExpired\tWin%\tProfit\tUnrealized PnL\tTotal PnL\tTotal PnL Long\tTotal PnL Short\tProfit%\tInvested\t" +
+        sb.AppendLine("Id\tDescription\tPeriod\tStarted\tBuild\tFinished\tDuration\tResult\tSignals\tPositions\tOpen\tWon\tLost\tTimeout\tCancelled\tExpired\tWin%\tProfit\tUnrealized PnL\tTotal PnL\tTotal PnL Long\tTotal PnL Short\tProfit%\tInvested\t" +
             "Peak cap.\tPeak pos\tPeak %\tDrawdown %\tUlcer index\tStart cap.\tEnd cap.\tReturn %\tRecovery factor\tCounts\tMartin ratio\tSQN\tWithout best 10\tExposure %\tRAR %\tCapital use estimated\tLong\tProfit long\tShort\tProfit short\tBest case\tWorst case\tAvg dur.\tMin dur.\tMax dur.");
 
         // The cells the way the Excel export writes them (31-10-2026): figures as plain numbers on
@@ -1015,7 +1138,7 @@ public partial class RunResultsView : UserControl
         foreach (RunRow r in rows)
         {
             sb.Append(r.Id).Append('\t');
-            sb.Append(r.Label).Append('\t');
+            sb.Append(r.Description).Append('\t');
             sb.Append(r.Period).Append('\t');
             sb.Append(r.StartedLocal).Append('\t');
             sb.Append(r.BuildStampText).Append('\t');
@@ -1124,7 +1247,7 @@ public partial class RunResultsView : UserControl
         string message;
         if (rows.Count == 1)
         {
-            string label = string.IsNullOrWhiteSpace(rows[0].Label) ? "" : $" \"{rows[0].Label}\"";
+            string label = string.IsNullOrWhiteSpace(rows[0].Description) ? "" : $" \"{rows[0].Description}\"";
             message = $"Delete run #{rows[0].Id}{label} and all of its signals and positions?\n\nThis cannot be undone.";
         }
         else

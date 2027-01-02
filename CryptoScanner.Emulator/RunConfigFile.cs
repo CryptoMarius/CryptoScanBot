@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace CryptoScanner.Emulator;
 
 /// <summary>
-/// Persists the user-editable run parameters (which symbols, what period, label) to a small
+/// Persists the user-editable run parameters (what period, label) to a small
 /// JSON file alongside the emulator's settings.json. Strategies, intervals and trend filters
 /// are NOT in this file — those come from the regular scanner settings the Configure dialog
 /// edits. Once the run UI has proper widgets this whole helper can be replaced by direct
@@ -176,7 +176,7 @@ public static class RunConfigFile
 
 
     /// <summary>
-    /// Default skeleton — one example symbol over the last week. Saved on first start so the
+    /// Default skeleton — the last week. Saved on first start so the
     /// user has a clear template to edit; never auto-overwrites an existing file.
     /// </summary>
     private static EmulatorRunConfig BuildPlaceholder()
@@ -186,10 +186,9 @@ public static class RunConfigFile
         return new EmulatorRunConfig
         {
             ExchangeName = GlobalData.ActiveExchange?.Name ?? "Binance Perpetual",
-            Symbols = ["BTCUSDT"],
             FromDate = from,
             ToDate = to,
-            Label = "first-run",
+            Description = "first-run",
         };
     }
 

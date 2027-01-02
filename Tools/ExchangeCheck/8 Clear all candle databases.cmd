@@ -28,7 +28,7 @@ rem  while one is up: a database in use does not delete, and a half deleted one
 rem  is worse than one that was left alone.
 rem
 rem  Change this line if your folders are somewhere else:
-set "DATA=E:\CryptoScanBot\Data"
+set "DATA=F:\CryptoScanBot\Data"
 rem ==========================================================================
 
 title Clear all candle databases

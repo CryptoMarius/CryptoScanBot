@@ -97,6 +97,14 @@
                 <label>Close position after (days)</label>
                 <input type="number" class="input-number" min="0" step="0.5" @bind="_maxPositionDurationDays" />
             </div>
+            <div class="field" title="Hours after which a position is closed as soon as it stands at a profit: from then on the first 1m candle that closes the percentage below beyond the break-even price sells the whole position at the market. Counted from the moment it was created. Zero switches it off. Before that time nothing changes, and a take profit that is already trailing is left alone. Applies to every strategy.">
+                <label>Close in profit after (hours)</label>
+                <input type="number" class="input-number" min="0" step="0.5" @bind="_profitExitAfterHours" />
+            </div>
+            <div class="field" title="How far beyond the break-even price (fees included) the candle has to close, in percent. The close at the market pays the taker fee, so a little less than this is left, and the price can still move before the order fills.">
+                <label>Close in profit at BE + (%)</label>
+                <input type="number" class="input-number" min="0" step="0.05" disabled="@(_profitExitAfterHours <= 0)" @bind="_profitExitPct" />
+            </div>
 
             <div class="settings-group settings-group-nested">
                 <div class="settings-group-header">Slot limits</div>
@@ -486,6 +494,8 @@
     private int _lossCooldown;
     private bool _cooldownInCandles;
     private decimal _maxPositionDurationDays;
+    private decimal _profitExitAfterHours;
+    private decimal _profitExitPct;
     //private int _entryWaitCandles;
     //private decimal _entryMaxAdverse;
     private bool _addDustToTp;
@@ -642,6 +652,8 @@
         _lossCooldown = t.LossCooldownTime;
         _cooldownInCandles = t.CooldownInCandles;
         _maxPositionDurationDays = t.MaxPositionDurationDays;
+        _profitExitAfterHours = t.ProfitExitAfterHours;
+        _profitExitPct = t.ProfitExitPercentage;
         _addDustToTp = t.AddDustToTp;
         _tpTrailPct = t.TakeProfitTrailPercentage;
         _stopLoss = t.StopLossPercentage;
@@ -699,6 +711,8 @@
         t.LossCooldownTime = _lossCooldown;
         t.CooldownInCandles = _cooldownInCandles;
         t.MaxPositionDurationDays = _maxPositionDurationDays;
+        t.ProfitExitAfterHours = Math.Max(0m, _profitExitAfterHours);
+        t.ProfitExitPercentage = Math.Max(0m, _profitExitPct);
         t.AddDustToTp = _addDustToTp;
         t.TakeProfitTrailPercentage = _tpTrailPct;
         t.StopLossPercentage = _stopLoss;

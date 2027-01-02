@@ -71,12 +71,15 @@ public class TrendCalculator
     /// Write LastPivot / PrevPivot bookkeeping into a trend-data slot. Identical for Dow
     /// and BOS — both want to see the most recent confirmed swing point.
     /// </summary>
-    private static void WritePivotData(ZigZagIndicator indicator, CryptoTrendData target)
+    internal static void WritePivotData(ZigZagIndicator indicator, CryptoTrendData target)
     {
         // Walk backwards to find the two most recent CONFIRMED (non-dummy) pivots.
         // Dummy pivots are provisional edge points that can shift or disappear on
         // the next candle — using them would let the pullback signal fire on an
         // unconfirmed swing point.
+        // A provisional breakout can also move an existing pivot to the newest candle. That one is not
+        // marked as a dummy (the trend has to count the breakout at once), so its confirmed value and
+        // candle are taken here: ConfirmedValue and ConfirmedTime (30-12-2026).
         ZigZagResult? lastReal = null;
         ZigZagResult? prevReal = null;
         for (int i = indicator.ZigZagList.Count - 1; i >= 0; i--)
@@ -95,8 +98,8 @@ public class TrendCalculator
         if (lastReal != null)
         {
             target.LastPivotType = lastReal.PointType;
-            target.LastPivotValue = (decimal)lastReal.Value;
-            target.LastPivotTime = lastReal.Candle.OpenTime;
+            target.LastPivotValue = (decimal)ConfirmedValue(lastReal);
+            target.LastPivotTime = ConfirmedTime(lastReal);
         }
         else
         {
@@ -108,8 +111,8 @@ public class TrendCalculator
         if (prevReal != null)
         {
             target.PrevPivotType = prevReal.PointType;
-            target.PrevPivotValue = (decimal)prevReal.Value;
-            target.PrevPivotTime = prevReal.Candle.OpenTime;
+            target.PrevPivotValue = (decimal)ConfirmedValue(prevReal);
+            target.PrevPivotTime = ConfirmedTime(prevReal);
         }
         else
         {
@@ -118,6 +121,16 @@ public class TrendCalculator
             target.PrevPivotTime = null;
         }
     }
+
+    /// <summary>
+    /// The value and the open time of a pivot without a provisional breakout that moved it: what
+    /// <see cref="ZigZagResult.Restore"/> puts back at the next candle. The same as Value and Candle for
+    /// a pivot that was not moved.
+    /// </summary>
+    private static double ConfirmedValue(ZigZagResult pivot) => pivot.BackupValue ?? pivot.Value;
+
+    private static CandleTime ConfirmedTime(ZigZagResult pivot)
+        => pivot.BackupCandle.OpenTime != 0 ? pivot.BackupCandle.OpenTime : pivot.Candle.OpenTime;
 
 
     /// <summary>
@@ -174,7 +187,7 @@ public class TrendCalculator
             // --- BOS/CHoCH interpretation --------------------------------------------------
             long profBosStart = Stopwatch.GetTimestamp();
             CryptoTrendIndicator bosIndicator = TrendIntervalBos.InterpretZigZagPoints(indicator, log,
-                out var structureEvents);
+                out var structureEvents, out StructureTurn? turnUp, out StructureTurn? turnDown);
             PipelineProfiler.RecordTrendBos(Stopwatch.GetTimestamp() - profBosStart);
             bosTrendData.PrevTrend = bosTrendData.Trend;
             bosTrendData.PrevTime = bosTrendData.Time;
@@ -182,6 +195,8 @@ public class TrendCalculator
             bosTrendData.Time = maxDate;
             bosTrendData.StructureEvents.Clear();
             bosTrendData.StructureEvents.AddRange(structureEvents);
+            bosTrendData.TurnUp = turnUp;
+            bosTrendData.TurnDown = turnDown;
             WritePivotData(indicator, bosTrendData);
 
             if (GlobalData.Settings.General.DebugTrendCalculation)

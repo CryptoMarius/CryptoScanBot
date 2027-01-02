@@ -27,6 +27,23 @@ public class ZoneThreadCalculate
     }
 
 
+    /// <summary>
+    /// The load-once step of <see cref="CalculateZones"/>. The caller holds the ZoneLock. Its own method
+    /// since 30-12-2026, because <see cref="ZoneCatchUp"/> needs it before it scans anything.
+    /// </summary>
+    internal static void LoadZonesOnce(CryptoSymbol symbol)
+    {
+        if (!symbol.Data.ZonesLoaded || symbol.Data.ZonesLoadedRunId != GlobalData.CurrentEmulatorRunId)
+        {
+            // A new run scope starts from nothing, windows included.
+            symbol.Data.ZoneCandleWindows.Clear();
+            ZoneDlz.LoadZonesForSymbol(symbol, GlobalData.CurrentEmulatorRunId);
+            symbol.Data.ZonesLoaded = true;
+            symbol.Data.ZonesLoadedRunId = GlobalData.CurrentEmulatorRunId;
+        }
+    }
+
+
     internal static async Task CalculateZones(CryptoSymbol symbol, CryptoInterval interval)
     {
         if (symbol.QuoteData!.FetchCandles && symbol.Status == 1 && !symbol.IsBarometerSymbol())
@@ -68,14 +85,7 @@ public class ZoneThreadCalculate
                     // Only (re)load once per (symbol, run scope) — this resets the in-memory FVG/DLZ/SMC
                     // lists and re-reads them from the DB, which is needed once at the start of a run/session
                     // but is pure overhead (and breaks incremental calculation) if repeated on every drain.
-                    if (!symbol.Data.ZonesLoaded || symbol.Data.ZonesLoadedRunId != GlobalData.CurrentEmulatorRunId)
-                    {
-                        // A new run scope starts from nothing, windows included.
-                        loadedCandlesInMemory.Clear();
-                        ZoneDlz.LoadZonesForSymbol(symbol, GlobalData.CurrentEmulatorRunId);
-                        symbol.Data.ZonesLoaded = true;
-                        symbol.Data.ZonesLoadedRunId = GlobalData.CurrentEmulatorRunId;
-                    }
+                    LoadZonesOnce(symbol);
 
                     int candleFetchCount = CandleTools.CandleCountFetch;
                     CandleTime maxDate = CandleTime.AlignFromDateTime(GlobalData.Clock.UtcNow, interval.Duration);

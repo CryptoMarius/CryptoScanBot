@@ -160,9 +160,15 @@ public static class QueueSourceCheck
         if (sourceJson == null)
             return $"source run {entry.SourceRun}: {loadError}";
 
-        IStrategyPlugin? plugin = FindPlugin(entry.Algorithm);
-        if (plugin == null)
-            return $"source run {entry.SourceRun}: no plugin found for algorithm \"{entry.Algorithm}\"";
+        List<IStrategyPlugin> plugins = [];
+        foreach (string name in QueueStrategies.All(entry).DefaultIfEmpty(""))
+        {
+            IStrategyPlugin? plugin = FindPlugin(name);
+            if (plugin == null)
+                return $"source run {entry.SourceRun}: no plugin found for algorithm \"{name}\"";
+            if (!plugins.Contains(plugin))
+                plugins.Add(plugin);
+        }
 
         string currentJson;
         List<SignalGridExpander.Override> overrides = [];
@@ -178,11 +184,18 @@ public static class QueueSourceCheck
             QueueBaseline.Restore();
         }
 
-        Result result = Compare(currentJson, sourceJson, plugin.StrategyName, plugin.FormerStrategyNames,
-            entry.AcceptedSourceDifferences);
+        // Once per strategy: each has its own block, the trading and signal part is the same every time
+        Result result = new();
+        foreach (IStrategyPlugin plugin in plugins)
+        {
+            Result one = Compare(currentJson, sourceJson, plugin.StrategyName, plugin.FormerStrategyNames,
+                entry.AcceptedSourceDifferences);
+            result.Differences.AddRange(one.Differences.Except(result.Differences).ToList());
+            result.NotComparable.AddRange(one.NotComparable.Except(result.NotComparable).ToList());
+        }
 
         if (result.NotComparable.Count > 0)
-            GlobalData.AddTextToLogTab($"Queue: \"{entry.Label}\" source run {entry.SourceRun}: "
+            GlobalData.AddTextToLogTab($"Queue: \"{entry.Description}\" source run {entry.SourceRun}: "
                 + $"{result.NotComparable.Count} setting(s) exist on one side only and were not compared: "
                 + string.Join(", ", result.NotComparable.Take(20)) + (result.NotComparable.Count > 20 ? ", ..." : ""));
 

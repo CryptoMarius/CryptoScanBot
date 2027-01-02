@@ -24,6 +24,12 @@ public partial class StrategyMacSettingsViewModel : ObservableObject
     private bool _entryOnFastSlowCross = false;
 
     [ObservableProperty]
+    private bool _entryOnProjectedCross = false;
+
+    [ObservableProperty]
+    private decimal _projectedCrossFactor = 0.5m;
+
+    [ObservableProperty]
     private int _breakoutEntriesPerRun = 3;
 
     /// <summary>The three speeds, plus Custom for the four numbers.</summary>
@@ -163,6 +169,8 @@ public partial class StrategyMacSettingsViewModel : ObservableObject
     {
         EntryOnBreakMarker = settings.EntryOnBreakMarker;
         EntryOnFastSlowCross = settings.EntryOnFastSlowCross;
+        EntryOnProjectedCross = settings.EntryOnProjectedCross;
+        ProjectedCrossFactor = settings.ProjectedCrossFactor;
         BreakoutEntriesPerRun = settings.BreakoutEntriesPerRun;
         EntryOnCloseMarker = settings.EntryOnCloseMarker;
         EntryOnOpenMarker = settings.EntryOnOpenMarker;
@@ -212,6 +220,8 @@ public partial class StrategyMacSettingsViewModel : ObservableObject
     {
         settings.EntryOnBreakMarker = EntryOnBreakMarker;
         settings.EntryOnFastSlowCross = EntryOnFastSlowCross;
+        settings.EntryOnProjectedCross = EntryOnProjectedCross;
+        settings.ProjectedCrossFactor = ProjectedCrossFactor;
         settings.BreakoutEntriesPerRun = BreakoutEntriesPerRun;
         settings.EntryOnCloseMarker = EntryOnCloseMarker;
         settings.EntryOnOpenMarker = EntryOnOpenMarker;

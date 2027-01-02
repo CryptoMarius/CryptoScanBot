@@ -113,7 +113,7 @@
                             @foreach (var day in chartDays)
                             {
                                 var pct = positionsAxis.Max > 0 ? (100.0 * day.Positions / positionsAxis.Max) : 0;
-                                <div class="chart-bar-wrapper" title="@day.Date.ToString("dd-MM-yyyy"): @day.Positions positions">
+                                <div class="chart-bar-wrapper" title="@($"{day.Date:ddd dd-MM-yyyy}\n{day.Positions} positions")">
                                     <div class="chart-bar chart-bar-green" style="height:@(Css(pct))%"></div>
                                 </div>
                             }
@@ -178,7 +178,7 @@
                                 // way the gridlines above are positioned.
                                 var wickTopPct = 50 + (profitAxis.Max > 0 ? 100.0 * Math.Max((double)day.MaxProfit, Math.Max(0, (double)day.TotalProfit)) / profitAxis.Max / 2 : 0);
                                 var wickBottomPct = 50 + (profitAxis.Max > 0 ? 100.0 * Math.Min((double)day.MinProfit, Math.Min(0, (double)day.TotalProfit)) / profitAxis.Max / 2 : 0);
-                                <div class="chart-bar-wrapper" title="@day.Date.ToString("dd-MM-yyyy"): netto @day.TotalProfit.ToString("N2"), beste @day.MaxProfit.ToString("N2"), slechtste @day.MinProfit.ToString("N2")">
+                                <div class="chart-bar-wrapper" title="@($"{day.Date:ddd dd-MM-yyyy}\nnetto {day.TotalProfit:N2}\nbeste {day.MaxProfit:N2}, slechtste {day.MinProfit:N2}")">
                                     <div class="chart-candle-wick @(isProfit ? "chart-bar-green" : "chart-bar-red")" style="bottom:@(Css(wickBottomPct))%;height:@(Css(wickTopPct - wickBottomPct))%"></div>
                                     @if (isProfit)
                                     {
@@ -541,14 +541,14 @@
         [
             new("var(--blue, #4a9eff)", false,
                 [.. growth.Select(d => new TimePoint(ToLocal(d.Date), (double)d.Value,
-                    $"{ToLocal(d.Date):dd-MM-yyyy HH:mm}\nIncl. open positions {d.Value:N2}"))]),
+                    $"{ToLocal(d.Date):ddd dd-MM-yyyy HH:mm}\nIncl. open positions {d.Value:N2}"))]),
         ];
 
         if (hasAdjustments)
         {
             series.Add(new("var(--orange, #ff9f43)", false,
                 [.. growth.Select(d => new TimePoint(ToLocal(d.Date), (double)d.ValueWithoutAdjustments,
-                    $"{ToLocal(d.Date):dd-MM-yyyy HH:mm}\nWithout corrections {d.ValueWithoutAdjustments:N2}"))]));
+                    $"{ToLocal(d.Date):ddd dd-MM-yyyy HH:mm}\nWithout corrections {d.ValueWithoutAdjustments:N2}"))]));
         }
 
         // Last, so it is drawn on top: this is the line that follows the profit bars
@@ -556,7 +556,7 @@
         {
             series.Add(new("var(--green)", true,
                 [.. realized.Select(p => new TimePoint(ToLocal(p.Date), (double)p.Value,
-                    p.Symbol == "" ? null : $"{ToLocal(p.Date):dd-MM-yyyy HH:mm} {p.Symbol}\n{(p.Profit >= 0 ? "+" : "")}{p.Profit:N2} = {p.Value:N2}"))]));
+                    p.Symbol == "" ? null : $"{ToLocal(p.Date):ddd dd-MM-yyyy HH:mm} {p.Symbol}\n{(p.Profit >= 0 ? "+" : "")}{p.Profit:N2} = {p.Value:N2}"))]));
         }
 
         return RenderTimeChart(series, (double)growth[0].Value);

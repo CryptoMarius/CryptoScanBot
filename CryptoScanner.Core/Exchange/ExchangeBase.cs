@@ -79,6 +79,12 @@ public interface ICandle
     /// because nothing traded: the exchange simply has nothing any more.
     /// </summary>
     public CandleTime? OldestAvailable(CryptoInterval interval);
+
+    /// <summary>
+    /// True when a page always starts at the first candle at or after the start of the window and the
+    /// exchange keeps the whole 1m history, so a page with only candles after the window proves it empty
+    /// </summary>
+    public bool PageStartsAtWindow { get; }
 }
 
 /// <summary>

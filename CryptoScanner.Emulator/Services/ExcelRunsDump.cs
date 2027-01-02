@@ -48,7 +48,7 @@ public class ExcelRunsDump : ExcelBase
 
         string[] headers =
         [
-            "Id", "Label", "From", "To", "Days", "Started", "Finished", "Duration", "Build", "Result",
+            "Id", "Description", "From", "To", "Days", "Started", "Finished", "Duration", "Build", "Result",
             "Signals", "Positions", "Open", "Won", "Lost", "Timeout", "Cancelled", "Expired", "Win %",
             "Profit", "Unrealized PnL", "Total PnL", "Total PnL Long", "Total PnL Short", "Profit %",
             "Invested", "Peak cap.", "Peak pos", "Peak %", "Drawdown %", "Drawdown USDT", "Ulcer index",
@@ -66,7 +66,7 @@ public class ExcelRunsDump : ExcelBase
             int column = 0;
 
             WriteCell(sheet, column++, row, r.Id);
-            WriteCell(sheet, column++, row, r.Label);
+            WriteCell(sheet, column++, row, r.Description);
             WriteCell(sheet, column++, row, r.FromDate, CellStyleDay);
             WriteCell(sheet, column++, row, r.ToDate, CellStyleDay);
             WriteCell(sheet, column++, row, r.FromDate.HasValue && r.ToDate.HasValue

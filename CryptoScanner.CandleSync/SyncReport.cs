@@ -3,6 +3,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 
+using CryptoScanner.Emulator.Engine;
+
 namespace CryptoScanner.CandleSync;
 
 /// <summary>
@@ -183,6 +185,19 @@ internal static class SyncReport
         return args.Length == 0 ? text : string.Format(Nl, text, args);
     }
 
+    /// <summary>A second folder with candle databases (--report ... --candles), null when they are all in one</summary>
+    public static string? OtherCandleFolder { get; set; }
+
+    /// <summary>The candle databases of every exchange, also the ones that are in the other folder</summary>
+    private static IEnumerable<string> DatabaseFiles(string candleFolder)
+    {
+        IEnumerable<string> files = Directory.GetFiles(candleFolder, "*.db");
+        if (Directory.Exists(OtherCandleFolder))
+            files = files.Concat(Directory.GetFiles(OtherCandleFolder, "*.db"));
+        return files;
+    }
+
+
     public static string ReportFolder(string candleFolder) => Path.Combine(candleFolder, "CandleSync", "Report");
 
 
@@ -259,8 +274,24 @@ internal static class SyncReport
         public int WithKnown;
         public int Errors;
         public int WithoutFunding;
-        public List<string> Reasons = [];
+        //public List<string> Reasons = [];
+        public List<Reason> Reasons = [];
         public bool Attention => Reasons.Count > 0;
+    }
+
+
+    /// <summary>Why an exchange asks for attention, with the amount that is laid next to the run before (see <see cref="Advise"/>)</summary>
+    private sealed class Reason(string key, long amount, string text, bool showAmount = true)
+    {
+        public readonly string Key = key;
+        public readonly long Amount = amount;
+        public readonly string Text = text;
+        /// <summary>False when the amount is measured in something else than the text names</summary>
+        public readonly bool ShowAmount = showAmount;
+        /// <summary>Someone has to do something: the sync does not solve this by itself</summary>
+        public bool Act;
+        /// <summary>What that is based on</summary>
+        public string Why = "";
     }
 
 
@@ -296,27 +327,275 @@ internal static class SyncReport
         }
 
         if (check.Error != null)
-            v.Reasons.Add(T("reason.failed", check.Error));
+            v.Reasons.Add(new("failed", 1, T("reason.failed", check.Error), false));
         if (check.Cancelled)
-            v.Reasons.Add(T("reason.stopped"));
+            v.Reasons.Add(new("stopped", 1, T("reason.stopped"), false));
         if (check.Done < check.Total)
-            v.Reasons.Add(T("reason.notSynced", check.Total - check.Done));
+            v.Reasons.Add(new("notSynced", check.Total - check.Done, T("reason.notSynced", check.Total - check.Done)));
         if (v.Checked < check.Done)
-            v.Reasons.Add(T("reason.notChecked", check.Done - v.Checked));
+            v.Reasons.Add(new("notChecked", check.Done - v.Checked, T("reason.notChecked", check.Done - v.Checked)));
         if (v.Errors > 0)
-            v.Reasons.Add(T("reason.errors", v.Errors));
+            v.Reasons.Add(new("errors", v.Errors, T("reason.errors", v.Errors)));
         if (v.WithGaps > 0)
-            v.Reasons.Add(T("reason.missing", v.Missing, v.WithGaps));
+            v.Reasons.Add(new("missing", v.Missing, T("reason.missing", v.Missing, v.WithGaps)));
         //if (v.Behind > 0)
         //    v.Reasons.Add(T("reason.behind", v.Behind));
         if (v.WithoutFunding > 0)
-            v.Reasons.Add(T("reason.withoutFunding", v.WithoutFunding));
+            v.Reasons.Add(new("withoutFunding", v.WithoutFunding, T("reason.withoutFunding", v.WithoutFunding)));
         if (check.RepairPostponed > 0)
-            v.Reasons.Add(T("reason.postponed", check.RepairPostponed));
+            // The queue of coins can stay as long while the missing candles become less, so those are the measure
+            v.Reasons.Add(new("postponed", v.Missing, T("reason.postponed", check.RepairPostponed), false));
         if (check.Content != null && check.Content.Attention)
-            v.Reasons.Add(T("reason.content", check.Content.Missing + check.Content.FlatButTraded + check.Content.Different,
-                check.Content.HourDifferent, check.Content.FlatRemoved));
+            v.Reasons.Add(new("content", check.Content.Missing + check.Content.FlatButTraded + check.Content.Different - check.Content.Corrected,
+                T("reason.content", check.Content.Missing + check.Content.FlatButTraded + check.Content.Different,
+                check.Content.HourDifferent, check.Content.FlatRemoved), false));
+        if (check.DayCheck != null && check.DayCheck.NewProblems > 0)
+            v.Reasons.Add(new("newDays", check.DayCheck.NewProblems, T("reason.newDays", check.DayCheck.NewProblems)));
+        // Since 02-01-2027: the same exchange stood as no in one table and as OK in the other (Coinbase Spot, HyperLiquid Spot)
+        if (check.DayCheck != null && !check.DayCheck.Usable)
+            v.Reasons.Add(new("notUsable", check.DayCheck.Problems.Sum(p => (long)p.Days),
+                T("reason.notUsable", DayCheck.RunFrom.ToString("dd-MM-yyyy", Nl), DayCheck.RunUntil.ToString("dd-MM-yyyy", Nl)), false));
         return v;
+    }
+
+
+    /// <summary>
+    /// Says per reason whether the sync solves it by itself or someone has to act (since 02-01-2027). Every run asks
+    /// for what is missing or wrong again, so a reason solves itself when it is new or became less since the run
+    /// before; one that did not become less will not go away by waiting. Wrong days of which not one could be asked
+    /// again never solve themselves: the exchange no longer serves that 1m (HyperLiquid Spot on 01-01-2027).
+    /// </summary>
+    private static void Advise(string candleFolder, string pageName, ExchangeCheck check, Verdict v)
+    {
+        if (v.Reasons.Count == 0)
+            return;
+        ExchangeCheck? before = CheckBefore(candleFolder, pageName, check, false);
+        ExchangeCheck? wholeBefore = before == null || IsWhole(before) ? before : CheckBefore(candleFolder, pageName, check, true);
+        List<Reason> reasonsBefore = before == null ? [] : Judge(before).Reasons;
+        List<Reason> wholeReasonsBefore = wholeBefore == null ? [] : ReferenceEquals(before, wholeBefore) ? reasonsBefore : Judge(wholeBefore).Reasons;
+        foreach (Reason reason in v.Reasons)
+        {
+            if (reason.Key is "newDays" or "notUsable" && check.DayCheck!.AskedAgain == 0)
+            {
+                reason.Act = true;
+                reason.Why = T("advice.notAsked");
+                continue;
+            }
+            // A run that broke off says nothing about the amounts, only about breaking off
+            bool brokeOff = reason.Key is "failed" or "stopped" or "notSynced";
+            Reason? earlier = (brokeOff ? reasonsBefore : wholeReasonsBefore).FirstOrDefault(r => r.Key == reason.Key);
+            if (earlier == null)
+                reason.Why = T("advice.new");
+            else if (reason.Amount < earlier.Amount)
+                reason.Why = reason.ShowAmount ? T("advice.less", earlier.Amount) : T("advice.lessPlain");
+            else
+            {
+                reason.Act = true;
+                if (reason.Key is "failed" or "stopped")
+                    reason.Why = T("advice.again");
+                else
+                {
+                    string key = reason.Amount > earlier.Amount ? "advice.more" : "advice.same";
+                    reason.Why = reason.ShowAmount ? T(key, earlier.Amount) : T(key + "Plain");
+                }
+            }
+        }
+    }
+
+
+    private static bool IsWhole(ExchangeCheck check) => check.Error == null && !check.Cancelled && check.Done >= check.Total;
+
+
+    /// <summary>The check of this exchange in the last run before this page; a run over a few coins only is passed over</summary>
+    private static ExchangeCheck? CheckBefore(string candleFolder, string pageName, ExchangeCheck check, bool whole)
+    {
+        foreach (string name in PageNames(candleFolder).Where(n => string.CompareOrdinal(n, pageName) < 0))
+        {
+            string path = Path.Combine(ExchangeCheck.DataFolder(candleFolder, name), check.Exchange + ".json");
+            if (!File.Exists(path))
+                continue;
+            ExchangeCheck? before = ExchangeCheck.Load(path);
+            if (before != null && before.Total >= check.Total * 0.9 && (!whole || IsWhole(before)))
+                return before;
+        }
+        return null;
+    }
+
+
+    private static string AdviceHtml(bool act, string text, string why)
+        => $"<div><span class=\"{(act ? "bad" : "good")}\">{T(act ? "advice.act" : "advice.self")}</span>: {Html(text)}{(why.Length > 0 ? $" <span class=\"muted\">({Html(why)})</span>" : "")}</div>";
+
+
+    // ───── Usable for a run ────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The first run that has to hold a day check; the older pages are judged as they were</summary>
+    private static readonly DateTime UsableSince = new(2027, 1, 1, 20, 0, 0);
+
+    /// <summary>
+    /// An exchange without a sync in the run still counts when another run did it at most this long before: an
+    /// instance started just before (Okx Perpetual on 31-12-2026). The night before is always longer ago.
+    /// </summary>
+    private const int OtherRunHours = 12;
+
+    /// <summary>The one answer per exchange: can an emulator run be done on it, and if not why</summary>
+    private sealed class Usability
+    {
+        public string Exchange = "";
+        public bool Usable;
+        public string Interval = "";
+        public DateTime? From;
+        public List<string> Without = [];
+        public string Why = "";
+    }
+
+
+    private static bool HasUsability(string pageName)
+    {
+        var (valid, isRun, start) = ParseName(pageName);
+        return valid && isRun && start >= UsableSince;
+    }
+
+
+    /// <summary>
+    /// The exchanges that have to be in every run: each one with a candle database or an earlier verdict. Until
+    /// 01-01-2027 an exchange that was not in the run at all did not count: HyperLiquid Perpetual stayed away ten
+    /// nights (14 up to 23-12-2026) under a report that said OK.
+    /// </summary>
+    private static SortedSet<string> ExpectedExchanges(string candleFolder)
+    {
+        SortedSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string file in DatabaseFiles(candleFolder))
+            names.Add(Path.GetFileNameWithoutExtension(file));
+        if (Directory.Exists(DayCheckResult.Folder(candleFolder)))
+        {
+            foreach (string file in Directory.GetFiles(DayCheckResult.Folder(candleFolder), "*.json"))
+                names.Add(Path.GetFileNameWithoutExtension(file));
+        }
+        return names;
+    }
+
+
+    private static List<Usability> JudgeUsability(string candleFolder, string pageName, List<ExchangeCheck> checks)
+    {
+        DateTime runStarted = ParseName(pageName).Start.ToUniversalTime();
+        List<Usability> result = [];
+        SortedSet<string> names = ExpectedExchanges(candleFolder);
+        foreach (ExchangeCheck check in checks)
+            names.Add(check.Exchange);
+        foreach (string name in names)
+        {
+            ExchangeCheck? check = checks.FirstOrDefault(c => c.Exchange.Equals(name, StringComparison.OrdinalIgnoreCase));
+            DayCheckResult? days = check?.DayCheck;
+            Usability usability = new() { Exchange = name };
+            result.Add(usability);
+            if (check == null)
+            {
+                days = DayCheckResult.Load(candleFolder, name);
+                if (days == null || days.CheckedUtc < runStarted.AddHours(-OtherRunHours))
+                {
+                    usability.Why = days == null ? T("usable.notInRun") : T("usable.notInRunSince", Local(days.CheckedUtc));
+                    continue;
+                }
+            }
+            else if (check.Error != null || check.Cancelled || check.Done < check.Total)
+            {
+                usability.Why = check.Error != null ? T("reason.failed", check.Error)
+                    : check.Cancelled ? T("reason.stopped") : T("reason.notSynced", check.Total - check.Done);
+                continue;
+            }
+            if (days == null || days.Symbols == 0 || days.Cancelled)
+            {
+                usability.Why = T("usable.notCompared");
+                continue;
+            }
+
+            bool oneMinute = days.OneMinute.Usable || !days.FiveMinutes.Usable;
+            UsableResult best = oneMinute ? days.OneMinute : days.FiveMinutes;
+            // Coins with missing candles are no more usable than coins with wrong ones (since 02-01-2027)
+            List<string> holes = check == null ? [] : check.Symbols.Where(s => HasHole(check, s, days.RunFrom, days.RunUntil)).Select(s => s.Name).ToList();
+            int holesLater = check == null ? 0 : check.Symbols.Count(s => !holes.Contains(s.Name) && OldMissing(check, s) > 0);
+            List<string> without = best.Without.Union(holes).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+            bool tooManyHoles = holes.Count > 0 && without.Count > days.Symbols * CandleUsability.LeftOutPercentage / 100;
+            usability.Usable = days.Usable && !tooManyHoles;
+            usability.Interval = oneMinute ? "1m" : "5m";
+            usability.From = best.From;
+            usability.Without = without;
+            if (days.Usable && tooManyHoles)
+                usability.Why = T("usable.holes", holes.Count);
+            else if (!days.Usable)
+                usability.Why = best.From.HasValue ? T("usable.startsLate", best.From.Value.ToString("dd-MM-yyyy", Nl)) : T("usable.neverRight");
+            else
+            {
+                List<string> notes = [];
+                if (!oneMinute)
+                    notes.Add(T("usable.only5m"));
+                if (best.From > days.RunFrom)
+                    notes.Add(T("usable.from", best.From.Value.ToString("dd-MM-yyyy", Nl)));
+                if (without.Count > 0)
+                    notes.Add(T("usable.without", without.Count, string.Join(", ", without)));
+                if (holesLater > 0)
+                    notes.Add(T("usable.holesLater", holesLater));
+                usability.Why = notes.Count == 0 ? T("usable.everything") : string.Join("; ", notes);
+            }
+            // The corrected 1m is there, the higher intervals are derived from it by the next sync
+            //if (days.Corrected > 0)
+            //    usability.Why += " " + T("usable.corrected", days.Corrected);
+            // Since 02-01-2027 in the same run; only a check from before that, or a run that did not get to it, still waits
+            if (days.Corrected > 0)
+                usability.Why += " " + T(check?.DerivedAgain == null || check.NotDerived > 0 ? "usable.corrected" : "usable.correctedAll", days.Corrected);
+            string noteKey = "usable.note." + name;
+            if (Texts.Value.ContainsKey(noteKey))
+                usability.Why += " " + T(noteKey);
+        }
+        return result;
+    }
+
+
+    /// <summary>A missing candle that touches the period of the run, in any interval (not in a known gap without a source)</summary>
+    private static bool HasHole(ExchangeCheck check, SymbolCheck symbol, DateTime from, DateTime until)
+    {
+        // The gaps are listed from the oldest on, so a list that was cut off still holds the ones of the period
+        List<KnownGap> knownGaps = KnownGapsOf(check.Exchange, symbol.Name);
+        foreach (IntervalCheck interval in symbol.Intervals)
+        {
+            long length = IntervalMinutes(interval.Interval);
+            if (interval.Gaps.Any(g => g.From < until && g.To.AddMinutes(length) > from && !knownGaps.Any(k => k.From < g.To.AddMinutes(length) && k.To >= g.From)))
+                return true;
+        }
+        return false;
+    }
+
+
+    private static void AppendUsability(StringBuilder html, List<Usability> usability)
+    {
+        html.Append($"<h2>{T("usable.title")}</h2><p>{T("usable.explain", DayCheck.RunFrom.ToString("dd-MM-yyyy", Nl), DayCheck.RunUntil.ToString("dd-MM-yyyy", Nl))}</p>" +
+            $"<table><tr><th>{T("th.exchange")}</th><th>{T("usable.th.usable")}</th><th>{T("usable.th.interval")}</th><th>{T("usable.th.from")}</th><th>{T("usable.th.why")}</th></tr>");
+        foreach (Usability u in usability)
+            html.Append($"<tr><td><a href=\"#{Anchor(u.Exchange)}\">{Html(u.Exchange)}</a></td>" +
+                $"<td><span class=\"{(u.Usable ? "ok" : "att")}\">{T(u.Usable ? "usable.yes" : "usable.no")}</span></td>" +
+                $"<td>{(u.Usable ? u.Interval : "-")}</td><td>{(u.Usable && u.From.HasValue ? u.From.Value.ToString("dd-MM-yyyy", Nl) : "-")}</td><td>{Html(u.Why)}</td></tr>");
+        html.Append("</table>");
+    }
+
+
+    private static void AppendDayCheck(StringBuilder html, DayCheckResult days)
+    {
+        html.Append($"<h3>{T("days.title")}</h3><p>{T("days.explain")}</p><p>{T("days.result", days.Days, days.Symbols, days.ProblemSymbols, days.NewProblems, days.AskedAgain, days.Corrected)}" +
+            (days.NotAnswered.Count > 0 ? " " + T("days.notAnswered", days.NotAnswered.Count, Html(string.Join(", ", days.NotAnswered.Take(20)))) : "") + "</p>");
+        if (days.RoundedAsked + days.RoundedOpen + days.RoundedTooOld > 0)
+            html.Append($"<p>{T("days.rounded", days.RoundedAsked, days.Rounded)}" + (days.RoundedOpen > 0 ? " " + T("days.roundedOpen", days.RoundedOpen) : "") +
+                (days.RoundedTooOld > 0 ? " " + T("days.roundedTooOld", days.RoundedTooOld) : "") + "</p>");
+        if (days.HigherDays > 0)
+            html.Append($"<p>{T("days.higher", days.HigherDays, days.HigherSymbols)}</p>");
+        if (days.Problems.Count == 0)
+            return;
+        html.Append($"<details class=\"sym\"><summary>{T("days.summary", days.ProblemSymbols)}</summary><table><tr><th>{T("content.th.symbol")}</th><th>{T("days.th.days")}</th>" +
+            $"<th>{T("days.th.right5m")}</th><th>{T("days.th.first")}</th><th>{T("days.th.last")}</th><th>{T("days.th.what")}</th><th>{T("days.th.example")}</th></tr>");
+        foreach (DayCheckProblem p in days.Problems)
+            html.Append($"<tr data-s=\"{Html(p.Symbol.ToUpperInvariant())}\"><td>{Html(p.Symbol)}</td><td class=\"r\">{p.Days}</td><td class=\"r\">{p.Right5m}</td>" +
+                $"<td>{p.First.ToString("dd-MM-yyyy", Nl)}</td><td>{p.Last.ToString("dd-MM-yyyy", Nl)}</td>" +
+                $"<td>{string.Join(", ", p.Kinds.Select(k => $"{k.Value}x {T("days.kind." + k.Key)}"))}</td><td>{Html(p.Example)}</td></tr>");
+        html.Append("</table></details>");
     }
 
 
@@ -383,12 +662,14 @@ internal static class SyncReport
         List<ExchangeCheck> checks = LoadDay(candleFolder, pageName);
         string title = T(ParseName(pageName).IsRun ? "page.runTitle" : "page.dayTitle", PageLabel(pageName, checks));
         Dictionary<string, Verdict> verdicts = checks.ToDictionary(c => c.Exchange, Judge);
+        foreach (ExchangeCheck check in checks)
+            Advise(candleFolder, pageName, check, verdicts[check.Exchange]);
         LogInfo log = LogInfo.Read(logCopy);
 
         // Every exchange that has a candle database, a check or a line in the log
         SortedSet<string> exchanges = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, long> databases = new(StringComparer.OrdinalIgnoreCase);
-        foreach (string file in Directory.GetFiles(candleFolder, "*.db"))
+        foreach (string file in DatabaseFiles(candleFolder))
         {
             string name = Path.GetFileNameWithoutExtension(file);
             databases[name] = new FileInfo(file).Length;
@@ -402,7 +683,38 @@ internal static class SyncReport
         int ok = verdicts.Values.Count(v => !v.Attention);
         int attention = verdicts.Values.Count(v => v.Attention);
         int notChecked = exchanges.Count(e => !verdicts.ContainsKey(e));
-        bool allOk = attention == 0 && checks.Count > 0 && log.Verdict != "ATTENTION";
+        //bool allOk = attention == 0 && checks.Count > 0 && log.Verdict != "ATTENTION";
+        // Since 01-01-2027 an exchange that was not in the run, or that no run can be done on, counts as well
+        List<Usability> usability = HasUsability(pageName) ? JudgeUsability(candleFolder, pageName, checks) : [];
+        bool allOk = attention == 0 && checks.Count > 0 && log.Verdict != "ATTENTION" && usability.All(u => u.Usable);
+
+        // What has to be done, per exchange (since 02-01-2027)
+        Dictionary<string, string> advice = new(StringComparer.OrdinalIgnoreCase);
+        List<string> act = [];
+        List<string> self = [];
+        foreach (string name in exchanges)
+        {
+            if (!verdicts.TryGetValue(checks.FirstOrDefault(c => c.Exchange.Equals(name, StringComparison.OrdinalIgnoreCase))?.Exchange ?? "", out Verdict? v))
+            {
+                // Not in this run, and no other run did it just before either
+                Usability? absent = usability.FirstOrDefault(u => u.Exchange.Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (absent == null || absent.Usable)
+                    continue;
+                advice[name] = AdviceHtml(true, absent.Why, "");
+                act.Add(name);
+                continue;
+            }
+            if (v.Attention)
+            {
+                advice[name] = string.Concat(v.Reasons.OrderByDescending(r => r.Act).Select(r => AdviceHtml(r.Act, r.Text, r.Why)));
+                (v.Reasons.Any(r => r.Act) ? act : self).Add(name);
+            }
+            else if (log.SummaryRows.TryGetValue(name, out string? said) && said != "ok")
+            {
+                advice[name] = AdviceHtml(false, T("advice.logOnly", said), "");
+                self.Add(name);
+            }
+        }
 
         StringBuilder html = new();
         PageStart(html, title);
@@ -415,23 +727,22 @@ internal static class SyncReport
             html.Append(T("short.none"));
         else
         {
+            if (usability.Count > 0)
+                html.Append(T("short.usable", usability.Count(u => u.Usable), usability.Count));
             html.Append(T("short.summary", checks.Count, ok, attention));
             if (notChecked > 0)
                 html.Append(T("short.notChecked", notChecked));
             if (log.Verdict != null)
                 html.Append(T("short.log", Html(T("verdict." + log.Verdict))));
+            html.Append("<br>" + (act.Count > 0 ? $"<span class=\"bad\">{T("advice.act")}</span>: {Html(string.Join(", ", act))}." : T("advice.nothing")));
+            if (self.Count > 0)
+                html.Append($"<br><span class=\"good\">{T("advice.self")}</span>: {Html(string.Join(", ", self))}.");
         }
         html.Append("</div>");
 
-        html.Append($"<div class=\"explain\"><b>{T("explain.title")}</b> {T("explain.intro")}<br><br>{T("explain.columns")}<ul>" +
-            $"<li>{T("explain.col.exchange")}</li><li>{T("explain.col.database")}</li><li>{T("explain.col.synced")}</li>" +
-            $"<li>{T("explain.col.symbols")}</li><li>{T("explain.col.complete")}</li><li>{T("explain.col.missing")}</li>" +
-            $"<li>{T("explain.col.behind", LagLimitMinutes)}</li><li>{T("explain.col.leftOut")}</li><li>{T("explain.col.funding")}</li>" +
-            $"<li>{T("explain.col.log")}</li><li>{T("explain.col.result")}</li></ul>{T("explain.filled")}</div>");
-
         // Exchange table, by name
         html.Append($"<h2>{T("h.exchanges")}</h2><table><tr>" + Th("exchange") + Th("database") + Th("synced") + Th("symbolsSynced") +
-            Th("complete") + Th("missing") + Th("behind", LagLimitMinutes) + Th("leftOut") + Th("funding") + Th("log") + Th("result") + "</tr>");
+            Th("complete") + Th("missing") + Th("behind", LagLimitMinutes) + Th("leftOut") + Th("funding") + Th("log") + Th("result") + Th("advice") + "</tr>");
         foreach (string name in exchanges)
         {
             ExchangeCheck? check = checks.FirstOrDefault(c => c.Exchange.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -440,7 +751,7 @@ internal static class SyncReport
             if (check == null)
             {
                 html.Append($"<tr><td>{Html(name)}</td><td class=\"r\">{db}</td><td colspan=\"7\" class=\"muted\">{T("noSync")}</td>" +
-                    $"<td>{logResult}</td><td>-</td></tr>");
+                    $"<td>{logResult}</td><td>-</td><td>{advice.GetValueOrDefault(name, "-")}</td></tr>");
                 continue;
             }
             Verdict v = verdicts[check.Exchange];
@@ -451,9 +762,16 @@ internal static class SyncReport
                 $"<td>{Local(check.FinishedUtc)}</td><td class=\"r\">{check.Done}/{check.Total}</td>" +
                 $"<td class=\"r\">{v.Complete}/{v.Checked}</td><td class=\"r{(v.Missing > 0 ? " bad" : "")}\">{N(v.Missing)}</td>" +
                 $"<td class=\"r\">{v.Behind}</td><td class=\"r\">{check.LeftOut.Count}</td>" +
-                $"<td class=\"r{(v.WithoutFunding > 0 ? " bad" : "")}\">{funding}</td><td>{logResult}</td><td>{Badge(!v.Attention)}</td></tr>");
+                $"<td class=\"r{(v.WithoutFunding > 0 ? " bad" : "")}\">{funding}</td><td>{logResult}</td><td>{Badge(!v.Attention)}</td>" +
+                $"<td>{advice.GetValueOrDefault(check.Exchange, "-")}</td></tr>");
         }
         html.Append("</table>");
+
+        html.Append($"<div class=\"explain\"><b>{T("explain.title")}</b> {T("explain.intro")}<br><br>{T("explain.columns")}<ul>" +
+            $"<li>{T("explain.col.exchange")}</li><li>{T("explain.col.database")}</li><li>{T("explain.col.synced")}</li>" +
+            $"<li>{T("explain.col.symbols")}</li><li>{T("explain.col.complete")}</li><li>{T("explain.col.missing")}</li>" +
+            $"<li>{T("explain.col.behind", LagLimitMinutes)}</li><li>{T("explain.col.leftOut")}</li><li>{T("explain.col.funding")}</li>" +
+            $"<li>{T("explain.col.log")}</li><li>{T("explain.col.result")}</li><li>{T("explain.col.advice")}</li></ul>{T("explain.filled")}</div>");
 
         // The log
         html.Append($"<h2>{T("h.log")}</h2>");
@@ -474,6 +792,10 @@ internal static class SyncReport
             $"<input id=\"filter\" placeholder=\"{T("filter.placeholder")}\" oninput=\"filterRows(this.value)\">");
         foreach (ExchangeCheck check in checks)
             AppendExchange(html, check, verdicts[check.Exchange]);
+
+        // At the very end (since 02-01-2027): the overview of the exchanges comes first
+        if (usability.Count > 0)
+            AppendUsability(html, usability);
 
         html.Append("<script>function filterRows(t){t=t.toUpperCase();document.querySelectorAll('tr[data-s]').forEach(function(r){" +
             "r.style.display=r.getAttribute('data-s').indexOf(t)>=0?'':'none';});" +
@@ -523,9 +845,15 @@ internal static class SyncReport
     private static void AppendExchange(StringBuilder html, ExchangeCheck check, Verdict v)
     {
         html.Append($"<details class=\"ex\" id=\"{Anchor(check.Exchange)}\"{(v.Attention ? " open" : "")}><summary>{Html(check.Exchange)} {Badge(!v.Attention)}");
-        html.Append(v.Attention ? " <span class=\"muted\">" + Html(string.Join("; ", v.Reasons)) + "</span>" : "");
+        html.Append(v.Attention ? " <span class=\"muted\">" + Html(string.Join("; ", v.Reasons.Select(r => r.Text))) + "</span>" : "");
         if (v.Known > 0)
             html.Append(" <span class=\"muted\">" + Html(T("note.known", v.Known, v.WithKnown)) + "</span>");
+        // Since 01-01-2027: a 1m series that starts after the coin began to trade. Information only: the
+        // exchange no longer serves that 1m, so it would stand here as attention every night.
+        List<SymbolCheck> lateStart = check.Symbols.Where(s => s.TradedSince.HasValue)
+            .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        if (lateStart.Count > 0)
+            html.Append(" <span class=\"muted\">" + Html(T("note.lateStart", lateStart.Count)) + "</span>");
         html.Append("</summary>");
         html.Append("<p>" + T("exchange.syncLine", Local(check.StartedUtc), Local(check.FinishedUtc), check.FromUtc.ToString("dd-MM-yyyy", Nl),
             Local(check.UntilUtc), check.Done, check.Total) + (check.Cancelled ? T("exchange.stopped") : "") +
@@ -572,6 +900,9 @@ internal static class SyncReport
             html.Append("</table></details>");
         }
 
+        if (check.DayCheck != null)
+            AppendDayCheck(html, check.DayCheck);
+
         // The content check: a sample of the stored candles laid next to the exchange
         if (check.Content != null)
             AppendContent(html, check.Content);
@@ -608,6 +939,17 @@ internal static class SyncReport
                     $"<td>{Html(string.Join(" | ", details))}</td></tr>");
             }
             html.Append("</table>");
+        }
+
+        // The symbols whose 1m starts late, with what is there instead
+        if (lateStart.Count > 0)
+        {
+            html.Append($"<details class=\"sym\"><summary>{T("lateStart.summary", lateStart.Count)}</summary><p>{T("lateStart.explain")}</p>" +
+                $"<table><tr><th>{T("lateStart.th.symbol")}</th><th>{T("lateStart.th.traded")}</th><th>{T("lateStart.th.first")}</th><th>{T("lateStart.th.instead")}</th></tr>");
+            foreach (SymbolCheck s in lateStart)
+                html.Append($"<tr data-s=\"{Html(s.Name.ToUpperInvariant())}\"><td>{Html(s.Name)}</td><td>{Local(s.TradedSince)}</td><td>{Local(s.First1m)}</td>" +
+                    $"<td>{(s.InsteadOf1m != null ? T("lateStart.instead", s.InsteadOf1m, Local(s.InsteadOf1mFrom)) : T("lateStart.nothing"))}</td></tr>");
+            html.Append("</table></details>");
         }
 
         // Left out
@@ -653,7 +995,7 @@ internal static class SyncReport
         PageStart(html, T("index.title"));
         html.Append($"<h1>{Html(T("index.title"))}</h1>");
         html.Append($"<div class=\"explain\">{T("index.explain")}</div>");
-        html.Append($"<table><tr><th>{T("index.th.day")}</th><th>{T("index.th.exchanges")}</th><th>{T("index.th.ok")}</th><th>{T("index.th.attention")}</th>" +
+        html.Append($"<table><tr><th>{T("index.th.day")}</th>" + Th("usable", "index.") + $"<th>{T("index.th.exchanges")}</th><th>{T("index.th.ok")}</th><th>{T("index.th.attention")}</th>" +
             $"<th>{T("index.th.checked")}</th><th>{T("index.th.complete")}</th>" + Th("missing", "index.") +
             $"<th>{T("index.th.behind")}</th><th>{T("index.th.log")}</th><th>{T("index.th.result")}</th></tr>");
         foreach (string name in names)
@@ -663,10 +1005,13 @@ internal static class SyncReport
             string page = name + ".html";
             bool hasPage = File.Exists(Path.Combine(reportFolder, page));
             LogInfo log = LogInfo.Read(Path.Combine(reportFolder, "logs", name + ".log"));
-            bool allOk = verdicts.Count > 0 && verdicts.All(v => !v.Attention) && log.Verdict != "ATTENTION";
+            //bool allOk = verdicts.Count > 0 && verdicts.All(v => !v.Attention) && log.Verdict != "ATTENTION";
+            List<Usability> usability = HasUsability(name) ? JudgeUsability(candleFolder, name, checks) : [];
+            bool allOk = verdicts.Count > 0 && verdicts.All(v => !v.Attention) && log.Verdict != "ATTENTION" && usability.All(u => u.Usable);
+            string usable = usability.Count == 0 ? "-" : $"{usability.Count(u => u.Usable)}/{usability.Count}";
             string label = Html(PageLabel(name, checks)) + (ParseName(name).IsRun ? "" : $" <span class=\"muted\">{T("index.day")}</span>");
             string dayText = hasPage ? $"<a href=\"{page}\">{label}</a>" : label;
-            html.Append($"<tr><td>{dayText}</td><td class=\"r\">{checks.Count}</td><td class=\"r\">{verdicts.Count(v => !v.Attention)}</td>" +
+            html.Append($"<tr><td>{dayText}</td><td class=\"r{(usability.Any(u => !u.Usable) ? " bad" : "")}\">{usable}</td><td class=\"r\">{checks.Count}</td><td class=\"r\">{verdicts.Count(v => !v.Attention)}</td>" +
                 $"<td class=\"r{(verdicts.Any(v => v.Attention) ? " bad" : "")}\">{verdicts.Count(v => v.Attention)}</td>" +
                 $"<td class=\"r\">{N(verdicts.Sum(v => v.Checked))}</td><td class=\"r\">{N(verdicts.Sum(v => v.Complete))}</td>" +
                 $"<td class=\"r\">{N(verdicts.Sum(v => v.Missing))}</td><td class=\"r\">{N(verdicts.Sum(v => v.Behind))}</td>" +

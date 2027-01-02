@@ -599,7 +599,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
             MarkerType = MarkerType.Circle,
             MarkerSize = 3,
             MarkerFill = OxyColors.DodgerBlue,
-            TrackerFormatString = "{0}\n{2:dd-MM-yyyy HH:mm}\n{4:N2}",
+            TrackerFormatString = "{0}\n{2:ddd dd-MM-yyyy HH:mm}\n{4:N2}",
         };
 
         // In local time, like the per day charts and the realized line below. The snapshots are
@@ -620,7 +620,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
                 Color = OxyColors.Orange,
                 StrokeThickness = 2,
                 LineStyle = LineStyle.Dash,
-                TrackerFormatString = "{0}\n{2:dd-MM-yyyy HH:mm}\n{4:N2}",
+                TrackerFormatString = "{0}\n{2:ddd dd-MM-yyyy HH:mm}\n{4:N2}",
             };
 
             foreach (AssetSnapshotTools.AssetSnapshotDay day in AssetSnapshotDayList)
@@ -646,7 +646,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
                     return new DataPoint(DateTimeAxis.ToDouble(ToLocal(point.Date)), (double)point.Value);
                 },
                 // {Symbol} and {Profit} are read from the RealizedCapitalPoint under the cursor
-                TrackerFormatString = "{0}\n{2:dd-MM-yyyy HH:mm} {Symbol}\n{Profit:N2} = {4:N2}",
+                TrackerFormatString = "{0}\n{2:ddd dd-MM-yyyy HH:mm} {Symbol}\n{Profit:N2} = {4:N2}",
             };
             model.Series.Add(realized);
         }
@@ -777,7 +777,7 @@ public partial class DashboardPositionsViewModel : ObservableObject
             StrokeColor = OxyColors.DarkGreen,
             StrokeThickness = 1,
             // {0}=series title  {2}=date (X midpoint, OADate double)  {Y1}=bar top value (RectangleBarItem property)
-            TrackerFormatString = "{0}\n{2:dd-MM-yyyy}\n{Y1:N0}",
+            TrackerFormatString = "{0}\n{2:ddd dd-MM-yyyy}\n{Y1:N0}",
         };
 
         foreach (QueryPositionData data in QueryPositionDataList)
@@ -842,8 +842,8 @@ public partial class DashboardPositionsViewModel : ObservableObject
             IncreasingColor = OxyColors.Green,
             DecreasingColor = OxyColors.Red,
             Color = OxyColors.White,
-            // Same text content as the Photino/Blazor popup (Dashboard.razor's chart-bar-wrapper title): date, netto, beste, slechtste.
-            TrackerFormatString = "{2:dd-MM-yyyy}: netto {6:" + QuoteData!.DisplayFormat + "}, beste {3:" + QuoteData!.DisplayFormat + "}, slechtste {4:" + QuoteData!.DisplayFormat + "}",
+            // Same text content as the Photino/Blazor popup (Dashboard.razor's chart-bar-wrapper title): day+date, netto, beste+slechtste.
+            TrackerFormatString = "{2:ddd dd-MM-yyyy}\nnetto {6:" + QuoteData!.DisplayFormat + "}\nbeste {3:" + QuoteData!.DisplayFormat + "}, slechtste {4:" + QuoteData!.DisplayFormat + "}",
         };
 
         foreach (QueryPositionData data in QueryPositionDataList)

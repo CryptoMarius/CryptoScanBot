@@ -49,6 +49,16 @@ public partial class TraderMiscSettingsViewModel : ObservableObject
     [ObservableProperty]
     private decimal _maxPositionDurationDays = 0m; // decimal (EXACT match, in days; 0 = off)
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProfitExitEnabled))]
+    private decimal _profitExitAfterHours = 0m; // decimal (EXACT match, in hours; 0 = off)
+
+    [ObservableProperty]
+    private decimal _profitExitPercentage = 0.1m; // decimal (EXACT match, % beyond the break-even price)
+
+    // The percentage has no meaning while the rule is off
+    public bool ProfitExitEnabled => ProfitExitAfterHours > 0;
+
     // Slot limits (all int - EXACT match)
     [ObservableProperty]
     private int _slotsMaximalLong = 1;
@@ -74,6 +84,8 @@ public partial class TraderMiscSettingsViewModel : ObservableObject
         LossCooldownTime = settings.LossCooldownTime;
         CooldownInCandles = settings.CooldownInCandles;
         MaxPositionDurationDays = settings.MaxPositionDurationDays;
+        ProfitExitAfterHours = settings.ProfitExitAfterHours;
+        ProfitExitPercentage = settings.ProfitExitPercentage;
         SoundTradeNotification = general.SoundTradeNotification;
 
         SlotsMaximalLong = settings.SlotsMaximalLong;
@@ -93,6 +105,8 @@ public partial class TraderMiscSettingsViewModel : ObservableObject
         settings.LossCooldownTime = LossCooldownTime;
         settings.CooldownInCandles = CooldownInCandles;
         settings.MaxPositionDurationDays = MaxPositionDurationDays;
+        settings.ProfitExitAfterHours = Math.Max(0m, ProfitExitAfterHours);
+        settings.ProfitExitPercentage = Math.Max(0m, ProfitExitPercentage);
         general.SoundTradeNotification = SoundTradeNotification;
 
         settings.SlotsMaximalLong = SlotsMaximalLong;

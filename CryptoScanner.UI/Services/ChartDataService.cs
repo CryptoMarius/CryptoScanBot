@@ -411,6 +411,37 @@ public static class ChartDataService
         return dots;
     }
 
+    /// <summary>
+    /// The vertical line of the signal the chart was opened from: the same marker as the open of a
+    /// position below, in the colour of the signal, on the candle of the signal. The Avalonia
+    /// chart draws the same (Signals.DrawMarker).
+    /// </summary>
+    /// <param name="candles">The candles the chart draws, the running one included.</param>
+    public static void AddSignalMarker(ChartSignalMarker marker, CryptoInterval interval,
+        CandleTime from, CandleTime to, IEnumerable<CryptoCandle> candles,
+        List<ChartSegment> segments, List<ChartVertical> verticals)
+    {
+        CandleTime openTime = marker.GetCandleOpenTime(interval.Duration);
+        if (openTime < from || openTime > to)
+            return;
+
+        bool isLong = marker.Side == CryptoTradeSide.Long;
+        var styles = ChartStyleSettings.Current;
+        ChartLineStyle openStyle = styles.Get(isLong ? "positionOpenLong" : "positionOpenShort");
+        var style = new ChartLineStyle
+        {
+            Color = styles.Get(isLong ? "signalLong" : "signalShort").Color,
+            LineWidth = openStyle.LineWidth,
+            LineStyle = openStyle.LineStyle,
+        };
+
+        long time = openTime.ToUnixSeconds();
+        var bounds = marker.GetLineBounds(candles, openTime);
+        segments.Add(Vertical(time, bounds.Top, bounds.Above, style));
+        segments.Add(Vertical(time, bounds.Bottom, bounds.Below, style));
+        verticals.Add(new ChartVertical { time = time, color = style.ToCssColor() });
+    }
+
     /// <param name="verticals">Filled with the open moment of every position drawn, for the
     /// sub-panels to carry down. Same times as the vertical markers on the main chart.</param>
     /// <param name="candles">The candles the chart is drawing. In a position window that is the

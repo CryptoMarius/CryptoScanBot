@@ -121,13 +121,24 @@ public class SymbolService : IDisposable
     public DateTime? SelectedWindowStart { get; private set; }
     public DateTime? SelectedWindowEnd { get; private set; }
 
-    public void SetSelectedSymbol(CryptoSymbol? symbol) => SetSelectedSymbol(symbol, null);
+    /// <summary>
+    /// The signal the selection came from, null for any other row. The chart page marks its moment
+    /// with a vertical line.
+    /// </summary>
+    public ChartSignalMarker? SelectedSignal { get; private set; }
+
+    /// <summary>
+    /// A symbol on its own (the symbol panel, the trading app commands). The marked signal stays as
+    /// long as it is the same symbol.
+    /// </summary>
+    public void SetSelectedSymbol(CryptoSymbol? symbol)
+        => SetSelectedSymbol(symbol, null, null, null, symbol == SelectedSymbol ? SelectedSignal : null);
 
     public void SetSelectedSymbol(CryptoSymbol? symbol, CryptoInterval? interval)
         => SetSelectedSymbol(symbol, interval, null, null);
 
     public void SetSelectedSymbol(CryptoSymbol? symbol, CryptoInterval? interval,
-        DateTime? windowStart, DateTime? windowEnd)
+        DateTime? windowStart, DateTime? windowEnd, ChartSignalMarker? signal = null)
     {
         // An interval on its own counts as a change: double clicking a 15m signal while the chart
         // already shows that same symbol on 1h still has to move the chart to 15m. So does a
@@ -135,12 +146,14 @@ public class SymbolService : IDisposable
         bool changed = SelectedSymbol != symbol
             || (interval != null && interval != SelectedInterval)
             || windowStart != SelectedWindowStart
-            || windowEnd != SelectedWindowEnd;
+            || windowEnd != SelectedWindowEnd
+            || signal != SelectedSignal;
 
         SelectedSymbol = symbol;
         SelectedInterval = interval;
         SelectedWindowStart = windowStart;
         SelectedWindowEnd = windowEnd;
+        SelectedSignal = signal;
 
         if (changed)
             SelectedSymbolChanged?.Invoke();

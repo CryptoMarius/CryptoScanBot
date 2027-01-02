@@ -27,7 +27,7 @@
 - Platformafhankelijke zaken (mappen, processen, besturingssysteem) alleen via `IPlatformService`, nooit rechtstreeks via `Environment.SpecialFolder` of iets vergelijkbaars.
 
 ## Werkwijze
-- Wijzigingen altijd in de echte projectmap (`E:\Projects\CryptoScanBot`), niet in een worktree.
+- Wijzigingen altijd in de echte projectmap (`F:\Projects\CryptoScanBot`), niet in een worktree.
 - Git alleen om te lezen (log, show, diff, status). Committen doet de gebruiker: commits nooit noemen, aanbieden of voorstellen, ook geen commitbericht, tenzij de gebruiker er zelf om vraagt.
 - `Roadmap.txt` en `Release Changes.txt` niet aanraken.
 - Nooit applicaties starten of afsluiten (scanners, emulator, UI's); dat doet de gebruiker zelf.
@@ -45,6 +45,15 @@
 - Een wachtrijbestand dat eindigt op `.debug.json` draait alleen in de Debug-emulator. De Release-emulator slaat het over en laat het staan (`EmulatorQueueFolder.DebugOnlySuffix`). De Debug-emulator draait zowel `.json` als `.debug.json`.
 - Zet nieuwe wachtrijbestanden daarom direct als `.debug.json` klaar wanneer ze in de Debug-emulator moeten draaien (zoals strategieën die alleen in Debug bestaan). Dan hoeft er later niets hernoemd te worden.
 - Een bestand dat (nog) niet mag draaien, krijgt een extra extensie achter `.json`, bijvoorbeeld `.json.na-nieuwe-build`. Beide emulators slaan het dan over.
+
+## Metingen en rapporten
+- Staat hier omdat het in memory al drie keer was vastgelegd (26-09, 09-11 en 03-12-2026) en op 30-12-2026 toch weer misging.
+- **Nooit een periode opsplitsen**: geen helften, kwartalen of andere deelperiodes. Niet meten, niet als kolom, niet in een script, niet als controle op toeval, niet in de chat. De "halveringstest" bestaat niet meer. Alleen winst per maand mag, als risicocheck of als de gebruiker erom vraagt.
+- Doet een bestaand script, een andere sessie of een oude notitie het wel: die kolommen eruit halen voordat er iets getoond of geconcludeerd wordt.
+- **Eén periode voor alles**: alle intervallen, munten en varianten in een vergelijking over dezelfde datums, standaard 01-01-2026 tot 01-10-2026. Nooit "de laatste N candles", want dan krijgt elk interval een andere periode. Geen andere periode voorstellen.
+- Robuustheid alleen met neighbours en "zonder de beste 10".
+- Elk rapport en elk antwoord over een meting begint in gewone taal met: wat er is nagebootst, de periode in datums, welke munten, de inzet per trade en de fees. Pas daarna cijfers.
+- Vóór het tonen van een meting nalopen: staat er ergens "helft", "h1/h2", "periode 1/2" of een periode die per interval verschilt? Dan eerst herstellen.
 
 ## Marktdata
 - Periodes zonder candles of trades zijn normaal en worden geaccepteerd. Een minuut zonder trade wordt vlak ingevuld, `LastCandleSynchronized` blijft bij de eerste ingevulde minuut staan, en het uurlijkse verversen haalt die minuten alsnog bij de exchange op. De herstart van de streams na 24 uur is de buitengrens.

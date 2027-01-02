@@ -94,7 +94,10 @@ public static class EmulatorBootstrap
             // is a no-op when there is nothing to migrate but kept here to mirror the live
             // scanner's load order exactly.
             await DataStore.LoadCandlesAsync();
-            await CandleDatabase.LoadCandlesAsync();
+            // Since 01-01-2027 only how far every interval is synchronized, no candles: a run, a chart and
+            // a fetch all read their own, and opening the emulator just to look needs none at all.
+            //await CandleDatabase.LoadCandlesAsync();
+            await CandleDatabase.LoadSyncStateAsync();
 
             GlobalData.AddTextToLogTab($"Active exchange: {activeExchange.Name} ({activeExchange.SymbolListName.Count} symbols loaded)");
         }

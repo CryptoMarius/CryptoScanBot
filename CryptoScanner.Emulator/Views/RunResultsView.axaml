@@ -21,9 +21,9 @@
                  was still there. The examples stay in the tooltip. -->
             <!--<TextBox Width="420" Text="{Binding LabelFilter}"
                      Watermark="label words and conditions, e.g. dbr counts=1 recoveryfactor&gt;2 totalpnl&gt;0"-->
-            <TextBox Width="420" Text="{Binding LabelFilter}"
+            <TextBox Width="420" Text="{Binding DescriptionFilter}"
                      Watermark="(no filter - all runs; hover for help)"
-                     ToolTip.Tip="Shows only the runs whose label contains every word, in any order and case.&#10;A word with an operator (&gt; &lt; &gt;= &lt;= = !=) is a condition on a number column. Its name is the column header without spaces and dots, in any case:&#10;  recoveryfactor&gt;2  totalpnl&gt;0  drawdown%&lt;20  win%&gt;=50  peakcap&lt;5000  (two on one field give a range: drawdown%&gt;5 drawdown%&lt;20)&#10;One name without a column: counts=1 keeps the runs whose recovery factor counts in the ranking (not greyed).&#10;Avg dur., Min dur. and Max dur. are tested in days: avgdur&gt;2.&#10;An unknown name is reported in the status line under the grid.&#10;Empty shows all runs."/>
+                     ToolTip.Tip="Shows only the runs whose description contains every word, in any order and case.&#10;A word with an operator (&gt; &lt; &gt;= &lt;= = !=) is a condition on a number column. Its name is the column header without spaces and dots, in any case:&#10;  recoveryfactor&gt;2  totalpnl&gt;0  drawdown%&lt;20  win%&gt;=50  peakcap&lt;5000  (two on one field give a range: drawdown%&gt;5 drawdown%&lt;20)&#10;One name without a column: counts=1 keeps the runs whose recovery factor counts in the ranking (not greyed).&#10;Avg dur., Min dur. and Max dur. are tested in days: avgdur&gt;2.&#10;An unknown name is reported in the status line under the grid.&#10;Empty shows all runs."/>
         </StackPanel>
 
         <!-- The label of the selected run, next to the filter in a box of a fixed height of three lines
@@ -64,7 +64,7 @@
                     <Separator/>
                     <MenuItem Header="Adjust columns…" Click="OnAdjustColumnsClick"/>
                     <Separator/>
-                    <MenuItem Header="Edit label…" Click="OnEditLabelClick"/>
+                    <MenuItem Header="Edit description…" Click="OnEditDescriptionClick"/>
                     <MenuItem Header="Show positions…" Click="OnShowPositionsClick"/>
                     <MenuItem Header="Show signals…" Click="OnShowSignalsClick"/>
                     <MenuItem Header="Show settings GUI" Click="OnShowSettingsGuiClick"/>
@@ -111,7 +111,7 @@
                      the 29-08-2026 break (+432,07 against +734,17 for the same settings) could only
                      be found from dates and commits (open point 52). -->
 				<DataGridTextColumn Header="Build" Binding="{Binding BuildStampText}" SortMemberPath="BuildStampText" Width="120"/>
-				<DataGridTextColumn Header="Label" Binding="{Binding Label}" SortMemberPath="Label" Width="400"/>
+				<DataGridTextColumn Header="Description" Binding="{Binding Description}" SortMemberPath="Description" Width="400"/>
 				<DataGridTextColumn Header="Period" Binding="{Binding Period}" SortMemberPath="Period" Width="210"/>
 				<DataGridTextColumn Header="Finished" Binding="{Binding FinishedLocal}" SortMemberPath="FinishedLocal" Width="130" IsVisible="False"/>
 				<DataGridTextColumn Header="Duration" Binding="{Binding Duration}" SortMemberPath="DurationSpan" Width="90"/>

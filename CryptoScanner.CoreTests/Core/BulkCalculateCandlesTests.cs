@@ -61,6 +61,31 @@ public class BulkCalculateCandlesTests : TestBase
     }
 
 
+    /// <summary>
+    /// Binance took the tick size of BNB from 0.01 to 0.1 on 17-12-2026, and the daily candles that were
+    /// built again after that day lost their second decimal. Built twice here: the second time updates
+    /// the candle that is there already.
+    /// </summary>
+    [TestMethod]
+    public void TickSizeBecameCoarser_TargetCandlesKeepTheDecimalsOfTheSource()
+    {
+        CryptoSymbol symbol = MakeSymbol();
+        symbol.PriceTickSize = 0.1m;
+        symbol.PriceDecimals = 1;
+        CandleTime first = CandleTime.AlignFromDateTime(new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc), 60);
+        AddMinutes(symbol, first, 60);
+
+        for (int i = 0; i < 2; i++)
+        {
+            CryptoCandle candle = Derive(symbol, CryptoIntervalPeriod.interval1h, first + 60)[first];
+            Assert.AreEqual(100.00m, candle.Open);
+            Assert.AreEqual(100.64m, candle.High);
+            Assert.AreEqual(99.95m, candle.Low);
+            Assert.AreEqual(100.59m, candle.Close);
+        }
+    }
+
+
     [TestMethod]
     public void FirstSourceCandleOnBoundary_FirstTargetCandleIsBuilt()
     {

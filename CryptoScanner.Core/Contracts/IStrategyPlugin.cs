@@ -57,6 +57,15 @@ public interface IStrategyPlugin
     /// zone proximity (e.g. SuperTrendBreakout) should return true.</summary>
     bool RequiresDlzZones => false;
 
+    /// <summary>
+    /// True when a strategy of this plugin reads the trend, the change of character or the support and
+    /// resistance levels, which all come from the ZigZag. The emulator then replays a run from its start
+    /// instead of extending it, when the rules of the ZigZag changed since its state was stored
+    /// (Trend.ZigZagIndicator.RuleVersion). The zones are covered by <see cref="RequiresDlzZones"/> and
+    /// RequiredZoneKinds, the trend filters in the settings are looked at separately.
+    /// </summary>
+    bool ReadsZigZag => false;
+
     /// <summary>Optional chart overlay (band drawing, labels, etc.).</summary>
     IChartOverlay? ChartOverlay => null;
 

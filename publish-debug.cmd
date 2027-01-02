@@ -51,7 +51,7 @@ if not defined VERSION goto noversion
 
 rem Output folder for the packages and their zips. Do NOT end it with a backslash (tar.exe chokes
 rem on it, see publish-release.cmd); the next line strips one if it is there anyway.
-set PUBLISHDIR=E:\CryptoScanBot\bin\Debug\Build
+set PUBLISHDIR=F:\CryptoScanBot\bin\Debug\Build
 if "%PUBLISHDIR:~-1%"=="\" set PUBLISHDIR=%PUBLISHDIR:~0,-1%
 
 if not exist "%PUBLISHDIR%" mkdir "%PUBLISHDIR%"

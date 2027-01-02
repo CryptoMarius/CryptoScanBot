@@ -17,8 +17,34 @@ public static class QueueEntryApplier
     /// (<see cref="QueueBaseline"/>), so "the settings decide" below means: the default decides.
     /// Returns the overrides for <see cref="SignalGridExpander.Revert"/>; the other keys are written
     /// over the settings objects of the baseline, which are thrown away after the entry.
+    /// An entry with a base configuration (<see cref="EmulatorQueueEntry.Base"/>) gets that first.
     /// </summary>
     public static List<SignalGridExpander.Override> Apply(EmulatorQueueEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.Base))
+            return ApplyCore(entry);
+
+        // An entry that names a base only spells out its differences. Without that base it would run on
+        // the defaults of the code and look like a normal result.
+        if (entry.BaseEntry == null)
+            throw new InvalidOperationException($"the base configuration \"{entry.Base}\" was not read");
+
+        // First the base, then the entry over it, with the very same steps
+        List<SignalGridExpander.Override> overrides = ApplyCore(entry.BaseEntry);
+        try
+        {
+            overrides.AddRange(ApplyCore(entry));
+            return overrides;
+        }
+        catch
+        {
+            SignalGridExpander.Revert(overrides);
+            throw;
+        }
+    }
+
+
+    private static List<SignalGridExpander.Override> ApplyCore(EmulatorQueueEntry entry)
     {
         // Omitted = the settings decide, like every other key of an entry (31-10-2026).
         // Until then a missing StopLossPercentage ran on a default of 2%, and the limit
@@ -86,6 +112,9 @@ public static class QueueEntryApplier
             foreach (CryptoQuoteData quote in GlobalData.Settings.QuoteCoins.Values)
                 quote.MinimalVolume = entry.MinimalVolume.Value;
         }
+
+        // Which quote coins take part, put back by QueueBaseline.Restore as well
+        QueueQuotes.Apply(entry.Quotes);
 
         List<SignalGridExpander.Override> overrides = SignalGridExpander.Apply(entry);
 

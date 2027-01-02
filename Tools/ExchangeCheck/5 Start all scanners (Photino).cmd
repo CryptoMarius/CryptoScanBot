@@ -12,8 +12,8 @@ rem  is exactly what that lock is for. Stop those first, or point DATA at a set
 rem  of folders of its own.
 rem
 rem  Change these lines if your folders are somewhere else:
-set "BIN=E:\CryptoScanBot\bin\Release\Bin"
-set "DATA=E:\CryptoScanBot\Data"
+set "BIN=F:\CryptoScanBot\bin\Release\Bin"
+set "DATA=F:\CryptoScanBot\Data"
 set "WAIT=5"
 rem ==========================================================================
 

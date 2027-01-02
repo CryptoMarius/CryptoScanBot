@@ -12,7 +12,10 @@ public class DatabaseMigration
     //public readonly static int CurrentDatabaseVersion = 121;
     //public readonly static int CurrentDatabaseVersion = 122;
     //public readonly static int CurrentDatabaseVersion = 123;
-    public readonly static int CurrentDatabaseVersion = 124;
+    //public readonly static int CurrentDatabaseVersion = 124;
+    //public readonly static int CurrentDatabaseVersion = 125;
+    //public readonly static int CurrentDatabaseVersion = 126;
+    public readonly static int CurrentDatabaseVersion = 127;
 
 
     /// <summary>
@@ -3021,6 +3024,103 @@ public class DatabaseMigration
             using var transaction = database.BeginTransaction();
 
             try { database.Connection.Execute("alter table Quote add RiskPercentage REAL NOT NULL DEFAULT 0", transaction: transaction); } catch { } // ignore
+
+            // update version
+            version.Version += 1;
+            database.Connection.Update(version, transaction);
+            transaction.Commit();
+        }
+
+
+        // Version 125 (28-12-2026): a continuation (an extension, or a run resumed after an
+        // interruption) never went through EmulatorDb.StartRun, which is what clears QueuePriority for
+        // an ordinary run once it starts - so a completed continuation could keep showing the manual
+        // order it was queued with (e.g. -1 from "queue first") in the Results grid's Order column
+        // forever. Clears it on every run that is not itself still a prepared row (Result
+        // "draft"/"hold"/"queued", see EmulatorDb), where QueuePriority no longer means anything.
+        if (CurrentVersion > version.Version && version.Version == 124)
+        {
+            using var transaction = database.BeginTransaction();
+
+            database.Connection.Execute(
+                "update EmulatorRun set QueuePriority = null " +
+                "where QueuePriority is not null and Result not in ('draft', 'hold', 'queued')", transaction: transaction);
+
+            // update version
+            version.Version += 1;
+            database.Connection.Update(version, transaction);
+            transaction.Commit();
+        }
+
+
+        // Version 126 (30-12-2026): the account value at the start and the end of a run as columns, and an
+        // index with everything the Results grid shows (EmulatorRunTable). The grid read the equity curve
+        // of every run on every refresh, up to minutes with 3.300 runs. The columns are generated, so no
+        // row is rewritten; making the index reads every equity curve one last time.
+        if (CurrentVersion > version.Version && version.Version == 125)
+        {
+            long runs = database.Connection.ExecuteScalar<long>("select count(*) from EmulatorRun");
+            if (runs > 0)
+                GlobalData.AddTextToLogTab($"Database version 126: indexing {runs} emulator run(s) for the Results grid, this can take a few minutes...");
+
+            using var transaction = database.BeginTransaction();
+
+            // A table rebuilt by version 121 or 123 just now has them already
+            HashSet<string> existing = new(database.Connection.Query<string>(
+                "select name from pragma_table_xinfo('EmulatorRun')", transaction: transaction), StringComparer.OrdinalIgnoreCase);
+            foreach ((string name, string definition) in EmulatorRunTable.GeneratedColumns)
+            {
+                if (!existing.Contains(name))
+                    database.Connection.Execute($"alter table EmulatorRun add {name} {definition}", transaction: transaction);
+            }
+            database.Connection.Execute(EmulatorRunTable.CreateGridIndexSql, transaction: transaction);
+
+            // update version
+            version.Version += 1;
+            database.Connection.Update(version, transaction);
+            transaction.Commit();
+        }
+
+
+        // Version 127 (30-12-2026): the state a run ended with moves from the column RunStateJson to a table
+        // of its own (EmulatorRunStateTable), so a hold or an extend no longer rewrites it. A transaction
+        // per run: a migration that is interrupted goes on with the runs that are left, and the space a
+        // state leaves in the file is used again by the next ones.
+        if (CurrentVersion > version.Version && version.Version == 126)
+        {
+            database.Connection.Execute(EmulatorRunStateTable.CreateSql);
+
+            // Only in a database that had an early build of version 126
+            if (database.Connection.ExecuteScalar<long>("select count(*) from pragma_table_xinfo('EmulatorRun') where name = 'HasRunState'") > 0)
+            {
+                using var cleanup = database.BeginTransaction();
+                database.Connection.Execute($"drop index if exists {EmulatorRunTable.GridIndexName}", transaction: cleanup);
+                database.Connection.Execute("alter table EmulatorRun drop column HasRunState", transaction: cleanup);
+                database.Connection.Execute(EmulatorRunTable.CreateGridIndexSql, transaction: cleanup);
+                cleanup.Commit();
+            }
+
+            // typeof() looks at the header of the row only, not at the state
+            List<int> todo = database.Connection.Query<int>(
+                "select Id from EmulatorRun where typeof(RunStateJson) <> 'null'").AsList();
+            if (todo.Count > 0)
+                GlobalData.AddTextToLogTab($"Database version 127: moving the stored state of {todo.Count} emulator run(s) to its own table, this can take several minutes...");
+
+            int done = 0;
+            foreach (int runId in todo)
+            {
+                using var move = database.BeginTransaction();
+                database.Connection.Execute(
+                    "insert into EmulatorRunState (RunId, StateJson) select Id, RunStateJson from EmulatorRun where Id = @runId and RunStateJson <> '' " +
+                    "on conflict (RunId) do update set StateJson = excluded.StateJson", new { runId }, move);
+                database.Connection.Execute("update EmulatorRun set RunStateJson = null where Id = @runId", new { runId }, move);
+                move.Commit();
+
+                if (++done % 100 == 0)
+                    GlobalData.AddTextToLogTab($"Database version 127: {done} of {todo.Count} runs");
+            }
+
+            using var transaction = database.BeginTransaction();
 
             // update version
             version.Version += 1;

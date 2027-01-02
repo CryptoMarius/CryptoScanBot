@@ -406,7 +406,7 @@ public partial class ZigZagIndicator
 
     /// <summary>
     /// The raw pivots worked out again from <paramref name="series"/>, the way Calculate finds them: a
-    /// candle in the middle of the 8-candle buffer that is a swing low and/or high, low first. Kept from
+    /// candle in the middle of the 8-candle buffer that is a swing low and/or high, in the order of HighComesFirst. Kept from
     /// the first stored one on; the reason when the start, the count or the checksum is not what was stored, else null.
     /// </summary>
     //private bool RebuildPivots(List<CryptoCandle> series, uint firstTime, bool firstHigh, int count, uint lastFed, ulong checksum)
@@ -432,15 +432,22 @@ public partial class ZigZagIndicator
             if (!buffer.Add(candle))
                 continue;
             CryptoCandle middle = buffer.queue[5];
-            foreach (char pointType in new[] { 'L', 'H' })
+            //foreach (char pointType in new[] { 'L', 'H' })
+            char[] order = HighComesFirst(middle) ? ['H', 'L'] : ['L', 'H'];
+            foreach (char pointType in order)
             {
                 bool found = pointType == 'L' ? buffer.IsLowPoint(true, 5) : buffer.IsHighPoint(true, 5);
+                // The first stored pivot can end a flat stretch that began before the series (31-12-2026). It is a
+                // pivot because it was stored as one; the checksum below still compares its candle.
+                if (!found && !started && middle.OpenTime.Minutes == firstTime && (pointType == 'H') == firstHigh)
+                    found = true;
                 if (!found)
                     continue;
                 if (!started)
                 {
-                    // Before the first stored one, or the low of the same candle when the list starts with its high
-                    if (middle.OpenTime.Minutes < firstTime || (middle.OpenTime.Minutes == firstTime && pointType == 'L' && firstHigh))
+                    // Before the first stored one, or the first of the same candle when the list starts with its second
+                    //if (middle.OpenTime.Minutes < firstTime || (middle.OpenTime.Minutes == firstTime && pointType == 'L' && firstHigh))
+                    if (middle.OpenTime.Minutes < firstTime || (middle.OpenTime.Minutes == firstTime && pointType == order[0] && (pointType == 'H') != firstHigh))
                         continue;
                     if (middle.OpenTime.Minutes != firstTime || (pointType == 'H') != firstHigh)
                         return $"first raw pivot {pointType} {middle.OpenTime.ToDateTime():yyyy-MM-dd HH:mm}, stored {(firstHigh ? 'H' : 'L')} {new CandleTime(firstTime).ToDateTime():yyyy-MM-dd HH:mm}";
@@ -456,6 +463,8 @@ public partial class ZigZagIndicator
             return $"{PivotList.Count} raw pivots, stored {count}";
         if (PivotChecksum(PivotList) != checksum)
             return "raw pivots differ";
+        // The buffer of the indicator itself was filled from its 8 candles only
+        ZigZagLanceBeggs.TakeFlatStretches(buffer);
         return null;
     }
 

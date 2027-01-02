@@ -26,6 +26,15 @@ public class ZigZagLanceBeggs(bool useHighLow)
     // deterministic, so two equal decimals stay equal doubles and the ordering is preserved.
     private readonly List<double> queueHigh = [];
     private readonly List<double> queueLow = [];
+
+    // The flat stretch every buffered candle belongs to (31-12-2026). The patterns below know up to four
+    // equal highs or lows, because more do not fit in the buffer; a longer flat top was not seen at all.
+    // So its length, and what came before it, is counted along as the candles come in.
+    private readonly record struct Flat(double First, int Length, bool TwoLowerBefore, bool TwoHigherBefore);
+    private readonly List<Flat> queueFlatHigh = [];
+    private readonly List<Flat> queueFlatLow = [];
+    private const int LongFlat = 5;
+
     public bool UseIdenticalValues { get; set; } = true; // Use exact value matches or allow a margin
     public decimal MarginPercentage { get; set; } = 0.1m;  // Percentage margin for approximate equality
 
@@ -52,6 +61,36 @@ public class ZigZagLanceBeggs(bool useHighLow)
     {
         var candleValue = GetLowValue(offset);
         return value < candleValue && !ValuesAreEqual(value, candleValue);
+    }
+
+
+    // The flat stretch the newest value belongs to: the one of the candle before it when it is equal, else a new one
+    private Flat NextFlat(List<double> values, List<Flat> flats)
+    {
+        double value = values[^1];
+        if (flats.Count > 0 && ValuesAreEqual(value, flats[^1].First))
+            return flats[^1] with { Length = flats[^1].Length + 1 };
+        bool LessThanValue(double other) => other < value && !ValuesAreEqual(value, other);
+        bool MoreThanValue(double other) => other > value && !ValuesAreEqual(value, other);
+        bool enough = values.Count > 2;
+        return new Flat(value, 1,
+            enough && LessThanValue(values[^2]) && LessThanValue(values[^3]),
+            enough && MoreThanValue(values[^2]) && MoreThanValue(values[^3]));
+    }
+
+
+    /// <summary>
+    /// Takes over the flat stretches of a buffer that was fed the same candles from further back. A buffer
+    /// restored from its 8 candles alone does not know how a longer stretch began.
+    /// </summary>
+    internal void TakeFlatStretches(ZigZagLanceBeggs other)
+    {
+        if (other.queue.Count != queue.Count || queue.Count == 0 || other.queue[^1].OpenTime != queue[^1].OpenTime)
+            return;
+        queueFlatHigh.Clear();
+        queueFlatHigh.AddRange(other.queueFlatHigh);
+        queueFlatLow.Clear();
+        queueFlatLow.AddRange(other.queueFlatLow);
     }
 
 
@@ -149,6 +188,21 @@ public class ZigZagLanceBeggs(bool useHighLow)
                IsHigherHigh(currentHigh, offset - 1);
         if (compareRight)
             result &= IsHigherHigh(currentHigh, offset + 1);
+        return result;
+    }
+
+    // Check for two previous bars with Lower Highs, five or more equals highests bars, two next bars with Lower Highs
+    // currentBar=Last EQ bar
+    private bool Has_LH_LH_LongFlat_LH_LH(bool compareRight, int offset)
+    {
+        Flat flat = queueFlatHigh[offset];
+        bool result = flat.Length >= LongFlat && flat.TwoLowerBefore;
+        if (compareRight)
+        {
+            double currentHigh = GetHighValue(offset);
+            result = result && IsHigherHigh(currentHigh, offset + 1) &&
+               IsHigherHigh(currentHigh, offset + 2);
+        }
         return result;
     }
 
@@ -254,6 +308,22 @@ public class ZigZagLanceBeggs(bool useHighLow)
     }
 
 
+    // Check for two previous bars with Higher Lows, five or more equals lowests bars, two next bars with Higher Lows
+    // currentBar=Last EQ bar
+    private bool Has_HL_HL_LongFlat_HL_HL(bool compareRight, int offset)
+    {
+        Flat flat = queueFlatLow[offset];
+        bool result = flat.Length >= LongFlat && flat.TwoHigherBefore;
+        if (compareRight)
+        {
+            double currentLow = GetLowValue(offset);
+            result = result && IsLowerLow(currentLow, offset + 1) &&
+               IsLowerLow(currentLow, offset + 2);
+        }
+        return result;
+    }
+
+
     internal bool IsHighPoint(bool compareRight, int offset)
     {
         // Do we have a new high?
@@ -262,6 +332,7 @@ public class ZigZagLanceBeggs(bool useHighLow)
             Has_LH_LH_EQ_EQ_LH_LH(compareRight, offset) ||
             Has_LH_LH_EQ_EQ_EQ_LH_LH(compareRight, offset) ||
             Has_LH_LH_EQ_EQ_EQ_EQ_LH_LH(compareRight, offset) ||
+            Has_LH_LH_LongFlat_LH_LH(compareRight, offset) ||
             Has_LH_EQ_LH_EQ_LH_EQ_LH(compareRight, offset);
     }
 
@@ -273,6 +344,7 @@ public class ZigZagLanceBeggs(bool useHighLow)
             Has_HL_HL_EQ_EQ_HL_HL(compareRight, offset) ||
             Has_HL_HL_EQ_EQ_EQ_HL_HL(compareRight, offset) ||
             Has_HL_HL_EQ_EQ_EQ_EQ_HL_HL(compareRight, offset) ||
+            Has_HL_HL_LongFlat_HL_HL(compareRight, offset) ||
             Has_HL_EQ_HL_EQ_HL_EQ_HL(compareRight, offset);
     }
 
@@ -281,11 +353,15 @@ public class ZigZagLanceBeggs(bool useHighLow)
         queue.Add(candle);
         queueHigh.Add((double)candle.GetHighValue(UseHighLow));
         queueLow.Add((double)candle.GetLowValue(UseHighLow));
+        queueFlatHigh.Add(NextFlat(queueHigh, queueFlatHigh));
+        queueFlatLow.Add(NextFlat(queueLow, queueFlatLow));
         if (queue.Count > 8)
         {
             queue.RemoveAt(0);
             queueHigh.RemoveAt(0);
             queueLow.RemoveAt(0);
+            queueFlatHigh.RemoveAt(0);
+            queueFlatLow.RemoveAt(0);
         }
         return queue.Count == 8;
     }

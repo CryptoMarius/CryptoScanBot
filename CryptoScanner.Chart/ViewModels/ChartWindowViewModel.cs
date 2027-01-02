@@ -185,6 +185,11 @@ public partial class ChartWindowViewModel : ObservableObject
         optionsInChart["symbol"] = symbolName;
         optionsInChart["interval"] = intervalName;
 
+        ResetZigZagIndicators();
+    }
+
+    private void ResetZigZagIndicators()
+    {
         TrendZigZagIndicatorList.Clear();
         TrendZigZagIndicatorList[(TrendType.Primary, false)] = new(TrendType.Primary, false);
         TrendZigZagIndicatorList[(TrendType.Primary, true)] = new(TrendType.Primary, true);
@@ -1232,12 +1237,12 @@ public partial class ChartWindowViewModel : ObservableObject
         // Draw Nadaraya Watson Envelope (non repainting)
         group = "nwe.notrepainting";
         if (Toggle(model, group, Session.ShowNwe))
-            Nwe.Draw(model, Symbol, Interval, Session.MinDate, Session.MaxDate, false, group);
+            Nwe.Draw(model, WindowCandleSource, Interval, Session.MinDate, Session.MaxDate, false, group);
 
         // Draw Nadaraya Watson Envelope (repainting)
         group = "nwe.repainting";
         if (Toggle(model, group, Session.ShowNweRepainting))
-            Nwe.Draw(model, Symbol, Interval, Session.MinDate, Session.MaxDate, true, group);
+            Nwe.Draw(model, WindowCandleSource, Interval, Session.MinDate, Session.MaxDate, true, group);
 
         // Draw Bollinger Bands
         group = "bb";
@@ -1308,7 +1313,7 @@ public partial class ChartWindowViewModel : ObservableObject
         // Draw the Lux (RSI Multi Length [LuxAlgo], 5m) line in the shared oscillator panel
         group = "lux";
         if (Toggle(model, group, ShowLuxNow))
-            Lux.Draw(model, Symbol, Interval, Session.MinDate, Session.MaxDate, group);
+            Lux.Draw(model, WindowCandleSource, Interval, Session.MinDate, Session.MaxDate, group);
 
         //// Draw Bollinger %B (pink) + band width (red widening / green narrowing) in the oscillator panel
         //group = "bbpercent";
@@ -1405,7 +1410,32 @@ public partial class ChartWindowViewModel : ObservableObject
             RemoveFromChart(model, group);
             // Same bound as the load: open levels run on to the end of the running candle, not to
             // its start, or a position opened during that candle is drawn from right to left.
-            Positions.Draw(model, Symbol, PositionList, Interval, Session.MinDate, Session.MaxDate + Interval.Duration, group, subPanelAxisKeys);
+            Positions.Draw(model, Symbol, WindowCandleSource, PositionList, Interval, Session.MinDate, Session.MaxDate + Interval.Duration, group, subPanelAxisKeys);
+        }
+
+        // The signal the chart was opened from. Independent of the "signals" checkbox: the user asked
+        // for this one signal. The bounds are part of the key, so the line keeps clear of the wicks
+        // of a candle that is still running.
+        group = "signalmarker";
+        ChartSignalMarker? marker = SignalMarker;
+        bool showMarker = false;
+        string markerKey = "";
+        CandleTime markerTime = default;
+        (decimal Top, decimal Above, decimal Below, decimal Bottom) markerBounds = default;
+        if (marker != null)
+        {
+            markerTime = marker.GetCandleOpenTime(Interval.Duration);
+            showMarker = markerTime >= Session.MinDate && markerTime <= Session.MaxDate + Interval.Duration;
+            if (showMarker)
+            {
+                markerBounds = marker.GetLineBounds(WindowCandleListWithRunning(), markerTime);
+                markerKey = $"{windowKey}|{marker}|{markerBounds}|{string.Join(",", subPanelAxisKeys)}|";
+            }
+        }
+        if (Toggle(model, group, showMarker, markerKey))
+        {
+            RemoveFromChart(model, group);
+            Signals.DrawMarker(model, marker!, markerTime, markerBounds, group, subPanelAxisKeys);
         }
 
 
@@ -1721,7 +1751,7 @@ public partial class ChartWindowViewModel : ObservableObject
                 }
 
                 string subtitle;
-                if (symbolInterval.CandleList.TryGetValue(unix, out CryptoCandle candle))
+                if (TryGetWindowCandle(symbolInterval, unix, out CryptoCandle candle))
                 {
                     subtitle = $"{candle.Date.ToLocalTime():ddd yyyy-MM-dd HH:mm}, price: {y.ToString(Symbol.PriceDisplayFormat)}";
                     subtitle += $" (O: {candle.Open.ToString(Symbol.PriceDisplayFormat)}";
@@ -1840,6 +1870,55 @@ public partial class ChartWindowViewModel : ObservableObject
     /// the live scanner / emulator engine; this list only references them.
     /// </summary>
     private List<CryptoCandle> WindowCandleList { get; } = [];
+
+    /// <summary>
+    /// Emulator review only (<see cref="WindowStart"/> set): this window's own copy of the candles it
+    /// needs, loaded straight from candles.db by <see cref="LoadWindowCandlesFromDb"/>. Kept separate
+    /// from the live/replay-shared <see cref="CryptoSymbolInterval.CandleList"/> - an actively running
+    /// emulation prunes that shared list on its OWN simulated clock (CandleTools.CleanCandleDataAsync),
+    /// so a review chart reading an older, finished run's window from it saw candles and the crosshair
+    /// readout change or vanish mid-view while another run executed. See <see cref="TryGetWindowCandle"/>.
+    /// </summary>
+    private readonly CryptoCandleList ReviewCandleCache = [];
+
+    /// <summary>
+    /// The candle list the drawers that need a whole list read from, with the same choice as
+    /// <see cref="TryGetWindowCandle"/>.
+    /// </summary>
+    private CryptoCandleList WindowCandleSource => WindowStart.HasValue
+        ? ReviewCandleCache
+        : Symbol.GetSymbolInterval(Interval.IntervalPeriod).CandleList;
+
+    /// <summary>
+    /// Emulator review only: the pivots from this window's own candles. Built from scratch every time,
+    /// because scrolling back adds candles BEFORE the ones already fed and the ZigZag only accepts them
+    /// in order. The layers that depend on the extended window are dropped, so they are drawn again.
+    /// </summary>
+    private void CalculateReviewPivots()
+    {
+        ResetZigZagIndicators();
+        ZoneDlz.CalculatePivotsForWindow(ReviewCandleCache, Interval, Session.MinDate, Session.MaxDate, TrendZigZagIndicatorList);
+
+        foreach (string group in new[] { "maintrend.title", "candles.zigzag", "fib.indicator", "fib.trendlines",
+            "dtb", "nwe.notrepainting", "nwe.repainting", "lux" })
+        {
+            RemoveFromChart(PlotView.Model, group);
+            optionsInChart[group] = "";
+        }
+    }
+
+    /// <summary>
+    /// The one place every candle-by-time lookup in this view model goes through: the review cache
+    /// while <see cref="WindowStart"/> is set (emulator), the live/replay-shared list otherwise (the
+    /// live scanner, unchanged). See <see cref="ReviewCandleCache"/> for why the two must not mix.
+    /// </summary>
+    private bool TryGetWindowCandle(CryptoSymbolInterval? symbolInterval, CandleTime time, out CryptoCandle candle)
+    {
+        if (WindowStart.HasValue)
+            return ReviewCandleCache.TryGetValue(time, out candle);
+        candle = default;
+        return symbolInterval != null && symbolInterval.CandleList.TryGetValue(time, out candle);
+    }
 
     /// <summary>
     /// <see cref="WindowCandleList"/> plus the candle(s) of the interval that is still running, built
@@ -1972,6 +2051,12 @@ public partial class ChartWindowViewModel : ObservableObject
     /// </summary>
     public int? WindowEmulatorRunId { get; set; }
 
+    /// <summary>
+    /// The signal the chart was opened from, drawn as a vertical line. Null when it was opened from
+    /// anything else; dropped as soon as the chart moves to another symbol.
+    /// </summary>
+    public ChartSignalMarker? SignalMarker { get; set; }
+
 
     private async Task<(bool succes, string reason)> PrepareSessionDataAsync()
     {
@@ -2012,6 +2097,15 @@ public partial class ChartWindowViewModel : ObservableObject
             Interval = interval;
             SymbolInterval = symbol.GetSymbolInterval(interval.IntervalPeriod);
             lastLoadedSignalsAndPositions = CandleTime.MinValue;
+
+            // ReviewCandleCache is keyed on CandleTime only, not per symbol (unlike the shared
+            // CandleList, one instance per symbol+interval) - a new symbol/interval/position must not
+            // see the previous one's candles under matching OpenTimes.
+            ReviewCandleCache.Clear();
+
+            // The marked signal belongs to one symbol; another interval of that symbol keeps it
+            if (SignalMarker != null && (SignalMarker.SymbolBase != symbol.Base || SignalMarker.SymbolQuote != symbol.Quote))
+                SignalMarker = null;
 
             Session.IntervalName = Interval.Name;
             Session.ActiveInterval = Interval.IntervalPeriod;
@@ -2135,17 +2229,18 @@ public partial class ChartWindowViewModel : ObservableObject
         // OpenTimes, so stepping by Duration hits the exact keys; gaps (missing candles) are skipped.
         for (CandleTime time = minDate; time <= Session.MaxDate; time += duration)
         {
-            if (SymbolInterval.CandleList.TryGetValue(time, out CryptoCandle candle))
+            if (TryGetWindowCandle(SymbolInterval, time, out CryptoCandle candle))
                 WindowCandleList.Add(candle);
         }
     }
 
     /// <summary>
     /// Emulator-only: materialise the chart's visible window for the current symbol/interval straight
-    /// from candles.db into the in-memory CandleList. The emulator only loads the intervals its run
-    /// needs, so the chart's interval (e.g. a 3m position) is usually absent; this fills exactly
-    /// [MinDate - warmup .. MaxDate] (TryAdd skips anything already present) without materialising the
-    /// whole interval history. NEVER mutates existing candles — it only adds missing ones.
+    /// from candles.db into <see cref="ReviewCandleCache"/> - this window's OWN copy, never the shared
+    /// live/replay <see cref="CryptoSymbolInterval.CandleList"/> (see <see cref="ReviewCandleCache"/>
+    /// for why). The emulator only loads the intervals its run needs, so the chart's interval (e.g. a
+    /// 3m position) is usually absent from that shared list; this fills exactly
+    /// [MinDate - warmup .. MaxDate] without materialising the whole interval history.
     /// </summary>
     private void LoadWindowCandlesFromDb(CryptoSymbol symbol, CryptoInterval interval)
     {
@@ -2160,17 +2255,8 @@ public partial class ChartWindowViewModel : ObservableObject
             if (candles.Count == 0)
                 return;
 
-            CryptoSymbolInterval symbolInterval = symbol.GetSymbolInterval(interval.IntervalPeriod);
-            symbolInterval.CandleList.Lock();
-            try
-            {
-                foreach (CryptoCandle candle in candles)
-                    symbolInterval.CandleList.TryAdd(candle.OpenTime, candle);
-            }
-            finally
-            {
-                symbolInterval.CandleList.Unlock();
-            }
+            foreach (CryptoCandle candle in candles)
+                ReviewCandleCache[candle.OpenTime] = candle;
         }
         catch (Exception error)
         {
@@ -2310,7 +2396,11 @@ public partial class ChartWindowViewModel : ObservableObject
                 // CalculatePivots is bounded to [MinDate, MaxDate] (the window), so it stays cheap.
                 if (!WindowStart.HasValue)
                     await ZoneDlz.LoadHistoricCandles(Symbol, Interval, loadedCandlesInMemory);
-                await ZoneDlz.CalculatePivots(Symbol, Interval, Session.MinDate, Session.MaxDate, TrendZigZagIndicatorList);
+                // A historical position has its candles in ReviewCandleCache, not in the shared list
+                if (WindowStart.HasValue)
+                    CalculateReviewPivots();
+                else
+                    await ZoneDlz.CalculatePivots(Symbol, Interval, Session.MinDate, Session.MaxDate, TrendZigZagIndicatorList);
 
                 // Force DLZ and FVG zones to be calculated (they are calculated on other intervals).
                 // Skipped when viewing a historical position — recomputing zones over the whole history is
@@ -2410,7 +2500,7 @@ public partial class ChartWindowViewModel : ObservableObject
             // TEMP diagnostic (shows in the emulator Log tab): is the data actually there and drawn?
             // candles=0 → CandleList not loaded; series=0 → nothing drawn; range tells the window used.
             GlobalData.AddTextToLogTab(
-                $"Chart {Symbol?.Name} {Interval?.Name}: full={SymbolInterval?.CandleList.Count ?? 0}, " +
+                $"Chart {Symbol?.Name} {Interval?.Name}: full={(WindowStart.HasValue ? ReviewCandleCache.Count : SymbolInterval?.CandleList.Count ?? 0)}, " +
                 $"window={WindowCandleList.Count}, " +
                 $"series={PlotModel?.Series.Count ?? 0}, " +
                 $"range {Session.MinDate.ToDateTime():yyyy-MM-dd HH:mm}..{Session.MaxDate.ToDateTime():yyyy-MM-dd HH:mm}");

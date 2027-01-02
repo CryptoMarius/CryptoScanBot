@@ -98,49 +98,78 @@ public static class IndicatorWarmup
     /// </summary>
     public static void WarmupSymbol(CryptoSymbol symbol, CandleTime replayFrom)
     {
+        WarmupVolume(symbol, replayFrom);
+        WarmupOtherIntervals(symbol, replayFrom);
+    }
+
+
+    /// <summary>
+    /// The first half of <see cref="WarmupSymbol"/>: clears the candle state, loads the 1h history and
+    /// starts the volume from it. Enough to know whether the coin takes part (CoinParticipation).
+    /// </summary>
+    public static void WarmupVolume(CryptoSymbol symbol, CandleTime replayFrom)
+    {
         symbol.ClearCandles();
 
-        if (!GlobalData.IntervalListPeriodName.TryGetValue("1m", out CryptoInterval? _))
-            throw new InvalidOperationException("1m interval not registered in GlobalData.IntervalListPeriodName");
-
-        // Ascending order so an interval's ConstructFrom is already warmed when (rarely) we have to
-        // synthesise a chain interval the DB does not contain.
-        var dlzSettings = GlobalData.Settings.Signal.ZonesDlz;
-
-        foreach (CryptoInterval interval in GlobalData.IntervalList)
-        {
-            // Candles of EACH interval's own resolution to load before replayFrom: enough for SMA200
-            // (200) plus a safety margin, and enough history to make a day/week bar meaningful.
-            // For DLZ-enabled intervals the zone depth (CandleCount) can be much larger, and 1m
-            // needs a full day plus the barometer window — WarmupDepth is the single source for all
-            // three cases, shared with the between-chunk pruning so the two cannot drift apart.
-            int depth = WarmupDepth(interval);
-            CandleTime from = new(replayFrom.Minutes - (uint)depth * interval.Duration);
-
-            //CandleTime lastWarmup = new(replayTo.Minutes);
-            //if (interval.IntervalPeriod > CryptoIntervalPeriod.interval1m)
-            //    lastWarmup = new(replayFrom.Minutes);
-
-            CryptoSymbolInterval symbolInterval = symbol.GetSymbolInterval(interval.IntervalPeriod);
-            foreach (CryptoCandle candle in CandleSource.Load(symbol, interval, from, replayFrom))
-            {
-                // Guard against look-ahead: only bars that fully close at/before replayFrom.
-                if (candle.OpenTime + interval.Duration <= replayFrom)
-                    symbolInterval.CandleList.TryAdd(candle.OpenTime, candle);
-            }
-
-            // Fallback for a chain interval the DB happens not to have (e.g. an intermediate 5m that
-            // "Fetch candles" never pulled): rebuild its warmup from the already-warmed ConstructFrom.
-            // Cheap — it aggregates from the immediate lower interval, never straight from 1m.
-            //if (interval.ConstructFrom != null && symbolInterval.CandleList.Count == 0)
-            //    CandleTools.BulkCalculateCandles(symbol, interval.ConstructFrom, interval, replayFrom);
-        }
+        CryptoInterval hourly = symbol.GetSymbolInterval(CoinParticipation.KeptInterval).Interval;
+        WarmupInterval(symbol, hourly, replayFrom);
+        // A coin without 1h candles is judged on its last daily candle (SeedFromWarmup)
+        if (symbol.GetSymbolInterval(CoinParticipation.KeptInterval).CandleList.Count == 0)
+            WarmupInterval(symbol, symbol.GetSymbolInterval(CryptoIntervalPeriod.interval1d).Interval, replayFrom);
 
         // Start the run on the volume of the last day BEFORE it, not on whatever the most recent
         // "fetch symbols" left behind. Without this the first replayed day still decides on today's
         // volume, and on a symbol whose daily candles start later it would keep that value for the
         // whole run.
         EmulatorVolume.SeedFromWarmup(symbol);
+    }
+
+
+    /// <summary>The second half of <see cref="WarmupSymbol"/>: the history of every interval but the 1h one.</summary>
+    public static void WarmupOtherIntervals(CryptoSymbol symbol, CandleTime replayFrom)
+    {
+        if (!GlobalData.IntervalListPeriodName.TryGetValue("1m", out CryptoInterval? _))
+            throw new InvalidOperationException("1m interval not registered in GlobalData.IntervalListPeriodName");
+
+        // Ascending order so an interval's ConstructFrom is already warmed when (rarely) we have to
+        // synthesise a chain interval the DB does not contain.
+        //var dlzSettings = GlobalData.Settings.Signal.ZonesDlz;
+
+        foreach (CryptoInterval interval in GlobalData.IntervalList)
+        {
+            if (interval.IntervalPeriod != CoinParticipation.KeptInterval)
+                WarmupInterval(symbol, interval, replayFrom);
+        }
+    }
+
+
+    private static void WarmupInterval(CryptoSymbol symbol, CryptoInterval interval, CandleTime replayFrom)
+    {
+        // Candles of EACH interval's own resolution to load before replayFrom: enough for SMA200
+        // (200) plus a safety margin, and enough history to make a day/week bar meaningful.
+        // For DLZ-enabled intervals the zone depth (CandleCount) can be much larger, and 1m
+        // needs a full day plus the barometer window — WarmupDepth is the single source for all
+        // three cases, shared with the between-chunk pruning so the two cannot drift apart.
+        int depth = WarmupDepth(interval);
+        CandleTime from = new(replayFrom.Minutes - (uint)depth * interval.Duration);
+
+        //CandleTime lastWarmup = new(replayTo.Minutes);
+        //if (interval.IntervalPeriod > CryptoIntervalPeriod.interval1m)
+        //    lastWarmup = new(replayFrom.Minutes);
+
+        CryptoSymbolInterval symbolInterval = symbol.GetSymbolInterval(interval.IntervalPeriod);
+        foreach (CryptoCandle candle in CandleSource.Load(symbol, interval, from, replayFrom))
+        {
+            // Guard against look-ahead: only bars that fully close at/before replayFrom.
+            if (candle.OpenTime + interval.Duration <= replayFrom)
+                symbolInterval.CandleList.TryAdd(candle.OpenTime, candle);
+        }
+
+        // Fallback for a chain interval the DB happens not to have (e.g. an intermediate 5m that
+        // "Fetch candles" never pulled): rebuild its warmup from the already-warmed ConstructFrom.
+        // Cheap — it aggregates from the immediate lower interval, never straight from 1m.
+        //if (interval.ConstructFrom != null && symbolInterval.CandleList.Count == 0)
+        //    CandleTools.BulkCalculateCandles(symbol, interval.ConstructFrom, interval, replayFrom);
     }
 
 

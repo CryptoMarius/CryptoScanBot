@@ -114,6 +114,20 @@ A momentum band on the FAST line's own slope goes with it (`MinimumFastLineSlope
 `MaximumFastLineSlopePercentage`, see "What has been measured" below): too flat is noise, too steep
 is a move that has likely already run its course.
 
+### Projected Fast/Slow Cross
+
+One candle before the Fast/Slow Cross above: the gap between the fast and the slow line has not
+reached zero yet, but it is closing fast enough that extrapolating the last candle's own closing
+speed - times `ProjectedCrossFactor` - already reaches zero. Exempt from the cloud gate for the
+same reason the confirmed cross is: it fires while that gap has not even closed, let alone the Open
+marker's own cloud.
+
+Measured twice (see "What has been measured" below): trusting the last candle's speed in full
+(factor 1.0) calls the real crossing right 78.4% of the time but trades worse than simply waiting;
+the gentler factor of 0.5 (the default) is right 94.8% of the time, on the same quality of trade as
+waiting - it thins out the trade count, it does not pick a better half of it. Built to be measured
+together with the other filters and stops, not as a replacement for the confirmed cross.
+
 ## Settings
 
 ### Which markers fire a signal
@@ -125,6 +139,7 @@ is a move that has likely already run its course.
 | `EntryOnCloseMarker` | Close Long / Close Short | off |
 | `EntryOnBreakMarker` | Breakout / Breakdown | off |
 | `EntryOnFastSlowCross` | Fast/Slow Cross | off |
+| `EntryOnProjectedCross` | Projected Fast/Slow Cross | off |
 
 These switches are the analyzer's, not the trader's: they say which of the markers becomes
 a signal. They have nothing to do with an entry - at most they decide which signal a trader can
@@ -146,6 +161,7 @@ above.
 | `MinimumSlowLineSlopePercentage` / `SlowLineLookbackCandles` | 0 / 10 | how much the slow line has to be moving, and over how many candles |
 | `MinimumFastLineSlopePercentage` / `MaximumFastLineSlopePercentage` | 0 / 0 | a band on the fast line's own slope at the Fast/Slow Cross, 0 = no bound |
 | `FastLineLookbackCandles` | 10 | over how many candles the fast line's slope is measured |
+| `ProjectedCrossFactor` | 0.5 | how much of the last candle's gap-closing speed the Projected Fast/Slow Cross trusts for one more candle |
 | `UseRsiFilter` / `UseVolumeFilter` | off | extra conditions on the signal candle |
 | `ExitOnSecondLineCross` | off | the close marker closes the position |
 | `ExitOnCloudFlip` | off | out when the cloud turns against the position |
@@ -208,10 +224,24 @@ the whole available history):
 - **The stop: 2x to 3x ATR(14) is the sweet spot**, not "wider is always better". 1.5x is too tight
   (confirmed), winrate keeps climbing out to 5x ATR, but the average result per trade peaks around
   2x-3x and comes down again beyond it.
-- **Entering one candle early, on a projection of the crossing, was measured and rejected.** The
-  gap between the fast and the slow line was extrapolated one step forward; it called the real
-  crossing correctly 78.4% of the time, but trading on it scored slightly worse than waiting for the
-  confirmed crossing (6.31% against 7.07% average per trade on the same band and stop). Not built.
+- **Entering one candle early, on a projection of the crossing, was measured twice.** Trusting the
+  last candle's own closing speed in full (factor 1.0) called the real crossing correctly 78.4% of
+  the time, but trading on it scored slightly worse than waiting for the confirmed crossing (6.31%
+  against 7.07% average per trade on the same band and stop). A gentler factor of 0.5 (8h, 510
+  coins, re-measured together with the fast-line stop below) is right 94.8% of the time and on the
+  same quality of trade as waiting (36.7% win rate against 36.9%, +0.66%/trade against +0.65%) - it
+  halves the trade count, it does not pick a better half of it. Built anyway as
+  `EntryOnProjectedCross` / `ProjectedCrossFactor`, to be measured together with the other filters
+  rather than on its own.
+- **The stop measured against the fast line instead of the ATR is a large improvement** (8h, 510
+  coins, same band and 2x target as the emulator run it was compared with): the ATR stop (0.5x,
+  matching that run) lost -0.28%/trade overall, the same setup with the stop placed at the distance
+  to the fast line at entry made +0.65%/trade - on both the confirmed and the projected entry alike.
+  This already exists in the strategy as the combination of `StopOnLineBeyondDca` (on, `DcaOnLines`
+  off) - with no DCA the stop lands on the FIRST cloud line beyond the entry, which in practice is
+  the fast line. Putting one DCA on that same setting (`DcaOnLines` on, trader DCA list with one
+  level) moves the stop one line further out, onto the SECOND line, with the DCA on the fast line -
+  nothing new to build for that combination either.
 
 ### The Fast/Slow Cross, a first run in the emulator
 

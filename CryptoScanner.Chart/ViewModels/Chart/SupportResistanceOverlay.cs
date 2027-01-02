@@ -25,6 +25,7 @@ namespace CryptoScanner.Chart.ViewModels.Chart;
 /// starting at its oldest pivot and running to the right edge; overlapping blocks merge.
 /// Since 08-11-2026: only the strongest two levels under and above the price, each as its own block
 /// from its lowest to its highest pivot (at least a quarter ATR high), see SupportResistance.ZonesAroundPrice.
+/// Since 31-12-2026 the blocks come from <see cref="SupportResistanceZones"/>.
 /// </summary>
 public static class SupportResistanceOverlay
 {
@@ -60,7 +61,10 @@ public static class SupportResistanceOverlay
         // Since 08-11-2026 the strongest two levels on each side of the price, each its own zone and
         // nothing merged: the merging chained neighbouring levels into one block of 22% (see
         // SupportResistance.ZonesAroundPrice). The same call as the Photino chart.
-        List<SupportResistanceZone> merged = CoreScan.ZonesAroundPrice(result.Levels, last, candles.Count - 1);
+        //List<SupportResistanceZone> merged = CoreScan.ZonesAroundPrice(result.Levels, last, candles.Count - 1);
+        // Since 31-12-2026 the zones come from SupportResistanceZones: narrow, from the bodies to the wick of a
+        // sharp turn, and only where the price turned more than once. The same call as the Photino chart.
+        List<SupportResistanceZone> merged = [.. SupportResistanceZones.Find(candles).Select(z => z.Zone)];
 
         // Two touches is the weakest thing the clustering can produce, and the scan itself does
         // not act on a level below MinEventTouches either. The nearest level above and below
